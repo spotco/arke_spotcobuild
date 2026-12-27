@@ -562,3 +562,248 @@ fn path_bar_file_path_opens_file_and_selects_it(cx: &mut TestAppContext) {
         );
     });
 }
+
+fn settle_path_bar(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}
+
+/// #366: parent segments shrink/truncate to keep the full clickable hierarchy visible before
+/// collapsing into "…", and only collapse into "…" when even minimum truncated widths overflow.
+#[gpui::test]
+fn path_bar_truncates_parents_before_collapsing_to_ellipsis(cx: &mut TestAppContext) {
+    let deep = "/workspace/long_department_name/long_project_group/arke_spotcobuild";
+    let fs = FakeFs::new();
+    for p in [
+        "/",
+        "/workspace",
+        "/workspace/long_department_name",
+        "/workspace/long_department_name/long_project_group",
+        deep,
+    ] {
+        fs.insert_many(p, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, deep);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load deep", loaded(deep));
+
+    // Wide window: all 5 crumbs untruncated, no "…".
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(650.)));
+    settle_path_bar(cx);
+    let full_dept_w = cx
+        .debug_bounds("crumb-2")
+        .expect("department crumb drawn")
+        .size
+        .width;
+    let full_current_w = cx
+        .debug_bounds("crumb-4")
+        .expect("current crumb drawn")
+        .size
+        .width;
+    assert!(cx.debug_bounds("crumb-more").is_none());
+
+    // Constrained window: full untruncated path doesn't fit, yet ALL parents stay visible and
+    // clickable (truncated), with no "…" collapse, and the 16-char current folder stays whole.
+    let mut saw_truncated_full_hierarchy = false;
+    for width in (520..=1100_u16).rev().step_by(20) {
+        cx.simulate_resize(gpui::size(gpui::px(f32::from(width)), gpui::px(650.)));
+        settle_path_bar(cx);
+        let dept = cx.debug_bounds("crumb-2");
+        let current = cx.debug_bounds("crumb-4");
+        let more = cx.debug_bounds("crumb-more");
+        if more.is_none()
+            && let (Some(dept), Some(current)) = (dept, current)
+            && dept.size.width < full_dept_w - gpui::px(4.)
+        {
+            // All 5 segments visible at once while parent truncated and current folder intact.
+            assert_eq!(
+                crumbs(cx).len(),
+                5,
+                "{width} px: full hierarchy visible: {:?}",
+                crumbs(cx)
+            );
+            assert!(
+                (current.size.width - full_current_w).abs() <= gpui::px(1.),
+                "{width} px: 16-char current folder kept whole ({:?} vs {:?})",
+                current.size.width,
+                full_current_w
+            );
+            saw_truncated_full_hierarchy = true;
+            break;
+        }
+    }
+    assert!(
+        saw_truncated_full_hierarchy,
+        "expected constrained width where parents truncate without collapsing to …"
+    );
+
+    // Very narrow window: only when segments genuinely can't fit at minimum widths does "…" appear.
+    cx.simulate_resize(gpui::size(gpui::px(460.), gpui::px(650.)));
+    settle_path_bar(cx);
+    assert!(
+        cx.debug_bounds("crumb-more").is_some(),
+        "narrow bar falls back to … collapse"
+    );
+    assert!(
+        cx.debug_bounds("crumb-4").is_some(),
+        "current folder remains visible"
+    );
+}
+
+/// #366: a current folder longer than 16 characters keeps at least its first 16 characters visible
+/// while ancestor buttons shrink first.
+#[gpui::test]
+fn path_bar_keeps_16_char_current_folder_floor(cx: &mut TestAppContext) {
+    let long_current = "arke_spotcobuild_extra_long_folder";
+    let deep =
+        format!("/workspace/long_ancestor_folder_one/long_ancestor_folder_two/{long_current}");
+    let fs = FakeFs::new();
+    for p in [
+        "/",
+        "/workspace",
+        "/workspace/long_ancestor_folder_one",
+        "/workspace/long_ancestor_folder_one/long_ancestor_folder_two",
+        deep.as_str(),
+    ] {
+        fs.insert_many(p, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, &deep);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load long current", loaded(&deep));
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(650.)));
+    settle_path_bar(cx);
+
+    let floor_16_w = cx.update(|window, _| {
+        let text = crate::explorer::text_width(
+            window,
+            "arke_spotcobuild…",
+            crate::theme::fs_15(),
+            crate::theme::FW_STRONG,
+        )
+        .ceil();
+        // Leading chevron + text + horizontal button padding.
+        crate::theme::s_20() + text + crate::theme::s_6() * 2.
+    });
+    let full_ancestor_w = cx
+        .debug_bounds("crumb-2")
+        .expect("ancestor drawn")
+        .size
+        .width;
+
+    // Narrow across widths where ancestors must shrink; current folder must stay >= 16-char floor
+    // whenever the bar can hold it, and stay inside the bar even in an ultra-narrow window.
+    let mut checked = false;
+    for width in [1000_u16, 900, 800, 720] {
+        cx.simulate_resize(gpui::size(gpui::px(f32::from(width)), gpui::px(650.)));
+        settle_path_bar(cx);
+        let current = cx.debug_bounds("crumb-4").expect("current folder drawn");
+        let bar = cx.debug_bounds("path-bar").expect("path bar drawn");
+        assert!(
+            current.right() <= bar.right() + gpui::px(1.),
+            "{width} px: current folder stays inside bar"
+        );
+        assert!(
+            current.size.width >= floor_16_w - gpui::px(1.),
+            "{width} px: current folder ({:?}) fell below 16-char floor ({floor_16_w:?})",
+            current.size.width
+        );
+        if cx
+            .debug_bounds("crumb-2")
+            .is_some_and(|a| a.size.width < full_ancestor_w - gpui::px(4.))
+        {
+            checked = true;
+        }
+    }
+    assert!(
+        checked,
+        "expected ancestor to shrink while current kept 16-char floor"
+    );
+
+    // Ultra-narrow window where even "… › 16-char-floor" exceeds the bar: still stays inside bar.
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(650.)));
+    settle_path_bar(cx);
+    let current = cx.debug_bounds("crumb-4").expect("current folder drawn");
+    let bar = cx.debug_bounds("path-bar").expect("path bar drawn");
+    assert!(
+        current.right() <= bar.right() + gpui::px(1.),
+        "640 px: current folder stays inside bar ({current:?} vs {bar:?})"
+    );
+}
+
+/// #366: clicking the current (rightmost) folder button enters text edit/select mode with the
+/// full path selected; clicking an ancestor navigates to it; clicking chevrons still opens menus.
+#[gpui::test]
+fn clicking_current_folder_edits_path_while_ancestors_navigate(cx: &mut TestAppContext) {
+    let dir = "/workspace/dev/arke_spotcobuild";
+    let parent = "/workspace/dev";
+    let fs = FakeFs::new();
+    fs.insert_dir("/", vec![super::dir("workspace")]);
+    fs.insert_dir("/workspace", vec![super::dir("dev")]);
+    fs.insert_dir(
+        parent,
+        vec![super::dir("arke_spotcobuild"), super::dir("sibling")],
+    );
+    fs.insert_dir(dir, vec![super::dir("crates")]);
+    fs.insert_many("/workspace/dev/arke_spotcobuild/crates", 1);
+
+    let (ws, cx) = setup_workspace(cx, fs, dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load dir", loaded(dir));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(650.)));
+    settle_path_bar(cx);
+    assert!(!editing_path(cx));
+
+    // Click the current (rightmost) breadcrumb button (excluding its leading 20px chevron).
+    let current = cx.debug_bounds("crumb-3").expect("current crumb drawn");
+    let click_pt = gpui::point(
+        current.left() + crate::theme::s_20() + (current.size.width - crate::theme::s_20()) / 2.,
+        current.center().y,
+    );
+    cx.simulate_click(click_pt, gpui::Modifiers::none());
+    settle_path_bar(cx);
+
+    assert!(editing_path(cx), "clicking current folder enters edit mode");
+    let shown = arke_core::path::shown_text(Path::new(dir));
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), shown);
+    // All path text is selected: typing replaces the entire path at once.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "x");
+
+    // Escape exits edit mode without changing folder.
+    cx.simulate_keystrokes("escape");
+    settle_path_bar(cx);
+    assert!(!editing_path(cx));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.current_path().map(Path::to_path_buf)),
+        Some(PathBuf::from(dir))
+    );
+
+    // Clicking the leading chevron inside crumb-3 still opens the sibling folder menu (not edit).
+    let current = cx.debug_bounds("crumb-3").expect("current crumb drawn");
+    let chevron_pt = gpui::point(
+        current.left() + crate::theme::s_20() / 2.,
+        current.center().y,
+    );
+    cx.simulate_click(chevron_pt, gpui::Modifiers::none());
+    settle_path_bar(cx);
+    assert!(!editing_path(cx), "chevron opens menu, not edit mode");
+    wait_until(cx, &view, "sibling popup loaded", |v| {
+        v.path_popup_rows_for_test()
+            .is_some_and(|rows| rows.iter().any(|(n, ..)| n == "sibling"))
+    });
+    cx.simulate_keystrokes("escape");
+    settle_path_bar(cx);
+
+    // Clicking an ancestor breadcrumb button still navigates to that ancestor.
+    let ancestor = cx.debug_bounds("crumb-2").expect("ancestor crumb drawn");
+    let ancestor_pt = gpui::point(
+        ancestor.left() + crate::theme::s_20() + (ancestor.size.width - crate::theme::s_20()) / 2.,
+        ancestor.center().y,
+    );
+    cx.simulate_click(ancestor_pt, gpui::Modifiers::none());
+    wait_until(cx, &view, "navigated to ancestor", loaded(parent));
+    assert!(!editing_path(cx));
+}
