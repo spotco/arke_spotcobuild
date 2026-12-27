@@ -1780,6 +1780,9 @@ impl Shell for RemoteShell {
     fn format_time_short(&self, time: SystemTime) -> String {
         self.inner.format_time_short(time)
     }
+    fn format_time_modified(&self, time: SystemTime) -> String {
+        self.inner.format_time_modified(time)
+    }
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
         if !self.outside_archives(op)? {
             let progress = Arc::new(OpProgress::default());

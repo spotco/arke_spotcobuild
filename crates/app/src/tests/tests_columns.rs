@@ -843,19 +843,23 @@ fn an_item_is_read_as_its_view_shows_it(cx: &mut TestAppContext) {
     );
 }
 
-/// #2413: a screen reader reads a date in the form the date setting shows it.
+/// #2413: a screen reader reads a date in the form the date setting shows it; Date modified
+/// always displays absolute local date and time while Date created follows `full_dates`.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_date_is_read_as_the_date_setting_shows_it(cx: &mut TestAppContext) {
     let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let note = Entry::new("notes.txt", EntryKind::File, 1536, Some(time), 0x20);
+    let mut note = Entry::new("notes.txt", EntryKind::File, 1536, Some(time), 0x20);
+    note.created = Some(time);
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\read", vec![note]);
     let shell = Arc::new(FakeShell::default());
     *shell.short_date.lock() = Some("Today 07:49".to_owned());
+    *shell.local_offset_secs.lock() = Some(0);
     let (view, cx) = setup(cx, fs, shell, r"C:\read");
     wait_until(cx, &view, "load", loaded(r"C:\read"));
     cx.dispatch_action(crate::explorer::ViewDetails);
+    change_settings(cx, |st| st.show_created = true);
     cx.run_until_parked();
     let read = |cx: &mut VisualTestContext| -> String {
         screen::connect(cx);
@@ -866,10 +870,247 @@ fn a_date_is_read_as_the_date_setting_shows_it(cx: &mut TestAppContext) {
             .expect("the row is listed")
     };
     let short = read(cx);
+    assert!(short.contains(", 11/14/2023 10:13 PM, "), "{short}");
     assert!(short.contains(", Today 07:49, "), "{short}");
     change_settings(cx, |st| st.full_dates = true);
     let full = read(cx);
+    assert!(full.contains(", 11/14/2023 10:13 PM, "), "{full}");
     assert!(full.contains(", 2026-01-01 00:00, "), "{full}");
+}
+
+/// Converts a controlled local wall-clock timestamp with explicit UTC offset `offset_secs` into a
+/// `SystemTime`, independent of the host machine's timezone or current date/time.
+fn local_stamp(
+    year: i64,
+    month: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    offset_secs: i64,
+) -> SystemTime {
+    let days = arke_core::time::days_from_civil(year, month, day);
+    let local_secs = days * 86_400 + hour * 3600 + minute * 60;
+    let utc_secs = u64::try_from(local_secs - offset_secs).expect("post-epoch timestamp");
+    SystemTime::UNIX_EPOCH + Duration::from_secs(utc_secs)
+}
+
+/// Builds a fixture folder with controlled local timestamps spanning today, yesterday,
+/// historical dates, midnight, noon, a year boundary, and a missing timestamp.
+fn absolute_date_entries(offset: i64) -> Vec<Entry> {
+    vec![
+        Entry::new(
+            "today.txt",
+            EntryKind::File,
+            10,
+            Some(local_stamp(2026, 12, 27, 1, 33, offset)),
+            0,
+        ),
+        Entry::new(
+            "yesterday.txt",
+            EntryKind::File,
+            20,
+            Some(local_stamp(2026, 12, 26, 19, 44, offset)),
+            0,
+        ),
+        Entry::new(
+            "year_end.txt",
+            EntryKind::File,
+            30,
+            Some(local_stamp(2026, 12, 31, 23, 59, offset)),
+            0,
+        ),
+        Entry::new(
+            "new_year_midnight.txt",
+            EntryKind::File,
+            40,
+            Some(local_stamp(2027, 1, 1, 0, 0, offset)),
+            0,
+        ),
+        Entry::new(
+            "jan2_after_midnight.txt",
+            EntryKind::File,
+            50,
+            Some(local_stamp(2027, 1, 2, 0, 5, offset)),
+            0,
+        ),
+        Entry::new(
+            "noon.txt",
+            EntryKind::File,
+            60,
+            Some(local_stamp(2026, 7, 4, 12, 0, offset)),
+            0,
+        ),
+        Entry::new(
+            "historical.txt",
+            EntryKind::File,
+            70,
+            Some(local_stamp(2025, 2, 9, 9, 5, offset)),
+            0,
+        ),
+        Entry::new("missing.txt", EntryKind::File, 80, None, 0),
+    ]
+}
+
+/// Date modified always displays absolute local `M/D/YYYY h:mm AM/PM` for today, yesterday,
+/// historical dates, midnight, noon, and year boundaries (never relative labels), preserves
+/// missing timestamps, uses the same format in the selection/status summary, and fits cleanly in
+/// the default column width.
+#[gpui::test]
+fn date_modified_always_shows_absolute_local_time_and_fits_column(cx: &mut TestAppContext) {
+    let offset = -5 * 3600;
+    let dir = r"C:\abs_dates";
+    let fs = FakeFs::new();
+    fs.insert_dir(dir, absolute_date_entries(offset));
+    let shell = Arc::new(FakeShell::default());
+    // Prove relative short_date output is never used for Date modified.
+    *shell.short_date.lock() = Some("Today 1:33 AM".to_owned());
+    *shell.local_offset_secs.lock() = Some(offset);
+
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir));
+    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
+    cx.dispatch_action(crate::explorer::ViewDetails);
+    cx.run_until_parked();
+
+    screen::connect(cx);
+    let rows = screen::Screen::read(cx).labels("ListBoxOption");
+    let row_for = |name: &str| -> String {
+        rows.iter()
+            .find(|r| r.starts_with(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("row for {name} not found in {rows:?}"))
+    };
+
+    for (name, expected) in [
+        ("today.txt", "12/27/2026 1:33 AM"),
+        ("yesterday.txt", "12/26/2026 7:44 PM"),
+        ("year_end.txt", "12/31/2026 11:59 PM"),
+        ("new_year_midnight.txt", "1/1/2027 12:00 AM"),
+        ("jan2_after_midnight.txt", "1/2/2027 12:05 AM"),
+        ("noon.txt", "7/4/2026 12:00 PM"),
+        ("historical.txt", "2/9/2025 9:05 AM"),
+    ] {
+        let label = row_for(name);
+        assert!(
+            label.contains(&format!(", {expected}, ")),
+            "{name}: expected {expected:?} in {label:?}"
+        );
+        assert!(
+            !label.contains("Today") && !label.contains("Yesterday"),
+            "{name}: relative date leaked into {label:?}"
+        );
+    }
+
+    let missing_row = row_for("missing.txt");
+    assert!(
+        !missing_row.contains("AM") && !missing_row.contains("PM"),
+        "missing timestamp should stay empty: {missing_row:?}"
+    );
+
+    // Selection/status summary uses the same absolute modified date for single selection.
+    view.update(cx, |v, cx| {
+        v.selection.clear();
+        v.selection.select_name(Arc::from("yesterday.txt"));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let status = view
+        .read_with(cx, crate::explorer::Explorer::status_line)
+        .expect("status line");
+    assert!(
+        status.contains("Modified 12/26/2026 7:44 PM"),
+        "single-selection status summary: {status:?}"
+    );
+    assert!(
+        !status.contains("Today") && !status.contains("Yesterday"),
+        "no relative label in status summary: {status:?}"
+    );
+
+    // Widest absolute timestamp fits within Col::Modified default width without truncation.
+    let widest_px = cx.update(|window, _| {
+        crate::explorer::text_width(
+            window,
+            "12/28/2026 12:48 PM",
+            crate::theme::fs_12(),
+            gpui::FontWeight::NORMAL,
+        )
+    });
+    let default_col_w = crate::prefs::Col::Modified.default_width();
+    assert!(
+        widest_px <= default_col_w,
+        "widest modified timestamp ({widest_px:?}) must fit in default Col::Modified width ({default_col_w:?})"
+    );
+}
+
+/// Chronological sorting on Date modified orders by underlying `SystemTime`, not formatted
+/// `M/D/YYYY` strings (where `"1/2/2027..."` would lexicographically precede `"12/26/2026..."`
+/// and `"2/9/2025..."`).
+#[gpui::test]
+fn date_modified_sorts_chronologically_on_actual_timestamps(cx: &mut TestAppContext) {
+    let offset = -5 * 3600;
+    let dir = r"C:\abs_dates_sort";
+    let fs = FakeFs::new();
+    fs.insert_dir(dir, absolute_date_entries(offset));
+    let shell = Arc::new(FakeShell::default());
+    *shell.local_offset_secs.lock() = Some(offset);
+
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir));
+    cx.run_until_parked();
+
+    let listed = |cx: &mut VisualTestContext| -> Vec<String> {
+        view.read_with(cx, |v, _| {
+            v.view()
+                .expect("listing")
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect()
+        })
+    };
+
+    view.update(cx, |v, cx| {
+        v.set_sort(
+            arke_core::SortSpec::by(arke_core::SortColumn::Modified, true, false),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        listed(cx),
+        [
+            "missing.txt",
+            "historical.txt",
+            "noon.txt",
+            "yesterday.txt",
+            "today.txt",
+            "year_end.txt",
+            "new_year_midnight.txt",
+            "jan2_after_midnight.txt",
+        ]
+    );
+
+    view.update(cx, |v, cx| {
+        v.set_sort(
+            arke_core::SortSpec::by(arke_core::SortColumn::Modified, false, false),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        listed(cx),
+        [
+            "jan2_after_midnight.txt",
+            "new_year_midnight.txt",
+            "year_end.txt",
+            "today.txt",
+            "yesterday.txt",
+            "noon.txt",
+            "historical.txt",
+            "missing.txt",
+        ]
+    );
 }
 
 /// A folder of pictures at `dir`: each of `shapes` is a PNG of that width and height, named in

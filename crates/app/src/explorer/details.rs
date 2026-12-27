@@ -676,13 +676,28 @@ impl Explorer {
     /// A date as its column shows it (full date-times, or short forms like "Today 07:49"),
     /// formatted once a minute at most (see [`DateTexts`]).
     pub(super) fn date_text(&self, time: Option<SystemTime>, full: bool) -> SharedString {
+        let format = if full {
+            DateFormat::Full
+        } else {
+            DateFormat::Short
+        };
+        self.formatted_date_text(time, format)
+    }
+
+    /// A modified timestamp in always-absolute local date and time (`M/D/YYYY h:mm AM/PM`),
+    /// formatted once a minute at most (see [`DateTexts`]).
+    pub(super) fn modified_date_text(&self, time: Option<SystemTime>) -> SharedString {
+        self.formatted_date_text(time, DateFormat::Modified)
+    }
+
+    fn formatted_date_text(&self, time: Option<SystemTime>, format: DateFormat) -> SharedString {
         let Some(time) = time else {
             return SharedString::default();
         };
         self.details
             .dates
             .borrow_mut()
-            .text(time, full, self.services.shell.as_ref())
+            .text(time, format, self.services.shell.as_ref())
     }
 
     /// Widths of `col`'s cells in the Details rows on screen, measured with `text_w`.
@@ -725,17 +740,11 @@ impl Explorer {
     ) -> Pixels {
         match col {
             Col::Name => text_w(&self.shown_name_of(entry), theme::fs_14()),
-            Col::Modified | Col::Created => {
-                let time = if col == Col::Modified {
-                    entry.modified
-                } else {
-                    entry.created
-                };
-                text_w(
-                    &self.date_text(time, crate::prefs::full_dates()),
-                    theme::fs_12(),
-                )
-            }
+            Col::Modified => text_w(&self.modified_date_text(entry.modified), theme::fs_12()),
+            Col::Created => text_w(
+                &self.date_text(entry.created, crate::prefs::full_dates()),
+                theme::fs_12(),
+            ),
             Col::Size => {
                 let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
                 text_w(&text, theme::fs_12())
@@ -780,7 +789,7 @@ impl Explorer {
             let entry = &hit.entry;
             widths.push(match col {
                 Col::Name => self.name_lead(None) + self.cell_text_width(col, entry, text_w),
-                Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_12()),
+                Col::Modified => text_w(&self.modified_date_text(entry.modified), theme::fs_12()),
                 Col::Location => text_w(
                     &super::view::cells::hit_location(base.as_deref(), hit),
                     theme::fs_12(),
@@ -820,13 +829,11 @@ impl Explorer {
             .map(|col| {
                 let width = self.col_width(col);
                 match col {
-                    Col::Modified | Col::Created => {
-                        let time = if col == Col::Modified {
-                            entry.modified
-                        } else {
-                            entry.created
-                        };
-                        let text = self.date_text(time, crate::prefs::full_dates());
+                    Col::Modified => {
+                        date_cell(self.modified_date_text(entry.modified), width).into_any_element()
+                    }
+                    Col::Created => {
+                        let text = self.date_text(entry.created, crate::prefs::full_dates());
                         date_cell(text, width).into_any_element()
                     }
                     Col::Size => {
@@ -1006,6 +1013,17 @@ fn drop_side(moved: Col, target: Col, order: &[Col]) -> Option<bool> {
     Some(at(moved)? < at(target)?)
 }
 
+/// How [`DateTexts`] formats a timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum DateFormat {
+    /// Short listing form (e.g. "Today 07:49") for non-modified date columns.
+    Short,
+    /// Full regional date-time for non-modified date columns.
+    Full,
+    /// Always-absolute local date and time (`M/D/YYYY h:mm AM/PM`) for Date modified.
+    Modified,
+}
+
 /// Date texts as the date columns show them, kept for the minute they were made in. Drawing a
 /// frame used to format every date on screen again: a few Win32 time conversions per cell (one
 /// of them for the current time) and a translation.
@@ -1015,8 +1033,8 @@ pub(super) struct DateTexts {
     /// ("Today 07:49") changes when the local day does, and local midnight always falls on a
     /// minute boundary (time zone offsets are whole minutes), so it can't change within one.
     made: Option<(u64, String)>,
-    /// By time, and whether it is the full form.
-    texts: HashMap<(SystemTime, bool), SharedString>,
+    /// By time and presentation format.
+    texts: HashMap<(SystemTime, DateFormat), SharedString>,
 }
 
 impl DateTexts {
@@ -1026,7 +1044,7 @@ impl DateTexts {
     pub(super) fn text(
         &mut self,
         time: SystemTime,
-        full: bool,
+        format: DateFormat,
         shell: &dyn crate::shell::Shell,
     ) -> SharedString {
         let minute = SystemTime::now()
@@ -1042,18 +1060,18 @@ impl DateTexts {
             self.texts.clear();
             self.made = Some((minute, rust_i18n::locale().to_string()));
         }
-        if let Some(text) = self.texts.get(&(time, full)) {
+        if let Some(text) = self.texts.get(&(time, format)) {
             return text.clone();
         }
         if self.texts.len() >= Self::MAX {
             self.texts.clear();
         }
-        let text = SharedString::from(if full {
-            shell.format_time(time)
-        } else {
-            shell.format_time_short(time)
+        let text = SharedString::from(match format {
+            DateFormat::Full => shell.format_time(time),
+            DateFormat::Short => shell.format_time_short(time),
+            DateFormat::Modified => shell.format_time_modified(time),
         });
-        self.texts.insert((time, full), text.clone());
+        self.texts.insert((time, format), text.clone());
         text
     }
 }

@@ -285,7 +285,7 @@ impl Explorer {
             // Read first, as the item's name.
             Col::Name => String::new(),
             Col::Location => hit.map_or_default(|(_, location)| location.to_owned()),
-            Col::Modified => date(entry.modified),
+            Col::Modified => self.modified_date_text(entry.modified).to_string(),
             Col::Created => date(entry.created),
             Col::Type => arke_core::format::type_label(entry),
             Col::Extension => shown_extension(entry).to_string(),
@@ -1764,7 +1764,7 @@ impl Explorer {
             .child(Self::location_cell(ix, &hit.rel, location, cx))
             .child(
                 date_cell(
-                    self.date_text(entry.modified, true),
+                    self.modified_date_text(entry.modified),
                     crate::prefs::modified_width(),
                 )
                 .debug_selector({

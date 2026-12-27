@@ -1154,7 +1154,10 @@ impl Explorer {
     ) -> Option<String> {
         let (first, last) = range?;
         let shell = &self.services.shell;
-        let (a, b) = (shell.format_time(first), shell.format_time(last));
+        let (a, b) = (
+            shell.format_time_modified(first),
+            shell.format_time_modified(last),
+        );
         Some(if a == b {
             a
         } else {

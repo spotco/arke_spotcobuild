@@ -98,7 +98,7 @@ impl Explorer {
         {
             let full = crate::prefs::full_dates();
             if let Some((_, modified)) = totals.modified {
-                let date = self.date_text(Some(modified), full);
+                let date = self.modified_date_text(Some(modified));
                 text.push_str(" · ");
                 text.push_str(&t!("sel.modified", date = date.to_string()));
             }

@@ -115,6 +115,22 @@ pub(crate) fn short_time_text(
     }
 }
 
+/// Absolute local date and time for modified-date presentation: `M/D/YYYY h:mm AM/PM`
+/// (e.g. `12/26/2026 7:44 PM`, `1/2/2027 12:05 AM`). No relative labels, seconds, or leading
+/// zeroes on month, day, or hour; minutes are always two digits and meridiem is uppercase.
+pub(crate) fn modified_time_text(t: WallClock) -> String {
+    let (hour, meridiem) = match t.hour {
+        0 => (12, "AM"),
+        1..=11 => (t.hour, "AM"),
+        12 => (12, "PM"),
+        _ => (t.hour - 12, "PM"),
+    };
+    format!(
+        "{}/{}/{} {}:{:02} {}",
+        t.month, t.day, t.year, hour, t.minute, meridiem
+    )
+}
+
 /// The month and day of a Windows short date pattern, without the year: `dd.MM.` of `dd.MM.yyyy`,
 /// `MM-dd` of `yyyy-MM-dd`. `None` when the pattern has no day or month number or name, or has
 /// the year between them.
@@ -213,6 +229,65 @@ mod short_time_tests {
         rust_i18n::set_locale("zh-TW");
         assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "12 月 4 日");
         rust_i18n::set_locale("en");
+    }
+
+    #[test]
+    fn modified_time_uses_absolute_mdyyyy_12h_format() {
+        let clock = |year: i64, month: u32, day: u32, hour: u32, minute: u32| WallClock {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+        };
+        // Reference examples: double-digit date/evening PM and single-digit date/midnight AM.
+        assert_eq!(
+            modified_time_text(clock(2026, 12, 26, 19, 44)),
+            "12/26/2026 7:44 PM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2027, 1, 2, 0, 5)),
+            "1/2/2027 12:05 AM"
+        );
+        // Midnight, morning, noon, and late evening boundaries (no leading zeroes on M/D/h).
+        assert_eq!(
+            modified_time_text(clock(2026, 7, 4, 0, 0)),
+            "7/4/2026 12:00 AM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2026, 12, 27, 1, 33)),
+            "12/27/2026 1:33 AM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2026, 7, 4, 11, 59)),
+            "7/4/2026 11:59 AM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2026, 7, 4, 12, 0)),
+            "7/4/2026 12:00 PM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2026, 7, 4, 12, 5)),
+            "7/4/2026 12:05 PM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2026, 12, 26, 23, 38)),
+            "12/26/2026 11:38 PM"
+        );
+        // Year boundary transition.
+        assert_eq!(
+            modified_time_text(clock(2026, 12, 31, 23, 59)),
+            "12/31/2026 11:59 PM"
+        );
+        assert_eq!(
+            modified_time_text(clock(2027, 1, 1, 0, 0)),
+            "1/1/2027 12:00 AM"
+        );
+        // Historical date.
+        assert_eq!(
+            modified_time_text(clock(2019, 3, 9, 9, 4)),
+            "3/9/2019 9:04 AM"
+        );
     }
 }
 
@@ -1291,6 +1366,23 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Short time for list columns: time only for today and yesterday, month and day this year, full date otherwise. Pure.
     fn format_time_short(&self, time: SystemTime) -> String {
         self.format_time(time)
+    }
+    /// Absolute local date and time for modified-date presentation (`M/D/YYYY h:mm AM/PM`),
+    /// reusing the shell's local time conversion ([`Self::local_parts`]) with a fallback to
+    /// [`Self::format_time`] when local parts are unavailable. Pure.
+    fn format_time_modified(&self, time: SystemTime) -> String {
+        self.local_parts(time).map_or_else(
+            || self.format_time(time),
+            |[year, month, day, hour, minute, _]| {
+                modified_time_text(WallClock {
+                    year: i64::from(year),
+                    month: u32::from(month),
+                    day: u32::from(day),
+                    hour: u32::from(hour),
+                    minute: u32::from(minute),
+                })
+            },
+        )
     }
 
     /// Runs a file operation and returns when it finishes or is cancelled. Background thread: it shows system

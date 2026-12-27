@@ -382,6 +382,9 @@ struct FakeShell {
     data_clipboard: Mutex<Option<crate::shell::ClipboardData>>,
     /// The local time `local_parts` tells (`None`: it can't be told).
     clock: Mutex<Option<[u16; 6]>>,
+    /// Deterministic UTC offset (seconds) used by `local_parts` when `clock` is unset, so tests
+    /// can format real `SystemTime` values without depending on host timezone or current time.
+    local_offset_secs: Mutex<Option<i64>>,
     seq: AtomicU32,
     /// Simulates an operation's effect on the file system (e.g. a new folder appears in FakeFs).
     on_op: HookSlot,
@@ -1613,8 +1616,25 @@ impl Shell for FakeShell {
         Ok(self.data_clipboard.lock().clone())
     }
 
-    fn local_parts(&self, _time: SystemTime) -> Option<[u16; 6]> {
-        *self.clock.lock()
+    fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {
+        let parts = *self.clock.lock();
+        if parts.is_some() {
+            return parts;
+        }
+        let offset = (*self.local_offset_secs.lock())?;
+        let secs =
+            i64::try_from(time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs()).ok()?;
+        let local = secs.checked_add(offset)?;
+        let (year, month, day) = arke_core::time::civil_from_days(local.div_euclid(86_400));
+        let of_day = local.rem_euclid(86_400);
+        Some([
+            u16::try_from(year).ok()?,
+            u16::try_from(month).ok()?,
+            u16::try_from(day).ok()?,
+            u16::try_from(of_day / 3600).ok()?,
+            u16::try_from(of_day % 3600 / 60).ok()?,
+            u16::try_from(of_day % 60).ok()?,
+        ])
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {

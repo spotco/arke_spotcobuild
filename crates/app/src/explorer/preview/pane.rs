@@ -24,7 +24,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::super::details::DateTexts;
+use super::super::details::{DateFormat, DateTexts};
 use super::super::sizes::Total;
 use super::super::{AppEvent, Services, entry_icon, kind_icon, typed_icon};
 use super::load::{PdfCache, gzip_summary, shows_pixel_size};
@@ -226,14 +226,14 @@ impl PreviewPane {
     pub(super) fn date_text(
         &self,
         time: Option<std::time::SystemTime>,
-        full: bool,
+        format: DateFormat,
     ) -> SharedString {
         let Some(time) = time else {
             return SharedString::default();
         };
         self.dates
             .borrow_mut()
-            .text(time, full, self.services.shell.as_ref())
+            .text(time, format, self.services.shell.as_ref())
     }
 
     /// Nothing to show: the item goes, and with it its pictures on the GPU.
@@ -690,9 +690,22 @@ impl PreviewPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let location = t!("col.location").into_owned();
+        let created_format = if crate::prefs::full_dates() {
+            DateFormat::Full
+        } else {
+            DateFormat::Short
+        };
         let dates = [
-            (t!("col.created").into_owned(), preview.entry.created),
-            (t!("col.modified").into_owned(), preview.entry.modified),
+            (
+                t!("col.created").into_owned(),
+                preview.entry.created,
+                created_format,
+            ),
+            (
+                t!("col.modified").into_owned(),
+                preview.entry.modified,
+                DateFormat::Modified,
+            ),
         ];
         let subtle = if raised {
             theme::text_subtle_raised()
@@ -710,10 +723,9 @@ impl PreviewPane {
             .map(|(key, value)| {
                 let date = dates
                     .iter()
-                    .find(|(label, _)| *label == key)
-                    .and_then(|(_, time)| *time)
-                    // Once: the list's short form, or the full one with "full dates".
-                    .map(|time| self.date_text(Some(time), crate::prefs::full_dates()));
+                    .find(|(label, _, _)| *label == key)
+                    .and_then(|(_, time, format)| time.map(|t| (t, *format)))
+                    .map(|(time, format)| self.date_text(Some(time), format));
                 (key, value, date)
             })
             .collect();

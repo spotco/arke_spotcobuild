@@ -278,7 +278,7 @@ impl Explorer {
             facts.push(format_size(bytes));
         }
         if entry.modified.is_some() {
-            let date = self.date_text(entry.modified, crate::prefs::full_dates());
+            let date = self.modified_date_text(entry.modified);
             facts.push(t!("sel.modified", date = date.to_string()).into_owned());
         }
         Some(Told {
