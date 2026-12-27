@@ -1153,10 +1153,9 @@ impl Explorer {
         range: Option<(std::time::SystemTime, std::time::SystemTime)>,
     ) -> Option<String> {
         let (first, last) = range?;
-        let shell = &self.services.shell;
         let (a, b) = (
-            shell.format_time_modified(first),
-            shell.format_time_modified(last),
+            self.modified_date_text(Some(first)).to_string(),
+            self.modified_date_text(Some(last)).to_string(),
         );
         Some(if a == b {
             a

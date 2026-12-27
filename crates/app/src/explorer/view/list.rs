@@ -274,8 +274,8 @@ impl Explorer {
         crate::a11y::item_label(name, &parts)
     }
 
-    /// What a screen reader reads of `entry`'s cell in `col`: what the column shows, dates as
-    /// the date setting writes them (#2413; search results always show them in full), and sizes.
+    /// What a screen reader reads of `entry`'s cell in `col`: what the column shows (Date modified
+    /// is always absolute local date/time; Date created follows the date setting, #2413), and sizes.
     /// Nothing for an empty cell or one still being worked out.
     fn cell_a11y_text(&self, col: Col, entry: &Entry, hit: Option<(&SearchHit, &str)>) -> String {
         use super::super::sizes::FolderSize;

@@ -262,9 +262,9 @@ impl Col {
     pub(crate) fn default_width(self) -> Pixels {
         match self {
             Self::Name => theme::col_name_max(),
-            // Full date-times are longer.
+            // Full date-times are longer for Date created; Date modified is always absolute.
             // Scaled like every other column: at 150 % a fixed width was too narrow (#1304).
-            Self::Modified | Self::Created if full_dates() => theme::width_for_text(180.),
+            Self::Created if full_dates() => theme::width_for_text(180.),
             Self::Modified | Self::Created => theme::col_modified(),
             Self::Type => theme::col_type(),
             Self::Size => theme::col_size(),
@@ -760,7 +760,7 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
     }
 }
 
-/// Show full date-times for Modified (instead of short forms like "Today 07:49").
+/// Show full date-times for non-modified date columns (instead of short forms like "Today 07:49").
 /// The name of the short (`full` false) or full date format, with the time now written that way
 /// as the file list writes it on this PC (D#620: a fixed example didn't match the regional
 /// format).

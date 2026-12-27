@@ -1323,8 +1323,26 @@ impl Shell for SystemShell {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::{Duration, UNIX_EPOCH};
 
-    use super::records_as_recent;
+    use super::{SystemShell, records_as_recent};
+    use crate::shell::Shell as _;
+
+    #[test]
+    fn formats_modified_time_and_handles_pre_epoch() {
+        let t = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let text = SystemShell.format_time_modified(t);
+        assert!(text.contains('/'), "{text}");
+        assert!(text.ends_with(" AM") || text.ends_with(" PM"), "{text}");
+        assert!(
+            !text.contains("Today") && !text.contains("Yesterday"),
+            "{text}"
+        );
+        let pre_epoch = UNIX_EPOCH.checked_sub(Duration::from_secs(60));
+        if let Some(before) = pre_epoch {
+            assert_eq!(SystemShell.format_time_modified(before), "");
+        }
+    }
 
     #[test]
     fn opened_files_but_not_launchers_folders_or_arke_s_own_go_on_the_recent_files() {

@@ -617,7 +617,7 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
             cols.iter().find(|c| c.0 == col).map(|c| c.2)
         })
     };
-    let widths = [140., 149., 149., 75.].map(|w| Some(px(w)));
+    let widths = [152., 149., 149., 75.].map(|w| Some(px(w)));
     let size_clears_the_preview = |cx: &mut VisualTestContext, when: &str| {
         let size = drawn(cx, "details-header-size");
         let pane = drawn(cx, "preview-pane");
@@ -647,7 +647,7 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
     // Sizing Size by hand: its divider follows the cursor (Name holds still during the drag),
     // and Name gives up the room on release, down to its minimum.
     drag_divider(&view, cx, Col::Size, px(40.));
-    let widths = [140., 149., 149., 115.].map(|w| Some(px(w)));
+    let widths = [152., 149., 149., 115.].map(|w| Some(px(w)));
     assert_eq!(hand_sized(cx), widths);
     assert_eq!(saved_width(cx, Col::Size), Some(115));
     assert_eq!(columns(&view, cx)[0].2, crate::theme::col_name());
@@ -1027,19 +1027,93 @@ fn date_modified_always_shows_absolute_local_time_and_fits_column(cx: &mut TestA
         "no relative label in status summary: {status:?}"
     );
 
-    // Widest absolute timestamp fits within Col::Modified default width without truncation.
-    let widest_px = cx.update(|window, _| {
-        crate::explorer::text_width(
-            window,
-            "12/28/2026 12:48 PM",
-            crate::theme::fs_12(),
-            gpui::FontWeight::NORMAL,
-        )
+    // Toggling full_dates leaves Date modified and its default column width unchanged while
+    // Date created continues following full_dates.
+    let width_before = crate::prefs::Col::Modified.default_width();
+    change_settings(cx, |st| {
+        st.show_created = true;
+        st.full_dates = true;
     });
-    let default_col_w = crate::prefs::Col::Modified.default_width();
+    assert_eq!(crate::prefs::Col::Modified.default_width(), width_before);
+    let rows_full = screen::Screen::read(cx).labels("ListBoxOption");
+    let today_full = rows_full
+        .iter()
+        .find(|r| r.starts_with("today.txt"))
+        .expect("today.txt row");
     assert!(
-        widest_px <= default_col_w,
-        "widest modified timestamp ({widest_px:?}) must fit in default Col::Modified width ({default_col_w:?})"
+        today_full.contains(", 12/27/2026 1:33 AM, "),
+        "Date modified stays absolute with full_dates=true: {today_full:?}"
+    );
+    change_settings(cx, |st| {
+        st.show_created = false;
+        st.full_dates = false;
+    });
+
+    // Widest absolute timestamps (AM and PM) fit within Col::Modified default width with s_4 pad.
+    let default_col_w = crate::prefs::Col::Modified.default_width();
+    for sample in ["12/28/2026 12:48 AM", "12/28/2026 12:48 PM"] {
+        let widest_px = cx.update(|window, _| {
+            crate::explorer::text_width(
+                window,
+                sample,
+                crate::theme::fs_12(),
+                gpui::FontWeight::NORMAL,
+            )
+        });
+        assert!(
+            widest_px + crate::theme::s_4() <= default_col_w,
+            "widest modified timestamp {sample:?} ({widest_px:?} + pad) must fit in default Col::Modified width ({default_col_w:?})"
+        );
+    }
+}
+
+/// Same UTC `SystemTime` converts to different local calendar dates/times under different
+/// explicit timezone offsets, and preview pane Info matches absolute modified formatting.
+#[gpui::test]
+fn date_modified_converts_local_timezone_and_matches_preview_info(cx: &mut TestAppContext) {
+    use crate::shell::Shell as _;
+
+    // 2026-12-31 23:30:00 UTC -> 12/31/2026 6:30 PM at UTC-5, 1/1/2027 12:30 AM at UTC+1.
+    let utc_boundary = local_stamp(2026, 12, 31, 23, 30, 0);
+    let shell_west = FakeShell::default();
+    *shell_west.local_offset_secs.lock() = Some(-5 * 3600);
+    assert_eq!(
+        shell_west.format_time_modified(utc_boundary),
+        "12/31/2026 6:30 PM"
+    );
+    let shell_east = FakeShell::default();
+    *shell_east.local_offset_secs.lock() = Some(3600);
+    assert_eq!(
+        shell_east.format_time_modified(utc_boundary),
+        "1/1/2027 12:30 AM"
+    );
+
+    // Preview pane Info (screen reader + visual) uses the same absolute modified timestamp.
+    let dir = r"C:\abs_dates_preview";
+    let fs = FakeFs::new();
+    let entry = Entry::new("boundary.txt", EntryKind::File, 12, Some(utc_boundary), 0);
+    fs.insert_dir(dir, vec![entry]);
+    let shell = Arc::new(shell_west);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, dir);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir));
+    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    screen::connect(cx);
+    let labels = screen::Screen::read(cx).labels("StaticText");
+    let modified_label = format!("{}: 12/31/2026 6:30 PM", t!("col.modified"));
+    assert!(
+        labels.iter().any(|l| l == &modified_label)
+            || screen::Screen::read(cx)
+                .in_order()
+                .iter()
+                .any(|n| n.label() == modified_label),
+        "expected preview pane modified row {modified_label:?} in a11y tree"
     );
 }
 

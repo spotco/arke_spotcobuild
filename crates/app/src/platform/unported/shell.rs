@@ -37,6 +37,10 @@ impl Shell for SystemShell {
         utc_text(time)
     }
 
+    fn format_time_modified(&self, time: SystemTime) -> String {
+        utc_wall_clock(time).map_or_else(String::new, crate::shell::modified_time_text)
+    }
+
     fn file_op(&self, _op: &FileOp, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
         Err(ShellError::Unsupported)
     }
@@ -117,21 +121,31 @@ impl Shell for SystemShell {
     }
 }
 
+/// `time` as UTC wall-clock parts (the local time zone isn't read here, as in `sys::clock`);
+/// `None` before 1970.
+fn utc_wall_clock(time: SystemTime) -> Option<crate::shell::WallClock> {
+    let secs = time
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())?;
+    let (year, month, day) = arke_core::time::civil_from_days(secs.div_euclid(86_400));
+    let of_day = secs.rem_euclid(86_400);
+    Some(crate::shell::WallClock {
+        year,
+        month,
+        day,
+        hour: u32::try_from(of_day / 3600).ok()?,
+        minute: u32::try_from(of_day % 3600 / 60).ok()?,
+    })
+}
+
 /// `time` as `YYYY-MM-DD HH:MM` in UTC (the local time zone isn't read here, as in
 /// `sys::clock`); empty before 1970.
 fn utc_text(time: SystemTime) -> String {
-    let Some(secs) = time
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs()).ok())
-    else {
-        return String::new();
-    };
-    let (year, month, day) = arke_core::time::civil_from_days(secs.div_euclid(86_400));
-    let of_day = secs.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        of_day / 3600,
-        of_day % 3600 / 60
-    )
+    utc_wall_clock(time).map_or_else(String::new, |t| {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            t.year, t.month, t.day, t.hour, t.minute
+        )
+    })
 }

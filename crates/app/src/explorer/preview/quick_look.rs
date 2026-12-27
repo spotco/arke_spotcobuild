@@ -600,7 +600,10 @@ impl PreviewPane {
             }
         }
         if let Some(time) = entry.modified {
-            parts.push(self.services.shell.format_time(time));
+            parts.push(
+                self.date_text(Some(time), super::super::details::DateFormat::Modified)
+                    .to_string(),
+            );
         }
         parts.join(" · ")
     }

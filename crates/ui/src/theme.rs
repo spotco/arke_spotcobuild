@@ -605,7 +605,7 @@ text_width!(filter_menu_w, 208.);
 // the pane, but at least `col_name()` and at most `col_name_max()` (see `explorer/layout.rs`).
 text_width!(col_name, 240.);
 text_width!(col_name_max, 480.);
-text_width!(col_modified, 140.);
+text_width!(col_modified, 152.);
 text_width!(col_type, 130.);
 text_width!(col_size, 84.);
 text_width!(col_extension, 72.);

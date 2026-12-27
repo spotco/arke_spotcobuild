@@ -860,7 +860,8 @@ pub(in crate::explorer) fn size_text(
     }
 }
 
-/// Date column (modified, created) showing `text`, from [`Explorer::date_text`].
+/// Date column (modified, created) showing `text`, from [`Explorer::modified_date_text`] or
+/// [`Explorer::date_text`].
 pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
     div()
         .w(width)

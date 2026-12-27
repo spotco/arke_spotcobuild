@@ -3874,6 +3874,15 @@ mod tests {
         assert!(s.contains("2023") || s.contains("23"), "{s}");
         assert!(s.contains(' '), "{s}");
         assert!(!WinShell.format_time_long(t).is_empty());
+        let modified = WinShell.format_time_modified(t);
+        assert!(modified.contains('/'), "{modified}");
+        assert!(
+            modified.ends_with(" AM") || modified.ends_with(" PM"),
+            "{modified}"
+        );
+        if let Some(before) = UNIX_EPOCH.checked_sub(Duration::from_secs(60)) {
+            assert_eq!(WinShell.format_time_modified(before), "");
+        }
     }
 
     /// Whatever drives this PC has, the optical ones are listed after all the others (#1100).
