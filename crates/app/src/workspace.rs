@@ -734,10 +734,7 @@ impl Workspace {
         );
         // Remember window position and size as they change (in memory, `session_state.rs`).
         let bounds = cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
-            // Before the frame that has no sidebar for the keyboard any more.
-            if this.squeeze_sidebar(window, cx) {
-                this.focus_active(window, cx);
-            }
+            this.last_viewport_width = window.viewport_size().width;
             Self::remember_bounds(window, cx);
         });
         // The sidebar's state is its own; what it asks of the window comes as events.

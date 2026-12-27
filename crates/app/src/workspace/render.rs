@@ -43,10 +43,7 @@ impl Render for Workspace {
         crate::a11y::sync(window);
         // Only the first frame times the start.
         let start_clock = std::mem::take(&mut self.start_clock);
-        // A resize did this already; the scale and the sidebar's width change it too.
-        if self.squeeze_sidebar(window, cx) {
-            cx.defer_in(window, Self::focus_active);
-        }
+        self.last_viewport_width = window.viewport_size().width;
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();

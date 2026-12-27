@@ -881,7 +881,7 @@ impl Workspace {
     ) {
         // The box is drawn in the full sidebar, so it has to show: collapsed, it opens over the
         // content for the rename (Rename in Home's menu, #795).
-        let peek = self.sidebar_is_rail() && !self.sidebar.read(cx).peek.is_open();
+        let peek = Self::sidebar_is_rail() && !self.sidebar.read(cx).peek.is_open();
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             input.set_text(text, cx);

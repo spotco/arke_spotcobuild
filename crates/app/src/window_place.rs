@@ -32,7 +32,7 @@ pub(crate) fn main_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDis
 }
 
 /// The smallest window, at 100%. Microsoft asks for a width of at most 500 so a window fits the
-/// snap layouts (#480); the sidebar is a column of icons then (`theme::squeezes_sidebar`).
+/// snap layouts (#480).
 const MIN_WINDOW: (f32, f32) = (500., 480.);
 
 /// The smallest window at the interface's scale.

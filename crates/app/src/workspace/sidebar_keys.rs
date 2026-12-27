@@ -341,9 +341,9 @@ impl SidebarKeys {
 
 impl Workspace {
     /// Whether the sidebar can take the keyboard (shown, not collapsed to its icons).
-    pub(super) fn sidebar_takes_keys(&self) -> bool {
+    pub(super) fn sidebar_takes_keys() -> bool {
         // Not while it is collapsed, nor while it has nothing to show and isn't drawn.
-        !crate::theme::sidebar_gone() && !self.sidebar_is_rail()
+        !crate::theme::sidebar_gone() && !Self::sidebar_is_rail()
     }
 
     /// The part of the window the keyboard is in.
@@ -452,7 +452,7 @@ impl Workspace {
             self.drawn().spots().count()
         };
         let mut ring: Vec<Stop> = (0..lists).map(Stop::List).collect();
-        if self.sidebar_takes_keys() {
+        if Self::sidebar_takes_keys() {
             ring.push(Stop::Sidebar);
         }
         // A page replaces the panes, the path bar, the pane row and the search box with it: they
@@ -461,7 +461,7 @@ impl Workspace {
         // aren't in the round either (see `step_stop`).
         if !page {
             ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
-        } else if !self.sidebar_takes_keys() && self.shown_page_search(cx).is_some() {
+        } else if !Self::sidebar_takes_keys() && self.shown_page_search(cx).is_some() {
             // With the sidebar collapsed the page would be the only stop and Tab would go
             // nowhere: its search box is in the round then (#795).
             ring.push(Stop::Search);
@@ -564,7 +564,7 @@ impl Workspace {
         let order = Region::ORDER;
         let now = self.region(window, cx);
         let at = order.iter().position(|r| *r == now).unwrap_or(0);
-        let sidebar = self.sidebar_takes_keys();
+        let sidebar = Self::sidebar_takes_keys();
         // A page replaces the pane row, the search box and (but on Home, #479) the path bar
         // with it: F6 skips them, as Tab does (`stops`), or the keyboard is left on something
         // not drawn (#795). A page's own search box is an area of its own, and so is the Recycle

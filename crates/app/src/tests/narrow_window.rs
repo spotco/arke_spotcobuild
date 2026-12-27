@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! GPUI tests: a window too narrow for the full sidebar (#480).
+//! GPUI tests: narrow windows keep the full sidebar expanded until manually collapsed.
 
 use super::favorites::change;
 use super::*;
@@ -17,10 +17,10 @@ fn resize(cx: &mut VisualTestContext, width: f32) {
     cx.run_until_parked();
 }
 
-/// The sidebar turns to its column of icons in a narrow window and back in a wider one, without
-/// touching the setting; one dragged narrow stays while the folder has room beside it.
+/// Resizing below 720 px never collapses the sidebar automatically; the sidebar resize edge stays
+/// available and usable at narrow widths.
 #[gpui::test]
-fn a_narrow_window_shows_the_sidebar_as_icons(cx: &mut TestAppContext) {
+fn a_narrow_window_keeps_the_sidebar_expanded(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
@@ -28,74 +28,110 @@ fn a_narrow_window_shows_the_sidebar_as_icons(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\a"));
 
     resize(cx, 720.);
-    assert_eq!(width(cx), theme::sidebar_full_width(), "as before");
+    assert_eq!(width(cx), theme::sidebar_full_width());
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
     assert!(cx.debug_bounds("sidebar-edge").is_some());
 
     resize(cx, 500.);
+    assert_eq!(width(cx), theme::sidebar_full_width(), "stays expanded");
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!(
+        cx.debug_bounds("sidebar-edge").is_some(),
+        "edge stays usable"
+    );
+    assert!(!settings(cx).sidebar_collapsed);
+
+    // Dragging the sidebar edge works in a narrow window too.
+    let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
+    let none = gpui::Modifiers::none();
+    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, none);
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(180.), edge.y),
+        Some(gpui::MouseButton::Left),
+        none,
+    );
+    cx.simulate_mouse_up(
+        gpui::point(gpui::px(180.), edge.y),
+        gpui::MouseButton::Left,
+        none,
+    );
+    cx.run_until_parked();
+    assert_eq!(width(cx), gpui::px(180.));
+    assert!(!settings(cx).sidebar_collapsed);
+
+    // Dragging past the collapse threshold still manually collapses, and expanding restores it.
+    let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
+    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, none);
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(60.), edge.y),
+        Some(gpui::MouseButton::Left),
+        none,
+    );
+    cx.simulate_mouse_up(
+        gpui::point(gpui::px(60.), edge.y),
+        gpui::MouseButton::Left,
+        none,
+    );
+    cx.run_until_parked();
     assert_eq!(width(cx), theme::rail_w());
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
-    assert!(cx.debug_bounds("sidebar-edge").is_none(), "no room to drag");
-    assert!(!settings(cx).sidebar_collapsed, "the setting stays");
+    assert!(settings(cx).sidebar_collapsed);
+    assert!(cx.debug_bounds("sidebar-edge").is_some());
 
+    // Widening does not override manual collapse.
     resize(cx, 1000.);
-    assert_eq!(width(cx), theme::sidebar_full_width(), "back by itself");
-
-    change(cx, |st| st.sidebar_width = 180.);
-    resize(cx, 660.);
-    assert_eq!(width(cx), theme::sidebar_full_width(), "there is room");
-    change(cx, |st| st.sidebar_width = 420.);
-    resize(cx, 720.);
-    assert_eq!(width(cx), theme::sidebar_full_width(), "as before");
+    assert_eq!(width(cx), theme::rail_w());
+    assert!(settings(cx).sidebar_collapsed);
 }
 
-/// Ctrl+B in a narrow window opens the sidebar over the content with the keyboard in it, and
-/// closes it again; so does the keyboard leaving it. A wider window doesn't keep it open.
+/// Ctrl+B in a narrow window manually collapses and expands the sidebar (persisting the setting)
+/// rather than opening a temporary overlay, and resizing never flips the user's choice.
 #[gpui::test]
-fn ctrl_b_opens_the_sidebar_over_a_narrow_window(cx: &mut TestAppContext) {
+fn ctrl_b_toggles_sidebar_manually_in_a_narrow_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
     resize(cx, 500.);
-    let open = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-peek").is_some();
     let list = view.read_with(cx, gpui::Focusable::focus_handle);
-    let keys = |cx: &mut VisualTestContext| !cx.update(|window, _| list.is_focused(window));
+    let keys_in_sidebar =
+        |cx: &mut VisualTestContext| !cx.update(|window, _| list.is_focused(window));
 
-    cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(open(cx) && keys(cx));
-    assert_eq!(width(cx), theme::rail_w(), "over the content");
-    assert!(!settings(cx).sidebar_collapsed);
-
-    cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(!open(cx) && !keys(cx));
-
-    cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    cx.update(|window, cx| window.focus(&list, cx));
-    cx.run_until_parked();
-    assert!(!open(cx), "gone with the keyboard");
-
-    cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    resize(cx, 1000.);
-    assert!(!open(cx));
-    resize(cx, 500.);
-    assert!(!open(cx), "not open by itself");
-
-    // The keyboard in the full sidebar goes to the folder when the window gets too narrow.
-    resize(cx, 1000.);
+    // Starts expanded; keyboard focus in the sidebar survives narrow resizing.
+    assert_eq!(width(cx), theme::sidebar_full_width());
     cx.simulate_keystrokes("f6");
     cx.run_until_parked();
-    assert!(keys(cx));
+    assert!(keys_in_sidebar(cx));
+    resize(cx, 540.);
+    assert!(keys_in_sidebar(cx));
     resize(cx, 500.);
-    assert!(!keys(cx));
+    assert!(keys_in_sidebar(cx));
+
+    // Ctrl+B manually collapses to the rail and moves focus back to the folder list.
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    assert_eq!(width(cx), theme::rail_w());
+    assert!(cx.debug_bounds("sidebar-rail").is_some());
+    assert!(cx.debug_bounds("sidebar-peek").is_none());
+    assert!(settings(cx).sidebar_collapsed);
+    assert!(!keys_in_sidebar(cx));
+
+    // Ctrl+B again expands back to the full sidebar.
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    assert_eq!(width(cx), theme::sidebar_full_width());
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!(!settings(cx).sidebar_collapsed);
+
+    // Resizing wide and back to narrow keeps it expanded.
+    resize(cx, 1000.);
+    assert_eq!(width(cx), theme::sidebar_full_width());
+    resize(cx, 500.);
+    assert_eq!(width(cx), theme::sidebar_full_width());
 }
 
-/// In the smallest window the buttons at the bottom of the column of icons and the palette are
-/// whole.
+/// In the smallest window the buttons at the bottom of the collapsed rail and the palette are
+/// whole, and the expanded sidebar leaves the file pane intact without clipping the palette.
 #[gpui::test]
 fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -124,29 +160,22 @@ fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
         });
     });
     resize(cx, 500.);
-    assert!(cx.debug_bounds("rail One").is_some());
-    let settings = format!("rail {}", t!("settings.title"));
-    let bottom = cx.debug_bounds(settings.leak()).unwrap().bottom();
-    assert!(bottom <= gpui::px(480.), "{bottom:?}");
+    assert_eq!(width(cx), theme::sidebar_full_width());
 
+    // Palette stays inside the smallest window even with the full sidebar open.
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     let palette = cx.debug_bounds("location-palette").unwrap();
     assert!(palette.left() > gpui::px(0.) && palette.right() < gpui::px(500.));
     assert!(palette.bottom() <= gpui::px(480.), "{palette:?}");
-}
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
 
-/// Two windows of different widths each have their own sidebar.
-#[gpui::test]
-fn each_window_fits_its_own_sidebar(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_many(r"C:\a", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    resize(cx, 500.);
-    // Another, wider window drew last.
-    theme::set_sidebar_squeezed(false);
-    assert!(ws.update(cx, |ws, _| ws.sidebar_is_rail()));
-    resize(cx, 1000.);
-    theme::set_sidebar_squeezed(true);
-    assert!(!ws.update(cx, |ws, _| ws.sidebar_is_rail()));
+    // Manually collapsed rail in the smallest window still keeps its bottom buttons inside.
+    change(cx, |st| st.sidebar_collapsed = true);
+    assert_eq!(width(cx), theme::rail_w());
+    assert!(cx.debug_bounds("rail One").is_some());
+    let settings = format!("rail {}", t!("settings.title"));
+    let bottom = cx.debug_bounds(settings.leak()).unwrap().bottom();
+    assert!(bottom <= gpui::px(480.), "{bottom:?}");
 }

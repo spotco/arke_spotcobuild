@@ -12,9 +12,6 @@
 //! (right click the column to turn that off). Only the edge: resting on the buttons, on the way
 //! to one of them, opened it by accident (#1154). Clicking the Shelf opens it the same way, since
 //! its items need the full width.
-//!
-//! A window too narrow for the full sidebar shows the column whatever the setting says (#480), and
-//! Ctrl+B and the button open the sidebar over the content there, with the keyboard in it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,8 +45,6 @@ pub(super) struct Peek {
     /// The open-over-the-content sidebar just closed and fades out (serial, for the animation id).
     ghost: Option<u64>,
     ghost_task: Option<gpui::Task<()>>,
-    /// The column was there for want of room at the last render, not by the setting (#480).
-    squeezed: bool,
 }
 
 /// What holds the full sidebar open over the collapsed one, whatever the pointer does.
@@ -243,64 +238,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_is_rail() && theme::sidebar_squeezed() {
-            self.toggle_squeezed(window, cx);
-            return;
-        }
         let collapsing = !theme::sidebar_collapsed();
         self.collapse_sidebar(collapsing, true, window, cx);
     }
 
-    /// Whether this window's sidebar is its column of icons: the setting, or no room for all of
-    /// it. The theme's answer is that of the window drawn last, so an event asks here first.
-    pub(crate) fn sidebar_is_rail(&self) -> bool {
-        theme::set_sidebar_squeezed(theme::squeezes_sidebar(self.last_viewport_width));
+    /// Whether the sidebar is collapsed to its column of icons.
+    pub(crate) fn sidebar_is_rail() -> bool {
         theme::sidebar_collapsed()
-    }
-
-    /// The sidebar turns to its column of icons in a window too narrow for it, and back once
-    /// there is room. Whether the keyboard was in it, and has to go to the folder.
-    pub(super) fn squeeze_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        self.last_viewport_width = window.viewport_size().width;
-        self.sidebar_is_rail();
-        let squeezed = theme::sidebar_squeezed();
-        if self.sidebar.read(cx).peek.squeezed == squeezed {
-            return false;
-        }
-        // The keyboard in the sidebar would go with it, as when it collapses.
-        let had_keys = squeezed && self.sidebar.read(cx).focus.contains_focused(window, cx);
-        self.sidebar.update(cx, |s, cx| {
-            s.peek.bump();
-            s.peek.squeezed = squeezed;
-            s.peek.open = false;
-            s.peek.held = Held::No;
-            cx.notify();
-        });
-        for spot in self.drawn().spots() {
-            self.view_at(spot).update(cx, |_, cx| cx.notify());
-        }
-        had_keys
-    }
-
-    /// Ctrl+B or the sidebar button where the window has no room for the full sidebar: it opens
-    /// over the content, with the keyboard in it until that leaves, or closes again.
-    fn toggle_squeezed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.sidebar.read(cx).peek.open {
-            self.hold_peek(Held::ForKeys, cx);
-            self.focus_region(super::sidebar_keys::Region::Sidebar, window, cx);
-            return;
-        }
-        let had_keys = self.sidebar.read(cx).focus.contains_focused(window, cx);
-        self.sidebar.update(cx, |s, _| {
-            s.peek.bump();
-            s.peek.open = false;
-            s.peek.held = Held::No;
-        });
-        self.fade_out_peek(cx);
-        cx.notify();
-        if had_keys {
-            self.focus_active(window, cx);
-        }
     }
 
     /// Collapses the sidebar to its column of icons or expands it (`collapse`), keeping the
@@ -468,7 +412,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PEEK_OPEN).await;
             let _ = this.update(cx, |this, cx| {
-                if this.sidebar.read(cx).peek.is_current(ticket) && this.sidebar_is_rail() {
+                if this.sidebar.read(cx).peek.is_current(ticket) && Self::sidebar_is_rail() {
                     this.sidebar.update(cx, |s, _| s.peek.open = true);
                     cx.notify();
                 }
