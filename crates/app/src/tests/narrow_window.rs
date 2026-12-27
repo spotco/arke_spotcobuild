@@ -179,3 +179,45 @@ fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     let bottom = cx.debug_bounds(settings.leak()).unwrap().bottom();
     assert!(bottom <= gpui::px(480.), "{bottom:?}");
 }
+
+/// In a narrow (<720 px) window the sidebar starts expanded, clicking the toggle button manually
+/// collapses it to the rail (preserving hover-peek when enabled), and clicking again re-expands it.
+#[gpui::test]
+fn toggle_button_and_hover_peek_work_in_a_narrow_window(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    change(cx, |st| st.sidebar_peek = true);
+
+    resize(cx, 540.);
+    assert_eq!(width(cx), theme::sidebar_full_width(), "stays expanded");
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!(!settings(cx).sidebar_collapsed);
+
+    // Click the sidebar toggle button to manually collapse.
+    let toggle = cx.debug_bounds("sidebar-toggle").unwrap().center();
+    cx.simulate_click(toggle, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(width(cx), theme::rail_w());
+    assert!(cx.debug_bounds("sidebar-rail").is_some());
+    assert!(settings(cx).sidebar_collapsed);
+
+    // Hovering at the left edge opens the peek overlay while manually collapsed.
+    let rail = cx.debug_bounds("sidebar-rail").unwrap().center();
+    let edge = gpui::point(gpui::px(2.), rail.y);
+    cx.simulate_mouse_move(edge, None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sidebar-peek").is_some());
+
+    // Click the toggle button again to manually expand back to the full sidebar.
+    let toggle = cx.debug_bounds("sidebar-toggle").unwrap().center();
+    cx.simulate_click(toggle, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(width(cx), theme::sidebar_full_width());
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!(cx.debug_bounds("sidebar-peek").is_none());
+    assert!(!settings(cx).sidebar_collapsed);
+}
