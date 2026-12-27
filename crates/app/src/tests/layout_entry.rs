@@ -79,7 +79,7 @@ fn open_appearance(cx: &mut VisualTestContext) {
 fn change_everywhere(cx: &mut VisualTestContext) {
     change(cx, |st| {
         crate::layout::put_nav_at(st, NavPlace::PaneBar);
-        st.nav_hidden = vec!["refresh".to_owned()];
+        st.nav_hidden = Some(vec!["refresh".to_owned()]);
         st.pane_bar_hidden = Some(vec!["cut".to_owned()]);
         st.hidden_sections = vec![SidebarSection::Network];
     });
@@ -139,7 +139,10 @@ fn reset_layout_resets_everything_and_undo_restores(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hidden_item_listed_in_settings_shows_again(cx: &mut TestAppContext) {
     let (_ws, cx) = open(cx);
-    change(cx, crate::layout::show_all_pane_bar);
+    change(cx, |st| {
+        crate::layout::show_all_pane_bar(st);
+        crate::layout::show_all_nav(st);
+    });
     open_appearance(cx);
     for item in ["Refresh", "Cut", "Network"] {
         assert!(
@@ -165,7 +168,10 @@ fn a_hidden_item_listed_in_settings_shows_again(cx: &mut TestAppContext) {
     );
     assert!(!drawn(cx, "settings-layout-show-Cut"), "and off the list");
     assert!(drawn(cx, "settings-layout-show-Refresh"));
-    assert_eq!(current(cx).nav_hidden, ["refresh"]);
+    assert_eq!(
+        current(cx).nav_hidden.as_deref(),
+        Some(&["refresh".to_owned()][..])
+    );
     assert_eq!(current(cx).hidden_sections, [SidebarSection::Network]);
 }
 

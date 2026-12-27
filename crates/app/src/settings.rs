@@ -1209,9 +1209,11 @@ pub(crate) struct Settings {
     /// still work. `None` is the built-in minimal bar (all inline actions and view tools hidden,
     /// accessible from the trailing hamburger menu).
     pub(crate) pane_bar_hidden: Option<Vec<String>>,
-    /// The navigation group's buttons taken off it (`refresh`, `edit_layout`); Back and Forward
-    /// can be hidden too.
-    pub(crate) nav_hidden: Vec<String>,
+    /// The navigation group's buttons taken off it (`refresh`, `edit_layout`, `sidebar_toggle`);
+    /// Back and Forward can be hidden too. `None` is the built-in minimal default (Refresh, Edit
+    /// layout, and Collapse sidebar hidden from the window top-left and available from the pane
+    /// hamburger menu).
+    pub(crate) nav_hidden: Option<Vec<String>>,
     /// The navigation group's buttons in the sidebar's top row, in their order (`layout.rs`
     /// keys: `back`, `forward`, `refresh`, `edit_layout`). Both lists empty: built-in placement
     /// (`back` and `forward` in the pane bar, `refresh` and `edit_layout` in the sidebar top row;
@@ -1574,7 +1576,7 @@ impl Default for Settings {
             sidebar_foot: None,
             pane_bar_order: Vec::new(),
             pane_bar_hidden: None,
-            nav_hidden: Vec::new(),
+            nav_hidden: None,
             nav_sidebar_top: Vec::new(),
             nav_pane_bar: Vec::new(),
             layout_tip_seen: false,
@@ -3757,7 +3759,7 @@ mod tests {
         let old = read(br#"{"show_hidden": true, "hidden_sections": ["network"]}"#);
         assert!(old.show_hidden);
         assert!(old.sidebar_order.is_empty() && old.pane_bar_order.is_empty());
-        assert!(old.pane_bar_hidden.is_none() && old.nav_hidden.is_empty());
+        assert!(old.pane_bar_hidden.is_none() && old.nav_hidden.is_none());
         assert_eq!(old.hidden_sections, vec![SidebarSection::Network]);
 
         let arranged = read(
@@ -3770,7 +3772,10 @@ mod tests {
             arranged.pane_bar_hidden.as_deref(),
             Some(&["cut".to_owned()][..])
         );
-        assert_eq!(arranged.nav_hidden, ["refresh"]);
+        assert_eq!(
+            arranged.nav_hidden.as_deref(),
+            Some(&["refresh".to_owned()][..])
+        );
         let json = serde_json::to_string(&arranged).unwrap();
         assert!(json.contains(r#""pane_bar_hidden":["cut"]"#), "{json}");
 

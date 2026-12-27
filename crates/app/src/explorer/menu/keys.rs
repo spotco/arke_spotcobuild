@@ -376,6 +376,23 @@ impl Explorer {
         // A drop whose menu closed without an answer is cancelled.
         self.pending_drop = None;
         if let Some(mut menu) = self.context_menu.open.take() {
+            if menu.pane_menu {
+                let serial = menu.serial;
+                self.context_menu.pane_menu_closed_serial = Some(serial);
+                let weak = cx.weak_entity();
+                // Double-defer so both synchronous `on_mouse_down_out` and deferred
+                // `popup::pass_to` clicks on the hamburger button observe this dismissal before
+                // it resets.
+                gpui::App::defer(cx, move |cx| {
+                    gpui::App::defer(cx, move |cx| {
+                        let _ = weak.update(cx, |this, _| {
+                            if this.context_menu.pane_menu_closed_serial == Some(serial) {
+                                this.context_menu.pane_menu_closed_serial = None;
+                            }
+                        });
+                    });
+                });
+            }
             menu.hover_task = None;
             menu.watch.clear();
             self.give_back_keys(&menu, window, cx);

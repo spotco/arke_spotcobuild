@@ -158,6 +158,7 @@ icons![
     Check => "check",
     Settings => "settings",
     Menu => "menu",
+    Hamburger => "hamburger",
     Sidebar => "sidebar",
     // Settings card icons
     Theme => "theme",

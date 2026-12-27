@@ -2645,6 +2645,7 @@ mod tests {
     fn items_land_where_the_model_allows() {
         let mut s = Settings::default();
         layout::show_all_pane_bar(&mut s);
+        layout::show_all_nav(&mut s);
         layout::put_nav_at(&mut s, NavPlace::SidebarTop);
         let all = Scene::All;
         assert_eq!(
@@ -2658,8 +2659,8 @@ mod tests {
             land(&mut s, Target::Tray, Item::Back, all),
             Some(layout::hidden_text(Item::Back, true))
         );
-        assert!(!s.nav_hidden.is_empty());
-        s.nav_hidden.clear();
+        assert!(s.nav_hidden.as_deref().is_some_and(|h| !h.is_empty()));
+        layout::show_all_nav(&mut s);
         assert_eq!(land(&mut s, Target::Tray, Item::Tabs, all), None);
         // Refresh goes alone; let go anywhere on the pane bar, it goes there.
         assert!(land(&mut s, Target::Item(Item::Sort), Item::Refresh, all).is_some());

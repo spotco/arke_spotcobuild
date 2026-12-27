@@ -177,9 +177,57 @@ impl Explorer {
         self.open_context_menu_with(position, extended, window, cx);
     }
 
+    /// Mouse press on the pane hamburger button: if the hamburger menu is open (or was just
+    /// dismissed by this same mouse press via `on_mouse_down_out` / popup dismissal), close it
+    /// and suppress the upcoming `on_click` so the click toggles the menu closed.
+    pub(crate) fn pane_menu_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.open.as_ref().is_some_and(|m| m.pane_menu) {
+            self.close_menu(window, cx);
+            self.context_menu.pane_menu_closed_serial = None;
+            self.context_menu.pane_menu_suppress_click = true;
+            return;
+        }
+        self.context_menu.pane_menu_suppress_click =
+            self.context_menu.pane_menu_closed_serial.take().is_some();
+    }
+
+    /// Click (release) on the pane hamburger button: opens the menu after the window has
+    /// activated on release (`first_mouse` safe), unless this click already closed it on press.
+    pub(crate) fn pane_menu_click(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.context_menu.pane_menu_suppress_click) {
+            return;
+        }
+        self.open_pane_menu(position, window, cx);
+    }
+
+    /// Toggles the pane bar's compact hamburger menu (keyboard / screen reader activation):
+    /// closes it if already open, otherwise opens it at `position`.
+    pub(crate) fn toggle_pane_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_menu.open.as_ref().is_some_and(|m| m.pane_menu) {
+            self.close_menu(window, cx);
+            self.context_menu.pane_menu_closed_serial = None;
+            return;
+        }
+        if self.context_menu.pane_menu_closed_serial.take().is_some() {
+            return;
+        }
+        self.open_pane_menu(position, window, cx);
+    }
+
     /// Opens the pane bar's compact hamburger menu at `position`, exposing every action
     /// previously inline on the pane bar (folder/selection actions, Sort, View modes & options,
-    /// Preview, Split, Refresh, Edit layout) with keyboard navigation and active state checkmarks.
+    /// Preview, Split, Refresh, Edit layout, Collapse/Expand sidebar) with keyboard navigation
+    /// and active state checkmarks.
     pub(crate) fn open_pane_menu(
         &mut self,
         position: Point<Pixels>,
@@ -187,14 +235,24 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.cancel_early_menu();
+        self.context_menu.pane_menu_closed_serial = None;
+        self.context_menu.pane_menu_suppress_click = false;
         let targets = if self.search.mode {
             Vec::new()
         } else {
             self.menu_targets()
         };
         let entries = self.build_pane_menu(&targets, cx);
-        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
-        menu.align_right = true;
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        self.release_shell_menu();
+        let mut menu = ContextMenu::new(position, entries, focus, targets, Some(&**cx));
+        menu.pane_menu = true;
+        menu.control_rect = self
+            .context_menu
+            .pane_menu_bounds
+            .get()
+            .map(|b| crate::popup::rect_to_screen(window, b));
         self.show_menu(menu, window, cx);
     }
 
@@ -241,8 +299,13 @@ impl Explorer {
             ));
         }
 
-        // Refresh & Layout customization.
+        // Refresh, Layout customization & Sidebar toggle.
         let (_, _, can_refresh) = self.nav_state();
+        let sidebar_label = if crate::theme::sidebar_collapsed() {
+            t!("sidebar.expand")
+        } else {
+            t!("sidebar.collapse")
+        };
         entries.push(MenuEntry::Separator);
         entries.push(item_if(
             can_refresh,
@@ -251,6 +314,7 @@ impl Explorer {
             C::Refresh,
         ));
         entries.push(item(t!("layout.edit_menu"), KEYED, C::EditLayout));
+        entries.push(item(sidebar_label, KEYED, C::ToggleSidebar));
         decorate(&mut entries);
         entries
     }

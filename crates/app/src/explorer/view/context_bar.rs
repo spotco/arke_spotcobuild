@@ -480,24 +480,41 @@ impl Explorer {
         )
     }
 
-    /// Compact trailing hamburger button at the right end of the pane row, opening the pane menu
+    /// Compact trailing hamburger button at the right end of the pane row, toggling the pane menu
     /// with every top-bar action and view/pane toggle.
-    pub(in crate::explorer) fn render_pane_menu_button(cx: &mut Context<Self>) -> AnyElement {
-        crate::components::IconButton::new("pane-menu", Icon::Menu, t!("sel.more"))
+    pub(in crate::explorer) fn render_pane_menu_button(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let probe = Rc::clone(&self.context_menu.pane_menu_bounds);
+        crate::components::IconButton::new("pane-menu", Icon::Hamburger, t!("sel.more"))
             .size(crate::components::IconButtonSize::Medium)
             .quiet()
             .into_div()
             .debug_selector(|| "pane-menu".to_owned())
             .tooltip_below(t!("sel.more").to_string())
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| probe.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .a11y_on_click(open_pane_menu_by_key(cx.entity().downgrade()))
             .toolbar_menu("pane-menu", open_pane_menu_by_key(cx.entity().downgrade()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_pane_menu(event.position, window, cx);
+                    this.pane_menu_mouse_down(window, cx);
                 }),
             )
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.pane_menu_click(event.position(), window, cx);
+            }))
             .into_any_element()
     }
 
@@ -1309,7 +1326,7 @@ fn open_pane_menu_by_key(
                 let size = window.viewport_size();
                 gpui::point(size.width - theme::s_12(), theme::h_bar() + theme::h_ctx())
             });
-            this.open_pane_menu(at, window, cx);
+            this.toggle_pane_menu(at, window, cx);
         });
     }
 }

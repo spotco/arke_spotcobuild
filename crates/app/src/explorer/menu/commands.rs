@@ -418,6 +418,9 @@ impl Explorer {
             C::EditLayout => {
                 window.dispatch_action(Box::new(crate::layout::EditLayout), cx);
             }
+            C::ToggleSidebar => {
+                window.dispatch_action(Box::new(crate::workspace::ToggleSidebar), cx);
+            }
             C::SetBackground => {
                 if let Some((path, false)) = targets.first().cloned() {
                     crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {

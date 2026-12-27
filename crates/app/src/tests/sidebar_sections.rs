@@ -432,6 +432,7 @@ fn the_collapsed_sidebar_with_the_tabs_first_has_no_gap_above_them(cx: &mut Test
             .map(String::from)
             .to_vec();
         st.sidebar_collapsed = true;
+        crate::layout::show_all_nav(st);
     });
     open_tabs(&ws, cx, 3);
     refresh(cx);

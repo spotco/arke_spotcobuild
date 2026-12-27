@@ -298,8 +298,10 @@ impl Explorer {
         let level = menu.popups.len();
         let path = menu.open.get(..level)?.to_vec();
         let anchor = match level.checked_sub(1) {
-            None if menu.align_right => crate::popup::Anchor::Below {
-                control: crate::popup::ScreenRect::new(menu.at.0, menu.at.1, 0, 0),
+            None if menu.pane_menu => crate::popup::Anchor::Below {
+                control: menu
+                    .control_rect
+                    .unwrap_or_else(|| crate::popup::ScreenRect::new(menu.at.0, menu.at.1, 0, 0)),
                 align_right: true,
             },
             None => crate::popup::Anchor::At(menu.at.0, menu.at.1),

@@ -128,6 +128,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Entity<Explorer>, &mut V
     change(cx, |st| {
         st.layout_tip_seen = true;
         crate::layout::show_all_pane_bar(st);
+        crate::layout::show_all_nav(st);
         crate::layout::put_nav_at(st, crate::settings::NavPlace::SidebarTop);
     });
     (ws, view, cx)
@@ -288,6 +289,7 @@ fn the_drives_are_arranged_and_hidden(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1600.), px(900.)));
     change(cx, |st| {
         st.layout_tip_seen = true;
+        crate::layout::show_all_nav(st);
         st.toggle_collapsed(SidebarSection::ThisPc);
     });
     assert!(!drawn(cx, "sidebar Disk C"), "folded");
@@ -501,9 +503,12 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     );
     assert!(told(cx, &refused));
     drag(cx, "layout-piece-back", "layout-tray");
-    assert_eq!(current(cx).nav_hidden, ["back"]);
+    assert_eq!(
+        current(cx).nav_hidden.as_deref(),
+        Some(&["back".to_owned()][..])
+    );
     click(cx, "layout-piece-back");
-    assert!(current(cx).nav_hidden.is_empty());
+    assert_eq!(current(cx).nav_hidden.as_deref(), Some(&[][..]));
 
     click(cx, "layout-piece-sort");
     assert_eq!(current(cx).pane_bar_hidden.as_deref(), Some(&[][..]));
@@ -524,7 +529,10 @@ fn a_dragged_button_does_not_scroll_the_files_under_it(cx: &mut TestAppContext) 
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(HERE));
     cx.simulate_resize(size(px(1600.), px(900.)));
-    change(cx, |st| st.layout_tip_seen = true);
+    change(cx, |st| {
+        st.layout_tip_seen = true;
+        crate::layout::show_all_nav(st);
+    });
     edit(cx);
     let first = bounds(cx, "row-0");
     let tray = bounds(cx, "layout-tray");
@@ -588,7 +596,10 @@ fn the_editor_works_from_the_keyboard(cx: &mut TestAppContext) {
     tab_to(cx, &refresh);
     cx.simulate_keystrokes("delete");
     settle(cx);
-    assert_eq!(current(cx).nav_hidden, ["refresh"]);
+    assert_eq!(
+        current(cx).nav_hidden.as_deref(),
+        Some(&["refresh".to_owned()][..])
+    );
     assert!(told(cx, &crate::layout::hidden_text(Item::Refresh, true)));
     let hidden_refresh = t!(
         "layout.moved",
@@ -599,7 +610,7 @@ fn the_editor_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(focused(cx), Some(hidden_refresh), "still on it, hidden");
     cx.simulate_keystrokes("enter");
     settle(cx);
-    assert!(current(cx).nav_hidden.is_empty());
+    assert_eq!(current(cx).nav_hidden.as_deref(), Some(&[][..]));
     assert!(told(cx, &crate::layout::hidden_text(Item::Refresh, false)));
     assert_eq!(focused(cx), Some(refresh));
 

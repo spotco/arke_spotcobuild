@@ -1891,7 +1891,7 @@ mod tests {
             sidebar_order: vec!["tabs".to_owned()],
             pane_bar_order: vec!["delete".to_owned()],
             pane_bar_hidden: Some(vec!["cut".to_owned()]),
-            nav_hidden: vec!["refresh".to_owned()],
+            nav_hidden: Some(vec!["refresh".to_owned()]),
             ..Settings::default()
         };
         s.shortcuts

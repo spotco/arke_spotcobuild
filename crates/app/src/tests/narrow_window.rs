@@ -189,7 +189,10 @@ fn toggle_button_and_hover_peek_work_in_a_narrow_window(cx: &mut TestAppContext)
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
-    change(cx, |st| st.sidebar_peek = true);
+    change(cx, |st| {
+        st.sidebar_peek = true;
+        crate::layout::show_all_nav(st);
+    });
 
     resize(cx, 540.);
     assert_eq!(width(cx), theme::sidebar_full_width(), "stays expanded");

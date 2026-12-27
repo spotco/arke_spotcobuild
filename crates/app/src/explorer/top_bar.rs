@@ -656,7 +656,7 @@ impl Explorer {
         let view = self.render_view_controls(&fold, window, cx);
         let divider =
             (info.is_some() && view.is_some()).then(super::view::buttons::vertical_divider);
-        let menu = Self::render_pane_menu_button(cx);
+        let menu = self.render_pane_menu_button(cx);
         if self.toolbar.end() {
             window.request_animation_frame();
         }

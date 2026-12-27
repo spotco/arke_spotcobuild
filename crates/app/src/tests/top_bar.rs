@@ -1530,7 +1530,13 @@ fn tooltips_clear_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(600.), px(500.)), None, Modifiers::none());
     settle(cx);
 
-    // The sidebar button: under the button wherever the mouse is on it.
+    // The sidebar button (when shown): under the button wherever the mouse is on it.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_nav, cx);
+        });
+    });
+    settle(cx);
     let button = bounds(cx, "sidebar-toggle");
     for at in [
         point(button.center().x, button.top() + px(2.)),
@@ -1555,7 +1561,7 @@ fn tooltips_clear_the_pointer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_tooltip_goes_when_the_pointer_leaves_the_window(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1200.);
-    let button = bounds(cx, "sidebar-toggle").center();
+    let button = bounds(cx, "pane-menu").center();
     let leave = |cx: &mut VisualTestContext| {
         cx.simulate_event(gpui::MouseExitEvent {
             position: button,
@@ -1811,7 +1817,7 @@ fn the_new_folder_button_folds_first_and_is_in_the_menu(cx: &mut TestAppContext)
 /// even with a selection — and the filepath bar expands across all freed horizontal space.
 #[gpui::test]
 fn minimal_top_bar_shows_only_nav_path_and_hamburger_by_default(cx: &mut TestAppContext) {
-    const HIDDEN_BY_DEFAULT: [&str; 15] = [
+    const HIDDEN_BY_DEFAULT: [&str; 18] = [
         "new-folder",
         "paste",
         "sel-open",
@@ -1827,6 +1833,9 @@ fn minimal_top_bar_shows_only_nav_path_and_hamburger_by_default(cx: &mut TestApp
         "row-more",
         "sel-more",
         "selection-actions",
+        "refresh",
+        "edit-layout",
+        "sidebar-toggle",
     ];
     let (_ws, view, cx) = open_deep(cx, 1400.);
     let nav = bounds(cx, "pane-nav");
@@ -2070,11 +2079,23 @@ fn toolbar_customization_and_search_work_with_minimal_top_bar(cx: &mut TestAppCo
     assert!(cx.debug_bounds("pane-menu").is_some());
 }
 
-/// The sidebar collapse button is stacked directly to the right of the left-aligned sidebar top
-/// buttons rather than floating across an empty gap to the right edge of the sidebar.
+/// The sidebar collapse button is hidden from the top-left by default (available from the pane
+/// hamburger menu instead), and when unhidden via layout customization it stacks directly to the
+/// right of the left-aligned sidebar top buttons rather than floating to the right edge.
 #[gpui::test]
 fn sidebar_toggle_is_stacked_left_beside_top_row_buttons(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1400.);
+    assert!(cx.debug_bounds("refresh").is_none());
+    assert!(cx.debug_bounds("edit-layout").is_none());
+    assert!(cx.debug_bounds("sidebar-toggle").is_none());
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_nav, cx);
+        });
+    });
+    settle(cx);
+
     let refresh = bounds(cx, "refresh");
     let edit = bounds(cx, "edit-layout");
     let toggle = bounds(cx, "sidebar-toggle");
@@ -2084,4 +2105,82 @@ fn sidebar_toggle_is_stacked_left_beside_top_row_buttons(cx: &mut TestAppContext
         near(toggle_gap, button_gap, 1.),
         "sidebar-toggle should stack beside edit-layout (button_gap={button_gap:?}, toggle_gap={toggle_gap:?})"
     );
+}
+
+/// Clicking the hamburger menu button toggles the menu: opening it on the first click, closing it
+/// when clicked again while open (instead of immediately re-opening), and re-opening on the next
+/// click. Also exposes Collapse/Expand sidebar inside the hamburger menu and toggles the sidebar.
+#[gpui::test]
+fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1400.);
+    let menu_btn = bounds(cx, "pane-menu").center();
+
+    // First click opens the hamburger menu.
+    cx.simulate_click(menu_btn, Modifiers::none());
+    settle(cx);
+    let labels = view.update(cx, |v, _| {
+        v.context_menu
+            .open
+            .as_ref()
+            .expect("hamburger menu open")
+            .labels_at(0)
+    });
+    let collapse = t!("sidebar.collapse").into_owned();
+    let expand = t!("sidebar.expand").into_owned();
+    assert!(
+        labels.contains(&collapse),
+        "missing Collapse sidebar in {labels:?}"
+    );
+    assert!(
+        labels.contains(&t!("nav.refresh").into_owned()),
+        "missing Refresh in {labels:?}"
+    );
+    assert!(
+        labels.contains(&t!("layout.edit_menu").into_owned()),
+        "missing Edit layout in {labels:?}"
+    );
+
+    // Second click on the hamburger button while open closes the menu instead of re-opening it.
+    cx.simulate_click(menu_btn, Modifiers::none());
+    settle(cx);
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_none()),
+        "clicking pane-menu while open should close the menu"
+    );
+
+    // Third click re-opens the menu.
+    cx.simulate_click(menu_btn, Modifiers::none());
+    settle(cx);
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "clicking pane-menu after closing should re-open it"
+    );
+
+    // Running ToggleSidebar from the hamburger menu collapses the sidebar, and re-opening shows
+    // "Expand sidebar" which restores it.
+    assert!(!theme::sidebar_collapsed());
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::ToggleSidebar, window, cx);
+    });
+    settle(cx);
+    assert!(theme::sidebar_collapsed());
+
+    cx.simulate_click(menu_btn, Modifiers::none());
+    settle(cx);
+    let labels = view.update(cx, |v, _| {
+        v.context_menu
+            .open
+            .as_ref()
+            .expect("hamburger menu open after collapse")
+            .labels_at(0)
+    });
+    assert!(
+        labels.contains(&expand),
+        "missing Expand sidebar in {labels:?}"
+    );
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::ToggleSidebar, window, cx);
+    });
+    settle(cx);
+    assert!(!theme::sidebar_collapsed());
 }

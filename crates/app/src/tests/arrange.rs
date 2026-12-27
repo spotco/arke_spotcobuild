@@ -78,6 +78,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Entity<Explorer>, &mut V
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), HERE);
     change(cx, |st| {
         crate::layout::show_all_pane_bar(st);
+        crate::layout::show_all_nav(st);
         crate::layout::put_nav_at(st, crate::settings::NavPlace::SidebarTop);
     });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -389,7 +390,10 @@ fn the_navigation_group_goes_to_the_pane_bar_and_back(cx: &mut TestAppContext) {
     // Refresh hides from its menu; Back and Forward can't.
     side_menus::right_click(cx, "refresh");
     pick(cx, &t!("layout.hide_item", name = t!("layout.refresh")));
-    assert_eq!(current(cx).nav_hidden, ["refresh"]);
+    assert_eq!(
+        current(cx).nav_hidden.as_deref(),
+        Some(&["refresh".to_owned()][..])
+    );
     assert!(!drawn(cx, "refresh") && drawn(cx, "back"));
 
     side_menus::right_click(cx, "back");

@@ -350,6 +350,8 @@ pub(crate) enum MenuCommand {
     ToggleDetailsTree,
     /// Pane hamburger menu: open the layout editor.
     EditLayout,
+    /// Pane hamburger menu: collapse or expand the sidebar.
+    ToggleSidebar,
     /// The preview's text menu: copy the selected text (#273).
     CopyText,
     /// The preview's text menu: select all of the text.
@@ -433,6 +435,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
         C::TogglePreview => Icon::Preview,
+        C::ToggleSidebar => Icon::Sidebar,
         C::Custom(_) => Icon::Bolt,
         _ => return None,
     })
@@ -488,6 +491,7 @@ pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
         C::ToggleHidden => "toggle_hidden",
         C::ToggleExtensions => "toggle_extensions",
         C::EditLayout => "edit_layout",
+        C::ToggleSidebar => "toggle_sidebar",
         C::Paste => "paste",
         C::PasteShortcut => "paste_shortcut",
         C::Undo => "undo",
@@ -1038,9 +1042,12 @@ pub(crate) struct ContextMenu {
     by_window: bool,
     /// What had the keyboard when such a menu opened: it goes back there.
     back: Option<FocusHandle>,
-    /// Line up the menu's right edge with `at.0` (used for the trailing pane hamburger button so
-    /// the menu opens inside the window instead of hanging past its right edge).
-    align_right: bool,
+    /// Whether this menu is the trailing pane hamburger menu (toggled by clicking its button and
+    /// anchored right-aligned below the button).
+    pane_menu: bool,
+    /// Screen rectangle of the control that opened the menu (used with `Anchor::Below` so the
+    /// hamburger menu opens cleanly below the button instead of overlapping the click point).
+    control_rect: Option<crate::popup::ScreenRect>,
 }
 
 /// A pane's context menu through its life: made on a right press, shown on the release, and
@@ -1054,6 +1061,15 @@ pub(crate) struct Menus {
     pub(crate) early: Option<EarlyMenu>,
     /// A dismissed context menu fading out (drawn inert, see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<ContextMenu>>,
+    /// Serial of a pane hamburger menu just dismissed during this click cycle, so clicking the
+    /// hamburger button while open closes the menu instead of re-opening it.
+    pub(crate) pane_menu_closed_serial: Option<u64>,
+    /// Set on `MouseDown` when pressing the hamburger button dismissed an open hamburger menu, so
+    /// the matching `ClickEvent` on release stays closed instead of re-opening it.
+    pub(crate) pane_menu_suppress_click: bool,
+    /// Last drawn window bounds of the pane's hamburger button, for anchoring the popup cleanly
+    /// below it.
+    pub(crate) pane_menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// A menu made on a right press, before it shows on release: what comes back for it meanwhile
@@ -1205,7 +1221,8 @@ impl ContextMenu {
             covers: Vec::new(),
             by_window: false,
             back: None,
-            align_right: false,
+            pane_menu: false,
+            control_rect: None,
         }
     }
 
