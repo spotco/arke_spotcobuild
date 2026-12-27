@@ -2069,3 +2069,19 @@ fn toolbar_customization_and_search_work_with_minimal_top_bar(cx: &mut TestAppCo
     assert!(cx.debug_bounds("toggle-preview").is_none());
     assert!(cx.debug_bounds("pane-menu").is_some());
 }
+
+/// The sidebar collapse button is stacked directly to the right of the left-aligned sidebar top
+/// buttons rather than floating across an empty gap to the right edge of the sidebar.
+#[gpui::test]
+fn sidebar_toggle_is_stacked_left_beside_top_row_buttons(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1400.);
+    let refresh = bounds(cx, "refresh");
+    let edit = bounds(cx, "edit-layout");
+    let toggle = bounds(cx, "sidebar-toggle");
+    let button_gap = edit.left() - refresh.right();
+    let toggle_gap = toggle.left() - edit.right();
+    assert!(
+        near(toggle_gap, button_gap, 1.),
+        "sidebar-toggle should stack beside edit-layout (button_gap={button_gap:?}, toggle_gap={toggle_gap:?})"
+    );
+}

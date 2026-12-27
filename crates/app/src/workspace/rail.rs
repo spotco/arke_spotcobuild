@@ -608,14 +608,12 @@ impl Sidebar {
             });
         }
         // The sidebar's button, unless it was hidden (#948); faded while the layout editor is
-        // open, as the hidden buttons beside it are.
+        // open, as the hidden buttons beside it are. Stacked beside the nav buttons on the left,
+        // leaving the remaining width on the right as window drag area.
         let toggle_hidden = Workspace::sidebar_toggle_hidden(cx);
         let toggle = (editing || !toggle_hidden).then(|| {
             let toggle = Workspace::sidebar_toggle(self.workspace.clone(), cx);
-            div()
-                .pr(theme::s_8())
-                .when(toggle_hidden, |d| d.opacity(0.35))
-                .child(toggle)
+            div().when(toggle_hidden, |d| d.opacity(0.35)).child(toggle)
         });
         // Nothing left in the row but the mark (every button hidden or in the panes' bars): it
         // isn't drawn, so no empty strip stays above the sections (#937). The window is still
@@ -643,13 +641,13 @@ impl Sidebar {
                         .child(crate::brand::sidebar_mark()),
                 )
                 .children(buttons)
+                .children(toggle)
                 .child(
                     super::drag_area_of("brand", self.workspace.clone())
                         .h_full()
                         .flex_1()
                         .min_w_0(),
-                )
-                .children(toggle),
+                ),
         )
     }
 
