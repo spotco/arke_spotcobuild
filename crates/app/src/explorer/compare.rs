@@ -56,7 +56,10 @@ impl Explorer {
 
     /// Context bar chip while comparing: how many items differ here, and a button that selects
     /// them in both panes. `None` outside a comparison.
-    pub(super) fn render_compare_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn render_compare_chip(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if !self.pane.comparing {
             return None;
         }

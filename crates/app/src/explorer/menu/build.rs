@@ -177,6 +177,188 @@ impl Explorer {
         self.open_context_menu_with(position, extended, window, cx);
     }
 
+    /// Opens the pane bar's compact hamburger menu at `position`, exposing every action
+    /// previously inline on the pane bar (folder/selection actions, Sort, View modes & options,
+    /// Preview, Split, Refresh, Edit layout) with keyboard navigation and active state checkmarks.
+    pub(crate) fn open_pane_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        let targets = if self.search.mode {
+            Vec::new()
+        } else {
+            self.menu_targets()
+        };
+        let entries = self.build_pane_menu(&targets, cx);
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
+        menu.align_right = true;
+        self.show_menu(menu, window, cx);
+    }
+
+    /// Rows of the pane bar's hamburger menu.
+    fn build_pane_menu(&self, targets: &[(PathBuf, bool)], cx: &App) -> Vec<MenuEntry> {
+        use MenuCommand as C;
+        let mut entries = self.pane_menu_action_rows(targets);
+
+        // Sort & View submenus with active indicators.
+        entries.push(MenuEntry::Separator);
+        if !self.search.mode {
+            entries.push(self.sort_submenu());
+        }
+        entries.push(self.pane_view_submenu(cx));
+
+        // Pane & split controls with active checkmarks.
+        entries.push(MenuEntry::Separator);
+        entries.push(checked_item(
+            t!("settings.preview"),
+            None,
+            C::TogglePreview,
+            self.display.preview_pane,
+        ));
+        entries.push(checked_item(
+            t!("layout.split"),
+            KEYED,
+            C::ToggleSplit,
+            self.pane.beside,
+        ));
+        if self.pane.pair_toggles {
+            if self.pane.syncable {
+                entries.push(checked_item(
+                    lab("sync", t!("compare.sync_tip")),
+                    KEYED,
+                    C::ToggleSync,
+                    self.pane.synced,
+                ));
+            }
+            entries.push(checked_item(
+                lab("compare", t!("compare.compare_tip")),
+                KEYED,
+                C::ToggleCompare,
+                self.pane.comparing,
+            ));
+        }
+
+        // Refresh & Layout customization.
+        let (_, _, can_refresh) = self.nav_state();
+        entries.push(MenuEntry::Separator);
+        entries.push(item_if(
+            can_refresh,
+            lab("refresh", t!("nav.refresh")),
+            KEYED,
+            C::Refresh,
+        ));
+        entries.push(item(t!("layout.edit_menu"), KEYED, C::EditLayout));
+        decorate(&mut entries);
+        entries
+    }
+
+    /// Folder or selection action rows for the pane hamburger menu.
+    fn pane_menu_action_rows(&self, targets: &[(PathBuf, bool)]) -> Vec<MenuEntry> {
+        use MenuCommand as C;
+        let mut entries: Vec<MenuEntry> = Vec::new();
+        let can_new = self.can_new_folder();
+        let can_paste = self.can_paste_here();
+        if targets.is_empty() {
+            entries.push(item_if(
+                can_new,
+                lab("new_folder", t!("ctx.new_folder")),
+                KEYED,
+                C::NewFolder,
+            ));
+            entries.push(item_if(
+                can_paste,
+                lab("paste", t!("menu.paste")),
+                KEYED,
+                C::Paste,
+            ));
+            if self.archive_to_extract().is_some() {
+                entries.push(item(t!("ctx.extract"), None, C::ExtractAll));
+            }
+            return entries;
+        }
+        let fixed = self.in_fixed_archive();
+        let allows = self.device_allows_here();
+        let allow_delete = !fixed && allows.is_none_or(|a| a.delete);
+        let allow_rename = !fixed && allows.is_none_or(|a| a.rename) && targets.len() == 1;
+        if let Some(peer) = self.peer_target() {
+            let name = arke_core::path::shown_name(peer);
+            entries.push(item(t!("sel.copy_to", name = name), KEYED, C::CopyToPeer));
+            entries.push(item_if(
+                allow_delete,
+                t!("sel.move_to", name = name),
+                KEYED,
+                C::MoveToPeer,
+            ));
+            entries.push(MenuEntry::Separator);
+        }
+        entries.extend([
+            item(lab("open", t!("sel.open")), None, C::Open),
+            item_if(allow_delete, lab("cut", t!("sel.cut")), KEYED, C::Cut),
+            item(lab("copy", t!("sel.copy")), KEYED, C::Copy),
+            item_if(can_paste, lab("paste", t!("menu.paste")), KEYED, C::Paste),
+            item_if(
+                allow_rename,
+                lab("rename", t!("sel.rename")),
+                KEYED,
+                C::Rename,
+            ),
+            item_if(
+                allow_delete,
+                lab("delete", t!("sel.delete")),
+                KEYED,
+                C::Delete,
+            ),
+        ]);
+        if can_new {
+            entries.push(MenuEntry::Separator);
+            entries.push(item(
+                lab("new_folder", t!("ctx.new_folder")),
+                KEYED,
+                C::NewFolder,
+            ));
+        }
+        entries
+    }
+
+    /// View submenu for the pane hamburger menu: all layouts plus view switches (hidden items,
+    /// file extensions, Details tree), each checked when active.
+    fn pane_view_submenu(&self, cx: &App) -> MenuEntry {
+        use MenuCommand as C;
+        let mut entry = self.view_submenu();
+        if let MenuEntry::Submenu { children, .. } = &mut entry {
+            let (show_hidden, show_extensions, details_tree) = SettingsStore::try_global(cx)
+                .map_or((false, true, false), |store| {
+                    let s = &store.read(cx).settings;
+                    (s.show_hidden, s.show_extensions, s.details_tree)
+                });
+            children.push(MenuEntry::Separator);
+            if self.view_mode == ViewMode::Details {
+                children.push(checked_item(
+                    t!("settings.details_tree"),
+                    None,
+                    C::ToggleDetailsTree,
+                    details_tree,
+                ));
+            }
+            children.push(checked_item(
+                t!("settings.show_hidden"),
+                KEYED,
+                C::ToggleHidden,
+                show_hidden,
+            ));
+            children.push(checked_item(
+                t!("settings.show_extensions"),
+                KEYED,
+                C::ToggleExtensions,
+                show_extensions,
+            ));
+        }
+        entry
+    }
+
     fn open_context_menu_with(
         &mut self,
         position: Point<Pixels>,

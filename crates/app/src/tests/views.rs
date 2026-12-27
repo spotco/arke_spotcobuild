@@ -61,6 +61,12 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\many", 300);
     fs.insert_dir(r"C:\other", vec![file("x.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\many");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\many"));
 
     cx.simulate_keystrokes("ctrl-shift-1");
@@ -166,6 +172,12 @@ fn touchpad_pinch_sizes_the_icons(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\many", 300);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\many");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\many"));
     cx.simulate_keystrokes("ctrl-shift-3");
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::MEDIUM));
@@ -198,6 +210,12 @@ fn view_options_flyout(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\many", 50);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\many");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\many"));
     let click = |cx: &mut VisualTestContext, id: &'static str| {
         cx.update(|window, _| window.refresh());
@@ -1736,6 +1754,12 @@ fn the_icon_grid_has_equal_margins_and_clicks_still_hit_tiles(cx: &mut TestAppCo
     let fs = FakeFs::new();
     fs.insert_many(r"C:\many", 60);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\many");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\many"));
     for width in [700., 913., 1100., 1337.] {
         cx.simulate_resize(gpui::size(px(width), px(800.)));
@@ -1842,6 +1866,12 @@ fn a_narrow_icon_grid_keeps_one_clickable_column(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\many", 10);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\many");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\many"));
     cx.simulate_keystrokes("ctrl-shift-1");
     cx.simulate_resize(gpui::size(px(300.), px(800.)));

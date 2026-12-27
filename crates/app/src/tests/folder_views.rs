@@ -678,6 +678,13 @@ const DEFAULT_LOOK: (ViewMode, (SortColumn, bool), bool, bool) =
 
 /// Clicks `id`.
 fn click(cx: &mut VisualTestContext, id: &'static str) {
+    if id == "sort-options" || id == "view-options" {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(crate::layout::show_all_pane_bar, cx);
+            });
+        });
+    }
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let at = cx
@@ -690,6 +697,12 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 
 /// Clicks `id` in the Sort flyout, opened for it and closed again.
 fn in_sort_flyout(view: &Entity<Explorer>, cx: &mut VisualTestContext, id: &'static str) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     click(cx, "sort-options");
     click(cx, id);
     cx.simulate_keystrokes("escape");

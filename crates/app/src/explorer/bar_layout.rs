@@ -68,7 +68,8 @@ impl Explorer {
             self.toolbar
                 .begin_lead(held, held && window.last_input_was_keyboard());
             let nav = self.render_pane_nav(cx);
-            let row = self.render_pane_row(window, cx);
+            let has_nav = nav.is_some();
+            let row = self.render_pane_row(has_nav, window, cx);
             div()
                 .flex()
                 .flex_none()
@@ -79,7 +80,7 @@ impl Explorer {
                 .child(div().flex_1().min_w_0().flex().flex_col().child(row))
                 .into_any_element()
         } else {
-            self.render_pane_row(window, cx)
+            self.render_pane_row(false, window, cx)
         };
         // Where the pages put their search box (`top_bar.rs`), from the bar's own edge.
         let measured = self.measure_pane_bar(cx);
@@ -248,8 +249,7 @@ impl Explorer {
                         Item::Compare => self.pane.pair_toggles,
                         _ => true,
                     };
-                    // Hidden, the view switcher still has View options in its place.
-                    present && (bar.shows(*item) || *item == Item::View)
+                    present && bar.shows(*item)
                 })
                 .collect(),
             // The navigation group's buttons put here, which move among themselves.

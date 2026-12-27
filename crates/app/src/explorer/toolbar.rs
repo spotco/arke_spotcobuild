@@ -302,6 +302,14 @@ impl Explorer {
         self.toolbar.focus.is_focused(window)
     }
 
+    /// Anchor point under the currently focused toolbar button, if measured.
+    pub(super) fn toolbar_button_anchor(&self) -> Option<gpui::Point<gpui::Pixels>> {
+        self.toolbar
+            .drawn
+            .get()
+            .map(|b| gpui::point(b.left(), b.bottom()))
+    }
+
     /// The pane row's place for the keyboard, for what took it from there to give it back, on the
     /// button it was on.
     pub(crate) const fn toolbar_focus(&self) -> &FocusHandle {

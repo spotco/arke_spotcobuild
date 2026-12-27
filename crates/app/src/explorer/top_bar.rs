@@ -597,10 +597,12 @@ impl Explorer {
 
     // ───────────────────────── Pane row ─────────────────────────
 
-    /// The pane's first row: Up, the path bar, the folder's or the selection's buttons, and the
-    /// view buttons. What the pane is searched for is the search box's (`search_tokens.rs`).
+    /// The pane's first row: Up, the path bar, optional inline folder/selection actions and view
+    /// tools (hidden by default in the minimal bar, customizable via layout settings), and the
+    /// compact trailing hamburger menu.
     pub(super) fn render_pane_row(
         &mut self,
+        has_nav: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -637,7 +639,8 @@ impl Explorer {
         let held = self.toolbar.focus.is_focused(window);
         self.toolbar
             .begin(held, held && window.last_input_was_keyboard());
-        // Up, the folder's or the selection's actions, the view buttons.
+        // Up, optional inline folder/selection actions, optional inline view tools, and the
+        // trailing hamburger menu.
         let up = super::ghost_button(
             "up",
             Icon::ArrowUp,
@@ -650,9 +653,10 @@ impl Explorer {
             Some(layout) if selecting => self.render_selection_actions(layout, cx),
             _ => self.render_folder_actions(self.compact_bar(), cx),
         };
-        let view = self
-            .render_view_controls(&fold, window, cx)
-            .into_any_element();
+        let view = self.render_view_controls(&fold, window, cx);
+        let divider =
+            (info.is_some() && view.is_some()).then(super::view::buttons::vertical_divider);
+        let menu = Self::render_pane_menu_button(cx);
         if self.toolbar.end() {
             window.request_animation_frame();
         }
@@ -678,7 +682,7 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .h(theme::h_ctx())
-            .pl(theme::s_8())
+            .pl(if has_nav { theme::s_2() } else { theme::s_8() })
             .pr(theme::s_12())
             .child(up)
             .child(
@@ -697,9 +701,10 @@ impl Explorer {
                     .children(path_box.as_ref().map(|slot| measure(&slot.path)))
                     .child(path),
             )
-            .child(info)
-            .child(super::view::buttons::vertical_divider())
-            .child(view)
+            .children(info)
+            .children(divider)
+            .children(view)
+            .child(menu)
             .into_any_element()
     }
 
@@ -743,7 +748,11 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .h(theme::h_ctx())
-            .pl(theme::s_8())
+            .pl(if nav.is_some() {
+                theme::s_2()
+            } else {
+                theme::s_8()
+            })
             .pr(theme::s_12())
             .child(up)
             .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))

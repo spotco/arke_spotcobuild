@@ -1206,15 +1206,16 @@ pub(crate) struct Settings {
     /// (`layout.rs` keys), empty for the built-in order.
     pub(crate) pane_bar_order: Vec<String>,
     /// The pane bar's buttons taken off it (`layout.rs` keys): their keys, menus and commands
-    /// still work.
-    pub(crate) pane_bar_hidden: Vec<String>,
+    /// still work. `None` is the built-in minimal bar (all inline actions and view tools hidden,
+    /// accessible from the trailing hamburger menu).
+    pub(crate) pane_bar_hidden: Option<Vec<String>>,
     /// The navigation group's buttons taken off it (`refresh`, `edit_layout`); Back and Forward
-    /// always show.
+    /// can be hidden too.
     pub(crate) nav_hidden: Vec<String>,
     /// The navigation group's buttons in the sidebar's top row, in their order (`layout.rs`
-    /// keys: `back`, `forward`, `refresh`, `edit_layout`); one in neither list goes here after
-    /// the one before it in the built-in order. Both lists empty: all four here, as built
-    /// (`layout::nav_order`).
+    /// keys: `back`, `forward`, `refresh`, `edit_layout`). Both lists empty: built-in placement
+    /// (`back` and `forward` in the pane bar, `refresh` and `edit_layout` in the sidebar top row;
+    /// see `layout::nav_order`).
     pub(crate) nav_sidebar_top: Vec<String>,
     /// The navigation group's buttons at the start of each pane's bar, in their order.
     pub(crate) nav_pane_bar: Vec<String>,
@@ -1572,7 +1573,7 @@ impl Default for Settings {
             sidebar_order: Vec::new(),
             sidebar_foot: None,
             pane_bar_order: Vec::new(),
-            pane_bar_hidden: Vec::new(),
+            pane_bar_hidden: None,
             nav_hidden: Vec::new(),
             nav_sidebar_top: Vec::new(),
             nav_pane_bar: Vec::new(),
@@ -3756,7 +3757,7 @@ mod tests {
         let old = read(br#"{"show_hidden": true, "hidden_sections": ["network"]}"#);
         assert!(old.show_hidden);
         assert!(old.sidebar_order.is_empty() && old.pane_bar_order.is_empty());
-        assert!(old.pane_bar_hidden.is_empty() && old.nav_hidden.is_empty());
+        assert!(old.pane_bar_hidden.is_none() && old.nav_hidden.is_empty());
         assert_eq!(old.hidden_sections, vec![SidebarSection::Network]);
 
         let arranged = read(
@@ -3765,7 +3766,10 @@ mod tests {
         );
         assert_eq!(arranged.sidebar_order, ["tabs", "home", "someday"]);
         assert_eq!(arranged.pane_bar_order, ["delete"]);
-        assert_eq!(arranged.pane_bar_hidden, ["cut"]);
+        assert_eq!(
+            arranged.pane_bar_hidden.as_deref(),
+            Some(&["cut".to_owned()][..])
+        );
         assert_eq!(arranged.nav_hidden, ["refresh"]);
         let json = serde_json::to_string(&arranged).unwrap();
         assert!(json.contains(r#""pane_bar_hidden":["cut"]"#), "{json}");
@@ -3775,7 +3779,10 @@ mod tests {
         );
         assert!(odd.show_hidden, "the rest of the file loads");
         assert!(odd.sidebar_order.is_empty());
-        assert_eq!(odd.pane_bar_hidden, ["cut"]);
+        assert_eq!(
+            odd.pane_bar_hidden.as_deref(),
+            Some(&["cut".to_owned()][..])
+        );
     }
 
     /// Hidden sidebar sections are kept, once each; a name from a later version is skipped.

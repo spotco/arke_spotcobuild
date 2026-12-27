@@ -492,6 +492,12 @@ fn changing_where_the_tabs_are_keeps_both_folders(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn folders_dropped_on_the_split_button_open_side_by_side(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, &[r"C:\a"], 1400.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    settle(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     let button = bounds(cx, "toggle-split").center();
     tab_drag::start_row_drag(cx, &view, 0);

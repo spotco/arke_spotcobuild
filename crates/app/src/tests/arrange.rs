@@ -76,6 +76,10 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Entity<Explorer>, &mut V
     fs.insert_dir(HERE, entries);
     fs.insert_many(OTHER, 2);
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), HERE);
+    change(cx, |st| {
+        crate::layout::show_all_pane_bar(st);
+        crate::layout::put_nav_at(st, crate::settings::NavPlace::SidebarTop);
+    });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(HERE));
     cx.simulate_resize(size(px(1600.), px(900.)));
@@ -199,11 +203,15 @@ fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
             t!("layout.move_left").into_owned(),
             t!("layout.move_right").into_owned(),
             hide.clone(),
+            t!("layout.reset_pane_bar").into_owned(),
             t!("layout.edit_menu").into_owned(),
         ])
     );
     pick(cx, &hide);
-    assert_eq!(current(cx).pane_bar_hidden, ["cut"]);
+    assert_eq!(
+        current(cx).pane_bar_hidden.as_deref(),
+        Some(&["cut".to_owned()][..])
+    );
     assert!(!drawn(cx, "sel-cut") && drawn(cx, "sel-copy"));
     assert!(told(cx, &crate::layout::hidden_text(Item::Cut, true)));
 
@@ -222,7 +230,7 @@ fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
     );
     assert_eq!(side_menus::first_level_labels(cx), Some(rows), "beside it");
     pick(cx, &t!("sel.cut"));
-    assert!(current(cx).pane_bar_hidden.is_empty());
+    assert_eq!(current(cx).pane_bar_hidden.as_deref(), Some(&[][..]));
     assert!(drawn(cx, "sel-cut"), "back");
     assert!(labels(cx).is_none(), "the menu closed");
 }
@@ -423,7 +431,7 @@ fn the_pane_bar_folds_with_the_users_order(cx: &mut TestAppContext) {
         ]
         .map(str::to_owned)
         .to_vec();
-        st.pane_bar_hidden = vec!["cut".to_owned()];
+        st.pane_bar_hidden = Some(vec!["cut".to_owned()]);
     });
     let mut seen_folded = false;
     // Down to the window's minimum width (720).

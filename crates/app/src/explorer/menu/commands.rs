@@ -394,6 +394,30 @@ impl Explorer {
             // The same as the buttons in the pane row.
             C::ToggleSync => cx.emit(ExplorerEvent::ToggleSync),
             C::ToggleCompare => cx.emit(ExplorerEvent::ToggleCompare),
+            C::TogglePreview => {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.preview_pane = !st.preview_pane, cx);
+                });
+            }
+            C::ToggleSplit => cx.emit(ExplorerEvent::ToggleSplit),
+            C::ToggleHidden => {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.show_hidden = !st.show_hidden, cx);
+                });
+            }
+            C::ToggleExtensions => {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.show_extensions = !st.show_extensions, cx);
+                });
+            }
+            C::ToggleDetailsTree => {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.details_tree = !st.details_tree, cx);
+                });
+            }
+            C::EditLayout => {
+                window.dispatch_action(Box::new(crate::layout::EditLayout), cx);
+            }
             C::SetBackground => {
                 if let Some((path, false)) = targets.first().cloned() {
                     crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {

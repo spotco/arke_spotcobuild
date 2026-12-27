@@ -857,6 +857,12 @@ fn shift_with_deletes_key_asks_to_delete_permanently(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("shift-f10");
@@ -900,6 +906,12 @@ fn shift_click_on_the_menus_delete_button_asks_to_delete_permanently(cx: &mut Te
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     click_menu_delete(&view, cx, Modifiers::shift());
     view.update(cx, |v, _| {
@@ -1000,6 +1012,12 @@ fn a_plain_click_on_the_menus_delete_button_recycles(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     click_menu_delete(&view, cx, Modifiers::none());
     wait_until(cx, &view, "recycled", |v| {
@@ -1024,6 +1042,12 @@ fn shift_click_on_the_selection_bars_delete_button_asks_to_delete_permanently(
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
@@ -1051,6 +1075,12 @@ fn in_a_folders_menu_t_opens_the_terminal(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("shift-f10");

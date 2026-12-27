@@ -153,6 +153,12 @@ fn view_options_flyout_fades_out(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\v", 10);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\v");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\v"));
     let toggle = |cx: &mut VisualTestContext| {
         cx.update(|window, _| window.refresh());

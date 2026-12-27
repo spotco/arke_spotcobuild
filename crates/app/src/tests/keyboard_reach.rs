@@ -510,6 +510,12 @@ const SURFACES: &[Surface] = &[
         name: "sort flyout",
         kind: Kind::Dialog,
         open: |ws, cx| {
+            cx.update(|_, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(crate::layout::show_all_pane_bar, cx);
+                });
+            });
+            cx.run_until_parked();
             row_to(ws, cx, &t!("view.sort"));
             press(cx, "enter");
         },
@@ -529,6 +535,12 @@ const SURFACES: &[Surface] = &[
         name: "view options flyout",
         kind: Kind::Dialog,
         open: |ws, cx| {
+            cx.update(|_, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(crate::layout::show_all_pane_bar, cx);
+                });
+            });
+            cx.run_until_parked();
             row_to(ws, cx, &t!("view.options"));
             press(cx, "enter");
         },

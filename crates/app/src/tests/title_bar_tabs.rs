@@ -434,8 +434,10 @@ fn the_pages_search_under_the_title_row(cx: &mut TestAppContext) {
     open_recycle(cx);
     let search = under(cx, "page-search", "Recycle Bin");
     assert!(
-        near(search.left(), path.left(), 2.) && near(search.size.width, path.size.width, 2.),
-        "Recycle Bin: the search box is the path box's: {path:?}, {search:?}"
+        near(search.left(), path.left(), 2.)
+            && search.size.width <= path.size.width + px(2.)
+            && search.size.width >= px(200.),
+        "Recycle Bin: the search box aligns with the path box: {path:?}, {search:?}"
     );
 }
 

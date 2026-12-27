@@ -217,12 +217,14 @@ impl Explorer {
     }
 
     /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
-    /// The folder's item count is in the status row under the list (#528).
+    /// Returns `None` when nothing is shown (e.g. the default minimal pane bar), freeing the full
+    /// horizontal width for the path bar.
     pub(in crate::explorer) fn render_folder_actions(
         &self,
         compact: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let content = self.render_folder_buttons(compact, cx)?;
         let row = div()
             .relative()
             .child(self.info_probe())
@@ -233,8 +235,8 @@ impl Explorer {
             .overflow_hidden()
             .items_center()
             .gap(theme::s_4())
-            .child(self.render_folder_buttons(compact, cx));
-        Self::bar_space(row, cx).into_any_element()
+            .child(content);
+        Some(Self::bar_space(row, cx).into_any_element())
     }
 
     /// Whether paste (the clipboard holds files) and new folder are drawn with nothing selected:
@@ -255,7 +257,7 @@ impl Explorer {
 
     /// Whether "New folder" is drawn, with or without a selection (#2385). Apart from paste, so
     /// the selection's row doesn't ask the clipboard.
-    fn can_new_folder(&self) -> bool {
+    pub(in crate::explorer) fn can_new_folder(&self) -> bool {
         let takes = self.device_allows_here().is_none_or(|allows| allows.create);
         let fixed = self
             .display_path()
@@ -271,14 +273,14 @@ impl Explorer {
     }
 
     /// The folder listed is in an archive that can't be changed.
-    fn in_fixed_archive(&self) -> bool {
+    pub(in crate::explorer) fn in_fixed_archive(&self) -> bool {
         self.current_path()
             .is_some_and(|here| self.fixed_archive(here).is_some())
     }
 
     /// What the device the folder shown is on said it allows there (#737); `None` off devices,
     /// and before it was asked.
-    fn device_allows_here(&self) -> Option<Access> {
+    pub(in crate::explorer) fn device_allows_here(&self) -> Option<Access> {
         let here = self.current_path()?;
         crate::remote_shell::device_allows(&self.services.remotes, here)
     }
@@ -323,7 +325,11 @@ impl Explorer {
 
     /// The folder's info that never folds: the comparison's chip, paste and new folder (in the
     /// order arranged, unless hidden), measured for the row (#474).
-    fn render_folder_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_folder_buttons(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let (can_paste, can_new) = self.folder_buttons();
         let mut buttons: Vec<AnyElement> = Vec::new();
         for item in &self.display.bar.actions {
@@ -354,35 +360,40 @@ impl Explorer {
                 _ => {}
             }
         }
-        div()
-            .relative()
-            .child(slot_probe(&self.row_slots.rest))
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(theme::s_4())
-            .children(self.render_compare_chip(cx))
-            .children(self.extract_button(compact, cx))
-            .children(buttons)
+        let chip = self.render_compare_chip(cx);
+        let extract = self.extract_button(compact, cx);
+        if chip.is_none() && extract.is_none() && buttons.is_empty() {
+            self.row_slots.info.set(px(0.));
+            self.row_slots.rest.set(px(0.));
+            return None;
+        }
+        Some(
+            div()
+                .relative()
+                .child(slot_probe(&self.row_slots.rest))
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(theme::s_4())
+                .children(chip)
+                .children(extract)
+                .children(buttons),
+        )
     }
 
     /// View tools: sort, details/icons/columns with the view options flyout, synchronized
     /// browsing and compare (split view), preview pane, split, in the order arranged and without
-    /// the hidden ones (`layout.rs`). Sort, the switcher and the dual pane toggles fold as `fold`
-    /// says (#474): the switcher gives way to the view options button alone, Sort and the toggles
-    /// move into "⋯" (the selection's, or one here with nothing selected), which stays first. The
-    /// preview and split toggles never fold; they are measured with the rest
-    /// ([`Self::row_layout`] counts them in).
+    /// the hidden ones (`layout.rs`). Returns `None` when every view tool is hidden (the minimal
+    /// pane bar default).
     pub(in crate::explorer) fn render_view_controls(
         &self,
         fold: &RowLayout,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<AnyElement> {
         let bar = &self.display.bar;
         // Split panes are half width: the switcher is always folded into the view options button
-        // there (the flyout has the same choices), leaving room for Copy to/Move to. Hidden, View
-        // options stands in for it too.
+        // there (the flyout has the same choices), leaving room for Copy to/Move to.
         let switcher = fold.switcher() && !self.pane.split && bar.shows(Item::View);
         let mut tools: Vec<AnyElement> = Vec::new();
         if fold.tools_more() {
@@ -400,8 +411,7 @@ impl Explorer {
                     let views = self.render_view_switcher(window, cx).into_any_element();
                     tools.push(self.bar_item(Item::View, views, cx));
                 }
-                // View options, which is never hidden: its right click is the bar's own menu.
-                Item::View => tools.push(self.render_view_options(false, window, cx)),
+                Item::View if shown => tools.push(self.render_view_options(false, window, cx)),
                 Item::Sync
                     if shown
                         && self.pane.pair_toggles
@@ -443,6 +453,10 @@ impl Explorer {
                 _ => {}
             }
         }
+        if tools.is_empty() {
+            self.row_slots.tools.set(px(0.));
+            return None;
+        }
         let tools = div()
             .relative()
             .child(self.tools_probe())
@@ -451,16 +465,40 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .children(tools);
-        Self::bar_space(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme::s_4())
-                .child(tools),
-            cx,
+        Some(
+            Self::bar_space(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme::s_4())
+                    .child(tools),
+                cx,
+            )
+            .id("view-tools")
+            .into_any_element(),
         )
-        .id("view-tools")
+    }
+
+    /// Compact trailing hamburger button at the right end of the pane row, opening the pane menu
+    /// with every top-bar action and view/pane toggle.
+    pub(in crate::explorer) fn render_pane_menu_button(cx: &mut Context<Self>) -> AnyElement {
+        crate::components::IconButton::new("pane-menu", Icon::Menu, t!("sel.more"))
+            .size(crate::components::IconButtonSize::Medium)
+            .quiet()
+            .into_div()
+            .debug_selector(|| "pane-menu".to_owned())
+            .tooltip_below(t!("sel.more").to_string())
+            .a11y_on_click(open_pane_menu_by_key(cx.entity().downgrade()))
+            .toolbar_menu("pane-menu", open_pane_menu_by_key(cx.entity().downgrade()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_pane_menu(event.position, window, cx);
+                }),
+            )
+            .into_any_element()
     }
 
     /// Details, List, Icons, Columns and the photo wall, with the view options flyout's chevron at
@@ -529,19 +567,23 @@ impl Explorer {
     }
 
     /// The selection's buttons in the pane row, and "New folder" with them (#2385), drawn as
-    /// `layout` says (see [`Self::row_layout`]).
+    /// `layout` says (see [`Self::row_layout`]). Returns `None` when every action is hidden.
     /// How many are selected and their size are in the status row under the list (#528).
     pub(in crate::explorer) fn render_selection_actions(
         &self,
         layout: SelectionLayout,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         // Split view with both sides on different folders: Copy to/Move to take the room of the
         // regular buttons. Same folder: they'd copy items onto themselves, so they're left out and
         // the regular buttons come back. The ones the user hid aren't drawn at all.
         let order = self.selection_order();
+        if order.is_empty() && !layout.more() {
+            self.row_slots.info.set(px(0.));
+            return None;
+        }
         if layout.folded() {
-            return self.render_folded_selection(cx);
+            return Some(self.render_folded_selection(cx));
         }
         let shows = |act: Act| {
             order
@@ -584,13 +626,15 @@ impl Explorer {
                 row = row.child(self.bar_item(*item, button, cx));
             }
         }
-        Self::bar_space(
-            row
-                // The buttons that didn't fit, in the selection's menu.
-                .when(layout.more(), |d| d.child(more_button("sel-more", cx))),
-            cx,
+        Some(
+            Self::bar_space(
+                row
+                    // The buttons that didn't fit, in the selection's menu.
+                    .when(layout.more(), |d| d.child(more_button("sel-more", cx))),
+                cx,
+            )
+            .into_any_element(),
         )
-        .into_any_element()
     }
 
     /// The selection's buttons in the order they move into "⋯" ([`hide_order`]): of items in an
@@ -770,13 +814,19 @@ impl Explorer {
         // The preview and split toggles, which never fold, unless hidden.
         let fixed = toggle
             * f32::from(u8::from(bar.shows(Item::Preview)) + u8::from(bar.shows(Item::Split)));
-        // The view options button: padding, the view's icon, a gap and the chevron.
-        let view = theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm();
+        // The view options button: padding, the view's icon, a gap and the chevron (0 when hidden).
+        let view = if bar.shows(Item::View) {
+            theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm()
+        } else {
+            px(0.)
+        };
         let parts = RowParts {
             // Padding, Details, List, Icons, Columns and Photos, the chevron, 2 px apart; View
-            // options alone in a split pane or with the switcher hidden.
+            // options alone in a split pane; 0 when View is hidden.
             switcher: f32::from(
-                (if self.pane.split || !bar.shows(Item::View) {
+                (if !bar.shows(Item::View) {
+                    px(0.)
+                } else if self.pane.split {
                     view
                 } else {
                     theme::s_2() * 2.
@@ -922,7 +972,7 @@ impl Explorer {
 
     /// The other pane's folder, when copying or moving there makes sense: split view with the other
     /// side somewhere else. Both sides on the same folder would copy items onto themselves.
-    fn peer_target(&self) -> Option<&Path> {
+    pub(in crate::explorer) fn peer_target(&self) -> Option<&Path> {
         let peer = self.pane.peer.as_deref()?;
         (self.current_path() != Some(peer)).then_some(peer)
     }
@@ -1245,6 +1295,21 @@ fn open_selection_menu(
         let at = gpui::point(size.width / 2., size.height / 3.);
         let _ = this.update(cx, |this, cx| {
             this.open_more_menu(at, window, cx);
+        });
+    }
+}
+
+/// Opens the pane bar's hamburger menu when activated from the keyboard or a screen reader.
+fn open_pane_menu_by_key(
+    this: gpui::WeakEntity<Explorer>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    move |window, cx| {
+        let _ = this.update(cx, |this, cx| {
+            let at = this.toolbar_button_anchor().unwrap_or_else(|| {
+                let size = window.viewport_size();
+                gpui::point(size.width - theme::s_12(), theme::h_bar() + theme::h_ctx())
+            });
+            this.open_pane_menu(at, window, cx);
         });
     }
 }

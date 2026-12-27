@@ -19,6 +19,12 @@ fn sized_folder(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestCo
         vec![file("a.txt", 5), file("b.txt", 9), file("c.jpg", 1)],
     );
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\s");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     wait_until(cx, &view, "load", loaded(r"C:\s"));
     assert_eq!(
         view.update(cx, |v, _| names(v)),
@@ -28,6 +34,13 @@ fn sized_folder(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestCo
 }
 
 fn click(cx: &mut VisualTestContext, id: &'static str) {
+    if id == "sort-options" {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(crate::layout::show_all_pane_bar, cx);
+            });
+        });
+    }
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let bounds = cx

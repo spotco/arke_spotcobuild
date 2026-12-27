@@ -125,7 +125,11 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Entity<Explorer>, &mut V
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(HERE));
     cx.simulate_resize(size(px(1600.), px(900.)));
-    change(cx, |st| st.layout_tip_seen = true);
+    change(cx, |st| {
+        st.layout_tip_seen = true;
+        crate::layout::show_all_pane_bar(st);
+        crate::layout::put_nav_at(st, crate::settings::NavPlace::SidebarTop);
+    });
     (ws, view, cx)
 }
 
@@ -474,7 +478,10 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     edit(cx);
     drag(cx, "layout-piece-sort", "layout-tray");
-    assert_eq!(current(cx).pane_bar_hidden, ["sort"]);
+    assert_eq!(
+        current(cx).pane_bar_hidden.as_deref(),
+        Some(&["sort".to_owned()][..])
+    );
     assert!(drawn(cx, "layout-piece-sort"), "kept in its place");
     assert!(told(cx, &crate::layout::hidden_text(Item::Sort, true)));
     drag(cx, "layout-piece-network", "layout-tray");
@@ -499,7 +506,7 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     assert!(current(cx).nav_hidden.is_empty());
 
     click(cx, "layout-piece-sort");
-    assert!(current(cx).pane_bar_hidden.is_empty());
+    assert_eq!(current(cx).pane_bar_hidden.as_deref(), Some(&[][..]));
     assert!(told(cx, &crate::layout::hidden_text(Item::Sort, false)));
     click(cx, "layout-done");
     assert_eq!(current(cx).hidden_sections, [SidebarSection::Network]);
@@ -664,6 +671,7 @@ fn the_keyboard_is_always_on_something_the_editor_shows(cx: &mut TestAppContext)
 #[gpui::test]
 fn the_arrows_walk_the_editor_too(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
+    let before = current(cx);
     cx.dispatch_action(EditLayout);
     settle(cx);
     for (keys, name) in [
@@ -678,10 +686,7 @@ fn the_arrows_walk_the_editor_too(cx: &mut TestAppContext) {
         settle(cx);
         assert_eq!(focused(cx), Some(t!(name).into_owned()), "{keys}");
     }
-    assert!(
-        crate::layout::is_all_builtin(&current(cx)),
-        "the arrows alone move nothing"
-    );
+    assert_eq!(current(cx), before, "the arrows alone move nothing");
 }
 
 /// Closed, the editor gives the keyboard back to where it was: the sidebar, or the pane row's
@@ -781,7 +786,11 @@ fn a_split_tab_shows_both_panes_while_editing(cx: &mut TestAppContext) {
         "one on each side: {bar:?} {other:?} {gutter:?}"
     );
     drag(cx, "layout-piece-sort", "layout-tray");
-    assert_eq!(current(cx).pane_bar_hidden, ["sort"], "for both");
+    assert_eq!(
+        current(cx).pane_bar_hidden.as_deref(),
+        Some(&["sort".to_owned()][..]),
+        "for both"
+    );
     click(cx, "layout-done");
     assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 2);
 }

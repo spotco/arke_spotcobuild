@@ -2644,12 +2644,14 @@ mod tests {
     #[test]
     fn items_land_where_the_model_allows() {
         let mut s = Settings::default();
+        layout::show_all_pane_bar(&mut s);
+        layout::put_nav_at(&mut s, NavPlace::SidebarTop);
         let all = Scene::All;
         assert_eq!(
             land(&mut s, Target::Tray, Item::Cut, all),
             Some(layout::hidden_text(Item::Cut, true))
         );
-        assert_eq!(s.pane_bar_hidden, ["cut"]);
+        assert_eq!(s.pane_bar_hidden.as_deref(), Some(&["cut".to_owned()][..]));
         assert_eq!(land(&mut s, Target::Tray, Item::Cut, all), None, "already");
         // Back and Forward can be hidden too (#1046); the tabs can't.
         assert_eq!(
@@ -2726,6 +2728,8 @@ mod tests {
     #[test]
     fn shift_alt_moves_items_and_places() {
         let mut s = Settings::default();
+        layout::show_all_pane_bar(&mut s);
+        layout::put_nav_at(&mut s, NavPlace::SidebarTop);
         let all = Scene::All;
         assert_eq!(
             shift(&mut s, Item::Cut, KeyMove::Earlier, all),
@@ -2776,8 +2780,8 @@ mod tests {
         let mut s = Settings::default();
         layout::set_hidden(&mut s, Item::Network, true);
         let stops = Arrangement::of(&s, Scene::All).stops();
-        assert_eq!(stops[0], Stop::Piece(Item::Back));
-        assert_eq!(stops[4], Stop::Piece(Item::Home));
+        assert_eq!(stops[0], Stop::Piece(Item::Refresh));
+        assert_eq!(stops[2], Stop::Piece(Item::Home));
         assert!(stops.contains(&Stop::Piece(Item::Shelf)));
         assert!(stops.contains(&Stop::Piece(Item::Network)), "in its place");
         assert!(

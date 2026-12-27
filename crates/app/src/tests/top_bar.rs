@@ -605,11 +605,22 @@ fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
 }
 
+/// Enables every inline pane-bar action and view tool for tests exercising classic bar folding.
+fn show_full_bar(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    settle(cx);
+}
+
 /// With items selected the pane row shows their actions; the path bar keeps its room. The item
 /// count isn't in the row but in the status row under the list (#528).
 #[gpui::test]
 fn the_selection_actions_share_the_pane_row(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
+    show_full_bar(cx);
     let status = bounds(cx, "status-row");
     assert!(
         status.top() >= bounds(cx, "pane-row").bottom(),
@@ -642,6 +653,7 @@ fn path_keep() -> Pixels {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_selection_never_squeezes_the_path_bar(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
+    show_full_bar(cx);
     // `crumb`: the current folder's breadcrumb.
     let check =
         |cx: &mut VisualTestContext, view: &Entity<Explorer>, crumb: &'static str, at: String| {
@@ -740,6 +752,7 @@ const ONE_ITEM_BUTTONS: [&str; 5] = [
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_pair(cx, 2200.);
+    show_full_bar(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx)
             .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
@@ -820,6 +833,7 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_960_px_window_keeps_the_buttons_in_a_deep_folder(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_pair(cx, 960.);
+    show_full_bar(cx);
     select_one(cx, &view);
     let deep = row_drawn(cx);
     assert!(
@@ -853,6 +867,7 @@ fn a_960_px_window_keeps_the_buttons_in_a_deep_folder(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_view_tools_fold_in_order(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 2000.);
+    show_full_bar(cx);
     // The switcher and Sort; the view button and Sort; the view button and "⋯".
     let mut seen = [false; 3];
     let mut before: Option<(u16, (bool, bool))> = None;
@@ -902,6 +917,7 @@ fn view_tools_at(
 #[gpui::test]
 fn the_folded_sort_is_in_the_menu(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 2000.);
+    show_full_bar(cx);
     let mut found = None;
     for width in (400..=2000_u16).rev().step_by(20) {
         cx.simulate_resize(size(px(f32::from(width)), px(650.)));
@@ -973,6 +989,7 @@ fn each_pane_folds_its_own_row(cx: &mut TestAppContext) {
 /// Narrows the window until the right pane of a split tab folds synchronized browsing and
 /// compare into "⋯", checking on the way that Sort went first. Returns the width.
 fn fold_the_right_toggles(cx: &mut VisualTestContext, right: &Entity<Explorer>) -> u16 {
+    show_full_bar(cx);
     let state =
         |cx: &mut VisualTestContext| right.update(cx, |v, _| (v.row_fold, v.row_debug_for_test()));
     let mut found = None;
@@ -1277,6 +1294,7 @@ fn crumbs_drawn(cx: &mut VisualTestContext) -> Vec<(&'static str, Option<Bounds<
 #[gpui::test]
 fn the_folded_selection_opens_from_the_keyboard(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1000.);
+    show_full_bar(cx);
     let view = split(&ws, &left, cx);
     select(cx, &view, true);
     assert!(
@@ -1329,6 +1347,7 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     // Wide enough for the deep path to show every level with the buttons and the view tools
     // out.
     let (ws, left, cx) = open_deep(cx, 2000.);
+    show_full_bar(cx);
     cx.simulate_keystrokes("ctrl-a");
     settle(cx);
     assert!(
@@ -1382,6 +1401,7 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
 #[gpui::test]
 fn the_sort_button_sits_before_the_view_switcher(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
+    show_full_bar(cx);
     let row = bounds(cx, "pane-row");
     let sort = bounds(cx, "sort-options");
     let options = bounds(cx, "view-options");
@@ -1712,6 +1732,7 @@ fn a_selection_keeps_the_new_folder_button(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DEEP));
     cx.simulate_resize(size(px(2400.), px(650.)));
+    show_full_bar(cx);
     for mode in [
         ViewMode::Details,
         ViewMode::List,
@@ -1756,6 +1777,7 @@ fn a_selection_keeps_the_new_folder_button(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_new_folder_button_folds_first_and_is_in_the_menu(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 2200.);
+    show_full_bar(cx);
     let mut folded_alone = false;
     for width in (400..=2200_u16).rev().step_by(10) {
         cx.simulate_resize(size(px(f32::from(width)), px(650.)));
@@ -1782,4 +1804,268 @@ fn the_new_folder_button_folds_first_and_is_in_the_menu(cx: &mut TestAppContext)
         .expect("⋯ opens the selection's menu");
     let new_folder = t!("ctx.new_folder").into_owned();
     assert!(labels.contains(&new_folder), "{labels:?}");
+}
+
+/// Default minimal pane top bar (#369): renders only Back, Forward, Up, the full-width filepath
+/// bar, and the trailing hamburger menu button — no inline action/sort/view/preview/split buttons,
+/// even with a selection — and the filepath bar expands across all freed horizontal space.
+#[gpui::test]
+fn minimal_top_bar_shows_only_nav_path_and_hamburger_by_default(cx: &mut TestAppContext) {
+    const HIDDEN_BY_DEFAULT: [&str; 15] = [
+        "new-folder",
+        "paste",
+        "sel-open",
+        "sel-cut",
+        "sel-copy",
+        "sel-rename",
+        "sel-delete",
+        "sort-options",
+        "view-switcher",
+        "view-options",
+        "toggle-preview",
+        "toggle-split",
+        "row-more",
+        "sel-more",
+        "selection-actions",
+    ];
+    let (_ws, view, cx) = open_deep(cx, 1400.);
+    let nav = bounds(cx, "pane-nav");
+    let up = bounds(cx, "up");
+    let path = bounds(cx, "path-bar");
+    let menu = bounds(cx, "pane-menu");
+    let row = bounds(cx, "pane-row");
+
+    // Left-to-right order: [Back, Forward] [Up] [Full-width Path Bar] [Hamburger Menu].
+    assert!(nav.right() <= up.left() + px(1.), "{nav:?} {up:?}");
+    assert!(up.right() <= path.left() + px(1.), "{up:?} {path:?}");
+    assert!(path.right() <= menu.left() + px(1.), "{path:?} {menu:?}");
+    assert!(menu.right() <= row.right() + px(1.), "{menu:?} {row:?}");
+
+    // None of the removed inline action/view/pane buttons appear by default.
+    for id in HIDDEN_BY_DEFAULT {
+        assert!(cx.debug_bounds(id).is_none(), "{id} should stay hidden");
+    }
+
+    // Even with items selected, the minimal bar stays uncluttered.
+    select_one(cx, &view);
+    for id in HIDDEN_BY_DEFAULT {
+        assert!(
+            cx.debug_bounds(id).is_none(),
+            "{id} should stay hidden with a selection"
+        );
+    }
+
+    // Full path-bar width: spans all freed horizontal room (substantially wider than with all
+    // inline buttons shown).
+    let minimal_path_w = bounds(cx, "path-bar").size.width;
+    assert!(
+        minimal_path_w >= row.size.width - px(100.),
+        "path bar spans freed width: path {minimal_path_w:?}, row {:?}",
+        row.size.width
+    );
+    show_full_bar(cx);
+    let full_bar_path_w = bounds(cx, "path-bar").size.width;
+    assert!(
+        minimal_path_w > full_bar_path_w + px(200.),
+        "minimal bar frees width for path bar: {minimal_path_w:?} vs {full_bar_path_w:?}"
+    );
+}
+
+/// The compact trailing hamburger button opens a keyboard-accessible menu exposing every action
+/// previously on the top bar (folder/selection actions, Sort, View modes, Preview, Split, Refresh,
+/// Edit layout) with live active-state checkmarks.
+#[gpui::test]
+fn hamburger_menu_exposes_top_bar_actions_and_active_states(cx: &mut TestAppContext) {
+    let (ws, view, cx) = open_deep(cx, 1400.);
+    let open_hamburger = |cx: &mut VisualTestContext| {
+        let menu_btn = bounds(cx, "pane-menu").center();
+        press(cx, menu_btn);
+        view.update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .map(|m| (m.labels(), m.checked_labels()))
+        })
+        .expect("hamburger button opens the pane menu")
+    };
+
+    // With nothing selected: New folder, Paste, Sort by, View, Preview, Split, Refresh, Edit layout.
+    let (labels, checked) = open_hamburger(cx);
+    let new_folder = t!("ctx.new_folder").into_owned();
+    let paste = t!("menu.paste").into_owned();
+    let sort_sub = format!("{} ›", t!("settings.sort_by"));
+    let view_sub = format!("{} ›", t!("menu.view"));
+    let preview = t!("settings.preview").into_owned();
+    let split_label = t!("layout.split").into_owned();
+    let refresh = t!("nav.refresh").into_owned();
+    let edit_layout = t!("layout.edit_menu").into_owned();
+    for expected in [
+        &new_folder,
+        &paste,
+        &sort_sub,
+        &view_sub,
+        &preview,
+        &split_label,
+        &refresh,
+        &edit_layout,
+    ] {
+        assert!(
+            labels.contains(expected),
+            "missing {expected:?} in {labels:?}"
+        );
+    }
+    assert!(!checked.contains(&preview));
+    assert!(!checked.contains(&split_label));
+
+    // Toggle Preview pane from the hamburger menu and verify checked indicator updates.
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::TogglePreview, window, cx);
+    });
+    settle(cx);
+    assert!(settings(cx).preview_pane);
+    let (_labels, checked) = open_hamburger(cx);
+    assert!(checked.contains(&preview), "Preview checked: {checked:?}");
+
+    // Toggle Split view from the hamburger menu and verify active state & dual-pane options.
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::ToggleSplit, window, cx);
+    });
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 2);
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &right, "right pane", loaded(OTHER));
+    settle(cx);
+    // Close split back to single pane before selection & keyboard checks.
+    view.update_in(cx, |v, window, cx| {
+        v.open_pane_menu(point(px(400.), px(100.)), window, cx);
+    });
+    settle(cx);
+    let checked = view
+        .update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .map(crate::explorer::ContextMenuForTest::checked_labels)
+        })
+        .expect("pane menu open");
+    assert!(checked.contains(&split_label), "Split checked: {checked:?}");
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::ToggleSplit, window, cx);
+    });
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 1);
+
+    // With a file selected: Open, Cut, Copy, Rename, Delete, New folder are all in the menu.
+    select_one(cx, &view);
+    let (labels, _) = open_hamburger(cx);
+    for expected in [
+        t!("sel.open").into_owned(),
+        t!("sel.cut").into_owned(),
+        t!("sel.copy").into_owned(),
+        t!("sel.rename").into_owned(),
+        t!("sel.delete").into_owned(),
+        new_folder,
+    ] {
+        assert!(
+            labels.contains(&expected),
+            "missing {expected:?} in {labels:?}"
+        );
+    }
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+}
+
+/// The trailing hamburger button is reachable from the keyboard (F6 / toolbar navigation + Enter),
+/// and "Edit layout…" inside it opens the layout editor.
+#[gpui::test]
+fn hamburger_menu_is_reachable_from_keyboard_and_opens_layout_editor(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1400.);
+    view.update_in(cx, Explorer::focus_toolbar);
+    settle(cx);
+    for _ in 0..10 {
+        if keyboard_on(cx, "pane-menu") {
+            break;
+        }
+        cx.simulate_keystrokes("right");
+        settle(cx);
+    }
+    assert!(keyboard_on(cx, "pane-menu"), "keyboard reaches pane-menu");
+    cx.simulate_keystrokes("enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
+    });
+    settle(cx);
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "Enter on pane-menu opens the hamburger menu"
+    );
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::EditLayout, window, cx);
+    });
+    settle(cx);
+    assert!(
+        cx.debug_bounds("layout-editor").is_some(),
+        "Edit layout opens from hamburger menu"
+    );
+}
+
+/// Preserves search functionality (title-row search and tabs-in-title-bar path search) and
+/// existing toolbar customization (unhiding specific inline buttons and resetting back to minimal).
+#[gpui::test]
+fn toolbar_customization_and_search_work_with_minimal_top_bar(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1400.);
+
+    // Title-row search stays centered and Ctrl+F focuses it.
+    assert!(cx.debug_bounds("filter-box").is_some());
+    cx.dispatch_action(FocusFilter);
+    settle(cx);
+    assert!(searching(cx, &view));
+    view.update_in(cx, Explorer::cancel_path_edit);
+    settle(cx);
+
+    // Customizing the pane bar: unhiding Sort and Preview restores them inline beside the path bar
+    // and hamburger menu, and resetting restores the minimal default.
+    assert!(cx.debug_bounds("sort-options").is_none());
+    assert!(cx.debug_bounds("toggle-preview").is_none());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    crate::layout::set_hidden(st, crate::layout::Item::Sort, false);
+                    crate::layout::set_hidden(st, crate::layout::Item::Preview, false);
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("sort-options").is_some());
+    assert!(cx.debug_bounds("toggle-preview").is_some());
+    assert!(cx.debug_bounds("pane-menu").is_some());
+    assert!(
+        cx.debug_bounds("new-folder").is_none(),
+        "still hidden unless unhidden"
+    );
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    let _ = crate::layout::reset(st, crate::layout::Area::PaneBar);
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("sort-options").is_none());
+    assert!(cx.debug_bounds("toggle-preview").is_none());
+    assert!(cx.debug_bounds("pane-menu").is_some());
 }

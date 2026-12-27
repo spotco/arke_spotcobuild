@@ -287,6 +287,12 @@ fn the_sidebar_is_usable_from_the_keyboard_when_the_tree_does_not_follow(cx: &mu
 #[gpui::test]
 fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     // The list, the sidebar, the path bar, then the row.
     for _ in 0..3 {
         cx.simulate_keystrokes("f6");
@@ -479,6 +485,12 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     let t = tree(cx);
     cx.simulate_a11y_action(
         node_id(&t, "Split into two panes"),
@@ -1924,6 +1936,12 @@ fn the_about_cards_are_text_a_reader_reaches(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_view_options_are_text_a_reader_reaches(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     click_drawn(cx, "view-options");
     let t = tree(cx);
     let texts = texts(&t);
@@ -1964,6 +1982,12 @@ fn the_search_panel_is_text_a_reader_reaches(cx: &mut TestAppContext) {
 
 /// From the pane row, the keyboard goes to `name` (Right from the first button).
 fn row_to(cx: &mut VisualTestContext, name: &str) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
+    cx.run_until_parked();
     for _ in 0..3 {
         cx.simulate_keystrokes("f6");
         tree(cx);

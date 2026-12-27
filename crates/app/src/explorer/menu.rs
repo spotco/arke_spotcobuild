@@ -338,6 +338,18 @@ pub(crate) enum MenuCommand {
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
     ToggleCompare,
+    /// Pane hamburger menu: toggle the side preview pane.
+    TogglePreview,
+    /// Pane hamburger menu: toggle split view.
+    ToggleSplit,
+    /// Pane hamburger menu: toggle showing hidden items.
+    ToggleHidden,
+    /// Pane hamburger menu: toggle showing file name extensions.
+    ToggleExtensions,
+    /// Pane hamburger menu: toggle the Details tree.
+    ToggleDetailsTree,
+    /// Pane hamburger menu: open the layout editor.
+    EditLayout,
     /// The preview's text menu: copy the selected text (#273).
     CopyText,
     /// The preview's text menu: select all of the text.
@@ -382,12 +394,12 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     Some(match command {
         C::Open => Icon::Open,
         C::OpenInNewTab | C::OpenHitLocationInNewTab => Icon::TabOpen,
-        C::OpenInSplit => Icon::Split,
+        C::OpenInSplit | C::ToggleSplit => Icon::Split,
         C::OpenInNewWindow | C::DropShortcut | C::NewShortcut | C::PasteShortcut => Icon::External,
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer | C::CopyText => Icon::Copy,
         C::Paste | C::PasteInto => Icon::Paste,
-        C::Rename | C::EditAddress => Icon::Rename,
+        C::Rename | C::EditAddress | C::EditLayout => Icon::Rename,
         C::Delete | C::DeleteForever | C::ClearHistory | C::DropRecycle | C::DropDelete => {
             Icon::Trash
         }
@@ -420,6 +432,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::TakeOffShelf => Icon::Close,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
+        C::TogglePreview => Icon::Preview,
         C::Custom(_) => Icon::Bolt,
         _ => return None,
     })
@@ -471,6 +484,10 @@ pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
         C::ViewPhotos => "view_photos",
         C::ToggleSync => "toggle_sync_browsing",
         C::ToggleCompare => "compare_folders",
+        C::ToggleSplit => "toggle_split",
+        C::ToggleHidden => "toggle_hidden",
+        C::ToggleExtensions => "toggle_extensions",
+        C::EditLayout => "edit_layout",
         C::Paste => "paste",
         C::PasteShortcut => "paste_shortcut",
         C::Undo => "undo",
@@ -1021,6 +1038,9 @@ pub(crate) struct ContextMenu {
     by_window: bool,
     /// What had the keyboard when such a menu opened: it goes back there.
     back: Option<FocusHandle>,
+    /// Line up the menu's right edge with `at.0` (used for the trailing pane hamburger button so
+    /// the menu opens inside the window instead of hanging past its right edge).
+    align_right: bool,
 }
 
 /// A pane's context menu through its life: made on a right press, shown on the release, and
@@ -1185,6 +1205,7 @@ impl ContextMenu {
             covers: Vec::new(),
             by_window: false,
             back: None,
+            align_right: false,
         }
     }
 
