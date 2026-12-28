@@ -1341,6 +1341,31 @@ impl Workspace {
         true
     }
 
+    /// Opens `folder` as a new tab inside docked leaf `leaf_id`, inserting into `self.tabs`
+    /// respecting the pinned prefix, activating it, and focusing it.
+    pub(crate) fn open_folder_in_dock_leaf(
+        &mut self,
+        leaf_id: DockLeafId,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let pane = self.make_pane(folder, None, Instant::now(), window, cx);
+        let tab = Tab::new(pane);
+        let id = tab.id;
+        let at = self.tabs.len();
+        self.put_tab(tab, super::sides::Slot { at, right: false });
+        if let Some(dock) = &mut self.dock
+            && !dock.move_tab_to_leaf(id, leaf_id, None)
+        {
+            dock.activate_tab(id);
+        }
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        id
+    }
+
     /// Splits the active pane along `axis` with a new tab showing `path` (or the current folder).
     /// Works from single-pane, legacy 2-pane, or any arbitrary nested dock layout.
     pub(crate) fn split_pane_in_direction(
@@ -1355,7 +1380,8 @@ impl Workspace {
         let pane = self.make_pane(folder, None, Instant::now(), window, cx);
         let tab = Tab::new(pane);
         let new_tab_id = tab.id;
-        self.tabs.push(tab);
+        let at = self.tabs.len();
+        self.put_tab(tab, super::sides::Slot { at, right: false });
         let zone = match axis {
             DockAxis::Horizontal => DockZone::Right,
             DockAxis::Vertical => DockZone::Bottom,
@@ -1443,19 +1469,7 @@ impl Workspace {
             .and_then(|id| self.tabs.iter().find(|t| t.id == id))
             .and_then(|tab| tab.view().read(cx).display_path().map(Path::to_path_buf))
             .unwrap_or_else(|| self.current_dir(cx));
-        let pane = self.make_pane(folder, None, Instant::now(), window, cx);
-        let tab = Tab::new(pane);
-        let id = tab.id;
-        self.tabs.push(tab);
-        if let Some(dock) = &mut self.dock
-            && !dock.insert_tab_in_leaf(leaf_id, id, None, true)
-        {
-            dock.insert_tab_in_leaf(dock.active_leaf, id, None, true);
-        }
-        self.sync_active_from_dock();
-        self.focus_active(window, cx);
-        cx.notify();
-        id
+        self.open_folder_in_dock_leaf(leaf_id, folder, window, cx)
     }
 
     /// Closes the tab with `tab_id` (collapsing its docked leaf if it was the last tab there).
@@ -1546,12 +1560,50 @@ impl Workspace {
     }
 
     /// Keeps `self.dock` consistent with `self.tabs` before rendering.
-    pub(super) fn settle_dock(&mut self) {
-        let Some(dock) = &mut self.dock else {
+    ///
+    /// Guarantees structural invariants: no simultaneous legacy `self.sides`, no `tab.right` flags,
+    /// and no legacy split tabs (`Tab::is_split()`) inside a docked workspace.
+    pub(super) fn settle_dock(&mut self, cx: &mut Context<Self>) {
+        if self.dock.is_none() {
             return;
-        };
+        }
+        if let Some(mut sides) = self.sides.take()
+            && let Some(compare) = sides.pair.compare.take()
+        {
+            compare.end(cx);
+        }
+        if self.tabs.iter().any(Tab::is_split) {
+            let old = std::mem::take(&mut self.tabs);
+            let mut extra_in_leaf: Vec<(u64, u64)> = Vec::new();
+            for tab in old {
+                if !tab.is_split() {
+                    self.tabs.push(tab);
+                    continue;
+                }
+                let (mut left, mut right, mut pair) = tab.part();
+                if let Some(compare) = pair.compare.take() {
+                    compare.end(cx);
+                }
+                left.right = false;
+                right.right = false;
+                extra_in_leaf.push((left.id, right.id));
+                self.tabs.push(left);
+                self.tabs.push(right);
+            }
+            if let Some(dock) = &mut self.dock {
+                for (left_id, right_id) in extra_in_leaf {
+                    let target_leaf = dock.leaf_of_tab(left_id).unwrap_or(dock.active_leaf);
+                    dock.insert_tab_in_leaf(target_leaf, right_id, None, false);
+                }
+            }
+        }
+        for tab in &mut self.tabs {
+            tab.right = false;
+        }
         let valid: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
-        dock.sanitize(&valid);
+        if let Some(dock) = &mut self.dock {
+            dock.sanitize(&valid);
+        }
         self.collapse_dock_if_single();
         self.sync_active_from_dock();
     }
@@ -1577,8 +1629,12 @@ impl Workspace {
         let Some(mut tree) = DockTree::from_session(session_dock, ids) else {
             return false;
         };
-        // Ensure no legacy sides or split tabs remain when entering dock mode.
-        self.sides = None;
+        // Ensure no legacy sides or active folder comparison remain when entering dock mode.
+        if let Some(mut sides) = self.sides.take()
+            && let Some(compare) = sides.pair.compare.take()
+        {
+            compare.end(cx);
+        }
         for tab in &mut self.tabs {
             tab.right = false;
         }
@@ -1894,10 +1950,21 @@ impl Workspace {
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.new_tab_in_leaf(leaf_id, window, cx);
         }));
+        let strip_label = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_tab_id)
+            .map_or_else(
+                || t!("sidebar.tabs").into_owned(),
+                |ix| {
+                    let (title, _, _) = self.dock_tab_meta(ix, cx);
+                    crate::a11y::item_label(&t!("sidebar.tabs"), &[title.to_string()])
+                },
+            );
         div()
             .id(("dock-tab-strip", leaf_id.0 as usize))
             .debug_selector(move || format!("dock-tab-strip-{}", leaf_id.0))
-            .a11y(gpui::Role::TabList, t!("sidebar.tabs").into_owned())
+            .a11y(gpui::Role::TabList, strip_label)
             .relative()
             .flex()
             .flex_none()
@@ -2072,18 +2139,8 @@ impl Workspace {
         (title, page_icon, root)
     }
 
-    fn render_dock_tab_item(
-        &self,
-        leaf_id: DockLeafId,
-        index: usize,
-        id: u64,
-        is_leaf_active: bool,
-        is_active_leaf: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (title, page_icon, root) = self.dock_tab_meta(index, cx);
-        let icon = sidebar::page_or_root(page_icon, root.as_ref());
-        let close = IconButton::new(
+    fn dock_tab_close_el(id: u64, cx: &mut Context<Self>) -> AnyElement {
+        IconButton::new(
             ("dock-tab-close", id as usize),
             Icon::Close,
             t!("sidebar.close_tab").into_owned(),
@@ -2098,7 +2155,23 @@ impl Workspace {
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             cx.stop_propagation();
             this.close_tab_by_id(id, window, cx);
-        }));
+        }))
+        .into_any_element()
+    }
+
+    fn render_dock_tab_item(
+        &self,
+        leaf_id: DockLeafId,
+        index: usize,
+        id: u64,
+        is_leaf_active: bool,
+        is_active_leaf: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pinned = self.tabs[index].pinned;
+        let (title, page_icon, root) = self.dock_tab_meta(index, cx);
+        let icon = sidebar::page_or_root(page_icon, root.as_ref());
+        let close = (!pinned).then(|| Self::dock_tab_close_el(id, cx));
         let ws = cx.entity().downgrade();
         div()
             .id(("dock-tab", id as usize))
@@ -2149,11 +2222,27 @@ impl Workspace {
                     this.activate_dock_tab(leaf_id, id, window, cx);
                 }),
             )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.activate_dock_tab(leaf_id, id, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.close_tab_by_id(id, window, cx);
+                    if !this.tabs.iter().any(|t| t.id == id && t.pinned) {
+                        this.close_tab_by_id(id, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(ix) = this.tabs.iter().position(|t| t.id == id) {
+                        let items = this.tab_menu(ix, cx);
+                        this.open_sidebar_menu(e.position, items, cx);
+                    }
                 }),
             )
             .on_drag(
@@ -2177,7 +2266,7 @@ impl Workspace {
             )
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(title))
-            .child(close)
+            .children(close)
             .into_any_element()
     }
 }

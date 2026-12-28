@@ -1776,6 +1776,23 @@ impl Workspace {
             return Vec::new();
         };
         let mut rows = Vec::new();
+        if let Some(dock) = self.dock() {
+            if dock.leaf_count() >= 2 && self.can_be_beside(ix) {
+                rows.push(row(
+                    t!("sidebar.tab_side"),
+                    SidebarAction::TabToOtherSide(ix),
+                ));
+            }
+            let view = tab.view();
+            if self.page_title(view.entity_id()).is_none() && view.read(cx).display_path().is_some()
+            {
+                rows.push(row(
+                    t!("sidebar.tab_copy_side"),
+                    SidebarAction::CopyTabToOtherSide(ix),
+                ));
+            }
+            return rows;
+        }
         let two = self.sides.is_some();
         if !two && !self.can_be_beside(ix) {
             // A page that takes the whole width: neither would be seen beside the other.
@@ -1807,7 +1824,11 @@ impl Workspace {
         clippy::too_many_lines,
         reason = "a tab's menu rows in order, each with when it shows"
     )]
-    pub(super) fn tab_menu(&self, ix: usize, cx: &App) -> Vec<(SharedString, SidebarAction)> {
+    pub(in crate::workspace) fn tab_menu(
+        &self,
+        ix: usize,
+        cx: &App,
+    ) -> Vec<(SharedString, SidebarAction)> {
         let pinned = self.tabs.get(ix).is_some_and(|t| t.pinned);
         let split = self.tabs.get(ix).is_some_and(Tab::is_split);
         // The tab's folder can go in the sidebar's favorites (the same as a folder's own menu:

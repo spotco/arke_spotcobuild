@@ -81,6 +81,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.dock.is_some() {
+            self.split_pane_in_direction(super::DockAxis::Horizontal, Some(path), window, cx);
+            return;
+        }
         if Self::horizontal_tabs(cx) {
             self.open_sides(tab_ix, path, window, cx);
         } else {
@@ -98,7 +102,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
+        if self.dock.is_some() || self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
             return;
         }
         let mut pane = self.make_pane(path, None, Instant::now(), window, cx);
@@ -230,7 +234,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if from == into
+        if self.dock.is_some()
+            || from == into
             || from >= self.tabs.len()
             || into >= self.tabs.len()
             || self.tabs[from].is_split()

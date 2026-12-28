@@ -42,16 +42,6 @@ impl Workspace {
         Self::horizontal_tabs(cx) && !Self::tabs_in_title(cx)
     }
 
-    /// How tall the rows above the panes (or the page) are: the title row, and the tab strip's
-    /// own row under it.
-    pub(super) fn top_rows_height(cx: &App) -> gpui::Pixels {
-        if Self::strip_own_row(cx) {
-            theme::h_bar() * 2.
-        } else {
-            theme::h_bar()
-        }
-    }
-
     /// The end of a page's own title row: the operations button while there are jobs, as a
     /// folder tab's title row has it (#2821), and the window buttons; none with the tabs in the
     /// title bar, whose row has them.

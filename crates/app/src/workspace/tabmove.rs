@@ -478,10 +478,54 @@ impl Workspace {
     fn apply_moved(
         &mut self,
         ix: usize,
-        moved: MovedTab,
+        mut moved: MovedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if moved.panes.len() > 1 && self.dock.is_some() {
+            // In dock mode, keep every tab single-pane: open the second pane as its own tab and
+            // dock it beside the first pane's leaf.
+            let first_id = self.tabs.get(ix).map(|t| t.id);
+            let second_kept = moved.panes.remove(1);
+            let second_pane = self.make_pane(
+                second_kept.path.clone(),
+                None,
+                std::time::Instant::now(),
+                window,
+                cx,
+            );
+            let second_tab = super::Tab::new(second_pane);
+            let second_id = second_tab.id;
+            let at = self.put_tab(
+                second_tab,
+                Slot {
+                    at: self.tabs.len(),
+                    right: false,
+                },
+            );
+            self.restore_panes(at, vec![second_kept], true, window, cx);
+            if let Some(first_id) = first_id
+                && let Some(leaf) = self.dock.as_ref().and_then(|d| d.leaf_of_tab(first_id))
+            {
+                self.dock_tab_onto_leaf(second_id, leaf, super::DockZone::Right, window, cx);
+            }
+            if let Some(first_id) = first_id
+                && let Some(first_ix) = self.tabs.iter().position(|t| t.id == first_id)
+            {
+                self.restore_panes(first_ix, moved.panes, true, window, cx);
+                self.note_kept_histories(&[first_id, second_id], cx);
+                let target_id = if moved.active_pane == 1 {
+                    second_id
+                } else {
+                    first_id
+                };
+                if let Some(target_ix) = self.tabs.iter().position(|t| t.id == target_id) {
+                    self.activate(target_ix, window, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         if let Some(second) = moved.panes.get(1) {
             // On top it goes to both sides, or becomes two tabs (`settle_tabs`).
             self.split_tab(ix, second.path.clone(), window, cx);

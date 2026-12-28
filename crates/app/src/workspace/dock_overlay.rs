@@ -183,8 +183,11 @@ pub(crate) struct OuterPaddles {
 
 impl OuterPaddles {
     /// Computes the 4 outer-edge paddle rectangles inset from `area`.
+    /// The top paddle sits close to the very top edge so a top-row pane's tab strip stays easy to
+    /// drop onto without colliding with full-width top docking.
     pub(crate) fn in_area(area: Bounds<Pixels>) -> Option<Self> {
         let short = theme::scaled_px(26.);
+        let top_short = theme::scaled_px(16.);
         let long = theme::scaled_px(44.);
         let inset = theme::s_8();
         if area.size.width < short * 3. || area.size.height < short * 3. {
@@ -195,7 +198,7 @@ impl OuterPaddles {
         Some(Self {
             left: Bounds::new(point(area.left() + inset, cy), size(short, long)),
             right: Bounds::new(point(area.right() - inset - short, cy), size(short, long)),
-            top: Bounds::new(point(cx, area.top() + inset), size(long, short)),
+            top: Bounds::new(point(cx, area.top() + theme::s_2()), size(long, top_short)),
             bottom: Bounds::new(point(cx, area.bottom() - inset - short), size(long, short)),
         })
     }
@@ -299,13 +302,16 @@ pub(crate) fn hit_test_dock_target(
         return None;
     }
     if ctx.leaf_count >= 2 {
+        let over_strip = cache.strip_at(pos).is_some();
+        let top_edge_sliver = pos.y <= area.top() + theme::scaled_px(10.);
         if let Some(paddles) = OuterPaddles::in_area(area)
             && let Some(zone) = paddles.zone_at(pos)
             && DockDragContext::allows_root_zone(zone)
+            && (!over_strip || (zone == DockZone::Top && top_edge_sliver))
         {
             return Some(DockDropTarget::Root { zone });
         }
-        if cache.strip_at(pos).is_some() {
+        if over_strip {
             return None;
         }
         if let Some(zone) = outer_edge_band_zone(pos, area)
@@ -716,9 +722,11 @@ impl Workspace {
         if !Self::horizontal_tabs(cx) || self.tabs.get(from).is_none_or(|t| t.pinned) {
             return false;
         }
-        let rows_h = Self::top_rows_height(cx);
         let zone = Bounds::new(
-            point(theme::sidebar_width() + theme::s_8(), rows_h + theme::s_4()),
+            point(
+                theme::sidebar_width() + theme::s_8(),
+                self.floating_pin_zone_top(cx),
+            ),
             size(
                 theme::sidebar_full_width() - theme::s_16(),
                 theme::h_row_side(),
@@ -1048,10 +1056,35 @@ mod tests {
                 zone: DockZone::Bottom
             })
         );
-        // Hovering a leaf's tab strip (away from the centered top paddle) returns None.
+        // Hovering a leaf's tab strip (including centered below the top 10px edge sliver) returns None.
         assert_eq!(
             hit_test_dock_target(point(px(300.), px(96.)), &cache, ctx),
             None
+        );
+        // Full-width top leaf strip at y = area.top() + 16px (below 10px sliver) yields to strip drop.
+        let mut stacked = DockBoundsCache::default();
+        let top_l = DockLeafId(10);
+        let bot_l = DockLeafId(11);
+        stacked.area = Some(rect(200., 80., 1000., 600.));
+        stacked.leaves.insert(top_l, rect(200., 80., 1000., 300.));
+        stacked.leaves.insert(bot_l, rect(200., 380., 1000., 300.));
+        stacked.strips.insert(top_l, rect(200., 80., 1000., 34.));
+        stacked.strips.insert(bot_l, rect(200., 380., 1000., 34.));
+        let stacked_ctx = DockDragContext {
+            source_leaf: Some(bot_l),
+            source_leaf_tab_count: 1,
+            leaf_count: 2,
+        };
+        assert_eq!(
+            hit_test_dock_target(point(px(700.), px(96.)), &stacked, stacked_ctx),
+            None
+        );
+        // Very top 10px sliver on the centered top paddle still selects Root Top.
+        assert_eq!(
+            hit_test_dock_target(point(px(700.), px(88.)), &stacked, stacked_ctx),
+            Some(DockDropTarget::Root {
+                zone: DockZone::Top
+            })
         );
     }
 

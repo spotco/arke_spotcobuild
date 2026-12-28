@@ -1269,3 +1269,259 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
     assert_dock_invariants(&ws, cx);
 }
+
+/// Tab menu actions (`TabToOtherSide`, `CopyTabToOtherSide`) and promotion from legacy horizontal
+/// 2-sides mode route cleanly to `DockTree` operations with zero split tabs or simultaneous sides.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\d"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split(0, p(r"C:\b"), window, cx);
+    });
+    wait_active(&ws, cx, r"C:\b");
+    ws.update_in(cx, |ws, _, cx| {
+        ws.promote_to_dock(cx);
+    });
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
+    assert_dock_invariants(&ws, cx);
+
+    let (left, right, tab_a) = ws.update(cx, |ws, _| {
+        let dock = ws.dock().unwrap();
+        let leaves = dock.leaves();
+        (leaves[0], leaves[1], dock.leaf_tabs(leaves[0]).unwrap()[0])
+    });
+    let copy_label = t!("sidebar.tab_copy_side").into_owned();
+    let move_label = t!("sidebar.tab_side").into_owned();
+    side_menus::right_click(cx, &format!("dock-tab-{tab_a}"));
+    let labels = side_menus::labels(cx).expect("docked tab context menu should open");
+    assert!(labels.contains(&copy_label), "{labels:?}");
+    assert!(labels.contains(&move_label), "{labels:?}");
+    side_menus::pick(cx, &copy_label);
+    settle(cx);
+
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(right)
+            .unwrap()
+            .len()),
+        2
+    );
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\a"]);
+    assert_dock_invariants(&ws, cx);
+
+    let tab_d = ws.update_in(cx, |ws, window, cx| {
+        ws.open_folder_in_dock_leaf(left, p(r"C:\d"), window, cx)
+    });
+    wait_active(&ws, cx, r"C:\d");
+    side_menus::right_click(cx, &format!("dock-tab-{tab_d}"));
+    side_menus::pick(cx, &move_label);
+    settle(cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .len()),
+        1
+    );
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(right)
+            .unwrap()
+            .len()),
+        3
+    );
+    assert_eq!(active_folder(&ws, cx), r"C:\d");
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Pinned tabs in docked strips hide their close button and ignore middle-click; `close_tabs_after`
+/// scopes to the active leaf and `close_duplicate_tabs` protects every visible docked pane's active tab.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    let (left, right, tab_a, tab_b) = ws.update_in(cx, |ws, window, cx| {
+        let left = ws.promote_to_dock(cx);
+        let right = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+            .expect("right");
+        let dock = ws.dock().unwrap();
+        let tab_a = dock.leaf_tabs(left).unwrap()[0];
+        let tab_b = dock.leaf_tabs(right).unwrap()[0];
+        (left, right, tab_a, tab_b)
+    });
+    wait_active(&ws, cx, r"C:\b");
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_folder_in_dock_leaf(right, p(r"C:\a"), window, cx);
+    });
+    wait_active(&ws, cx, r"C:\a");
+    ws.update_in(cx, |ws, window, cx| {
+        ws.close_duplicate_tabs(window, cx);
+    });
+    settle(cx);
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\a"]);
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_folder_in_dock_leaf(right, p(r"C:\c"), window, cx);
+    });
+    wait_active(&ws, cx, r"C:\c");
+    let tab_b_ix = ws.update(cx, |ws, cx| {
+        ws.tab_views()
+            .enumerate()
+            .find(|(_, v)| {
+                v.read(cx)
+                    .display_path()
+                    .is_some_and(|path| path == Path::new(r"C:\b"))
+            })
+            .unwrap()
+            .0
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.close_tabs_after(tab_b_ix, window, cx);
+    });
+    settle(cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(right)
+            .unwrap()
+            .to_vec()),
+        vec![tab_b]
+    );
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![tab_a]
+    );
+
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    settle(cx);
+    assert!(
+        cx.debug_bounds(leak_selector(format!("dock-tab-close-{tab_a}")))
+            .is_none(),
+        "pinned docked tab must not show a close button"
+    );
+    let pinned_bounds = bounds_of(cx, format!("dock-tab-{tab_a}"));
+    cx.simulate_mouse_down(
+        pinned_bounds.center(),
+        MouseButton::Middle,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        pinned_bounds.center(),
+        MouseButton::Middle,
+        Modifiers::none(),
+    );
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Promoting from a legacy split tab (`Tab::is_split()` in vertical-tabs mode) cleanly parts it
+/// into two single-pane tabs in a 2-leaf `DockTree` with zero split tabs remaining.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn promote_to_dock_from_legacy_split_tab_parts_into_two_leaves(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split(0, p(r"C:\b"), window, cx);
+    });
+    wait_active(&ws, cx, r"C:\b");
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+
+    ws.update_in(cx, |ws, _, cx| {
+        ws.promote_to_dock(cx);
+    });
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Opening Settings while docked in horizontal-tabs-own-row mode keeps the window-level tab strip
+/// rendered so the user can always click another tab to return to the docked panes.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn settings_page_keeps_clickable_tab_strip_in_dock_mode(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    // Split into 2 docked panes -> per-pane tab strips are shown and window-level strip is hidden.
+    ws.update_in(cx, |ws, window, cx| {
+        ws.promote_to_dock(cx);
+        ws.split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+            .expect("split right");
+    });
+    wait_active(&ws, cx, r"C:\b");
+    assert!(cx.debug_bounds("dock-area").is_some());
+    assert!(
+        cx.debug_bounds("tab-strip").is_none(),
+        "own-row window tab strip stays hidden while docked panes are visible"
+    );
+
+    // Open Settings (Ctrl+,) -> Settings covers the pane area, so window-level tab strip appears!
+    cx.simulate_keystrokes("ctrl-,");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("tab-strip").is_some(),
+        "Settings page in dock mode must show the window-level tab strip"
+    );
+
+    // Click tab-0 on the window-level strip -> returns directly to the docked panes!
+    let tab0 = bounds_of(cx, "tab-0".to_owned());
+    cx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(tab0.center(), MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("dock-area").is_some());
+    assert_eq!(active_folder(&ws, cx), r"C:\a");
+    assert_dock_invariants(&ws, cx);
+}

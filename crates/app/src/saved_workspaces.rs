@@ -50,7 +50,11 @@ pub(crate) struct SavedWorkspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) split: Option<SessionSplit>,
     /// Recursive binary docked pane layout, when saved with docked panes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known"
+    )]
     pub(crate) dock: Option<SessionDock>,
     /// It takes the tabs of the window that shows it as they change (#1064). Off for those saved
     /// before 0.15, which people open to get back to where they started.
@@ -994,5 +998,127 @@ mod tests {
         ] {
             assert!(!whole(lossy), "{lossy}");
         }
+    }
+
+    #[test]
+    fn malformed_dock_degrades_leniently() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("workspaces.json");
+        let parsed = parse(
+            br#"{"version": 2, "workspaces": [
+                {"name": "FutureDock", "tabs": [{"panes": ["C:\\a"]}, {"panes": ["C:\\b"]}], "dock": {"future": 123}},
+                {"name": "BadDockType", "tabs": [{"panes": ["C:\\c"]}], "dock": "not-an-object"}
+            ]}"#,
+            &path,
+        )
+        .unwrap()
+        .workspaces;
+        let future = parsed
+            .get("FutureDock")
+            .expect("malformed dock must not drop the saved workspace");
+        assert!(future.dock.is_none());
+        assert_eq!(future.tabs.len(), 2);
+        let bad = parsed
+            .get("BadDockType")
+            .expect("wrong-type dock must not drop the saved workspace");
+        assert!(bad.dock.is_none());
+    }
+
+    #[test]
+    fn shift_dock_indices_preserves_nested_tree() {
+        let dock = SessionDock {
+            root: SessionDockNode::Split {
+                axis: crate::workspace::DockAxis::Horizontal,
+                ratio: 0.45,
+                first: Box::new(SessionDockNode::Leaf {
+                    tabs: vec![0, 1],
+                    active: 1,
+                }),
+                second: Box::new(SessionDockNode::Split {
+                    axis: crate::workspace::DockAxis::Vertical,
+                    ratio: 0.5,
+                    first: Box::new(SessionDockNode::Leaf {
+                        tabs: vec![2],
+                        active: 0,
+                    }),
+                    second: Box::new(SessionDockNode::Leaf {
+                        tabs: vec![3],
+                        active: 0,
+                    }),
+                }),
+            },
+            active_leaf: 2,
+            other: serde_json::Map::new(),
+        };
+        let mut ws = SavedWorkspace {
+            name: "Docked".to_owned(),
+            tabs: vec![
+                tab(&[r"C:\a"]),
+                tab(&[r"C:\b"]),
+                tab(&[r"C:\c"]),
+                tab(&[r"C:\d"]),
+            ],
+            active: 2,
+            split: None,
+            dock: Some(dock.clone()),
+            auto: true,
+            icon: None,
+            color: None,
+        };
+        put_in_front(vec![tab(&[r"C:\p1"]), tab(&[r"C:\p2"])], &mut ws);
+        assert_eq!(ws.active, 4);
+        assert_eq!(
+            ws.dock,
+            Some(SessionDock {
+                root: SessionDockNode::Split {
+                    axis: crate::workspace::DockAxis::Horizontal,
+                    ratio: 0.45,
+                    first: Box::new(SessionDockNode::Leaf {
+                        tabs: vec![2, 3],
+                        active: 1,
+                    }),
+                    second: Box::new(SessionDockNode::Split {
+                        axis: crate::workspace::DockAxis::Vertical,
+                        ratio: 0.5,
+                        first: Box::new(SessionDockNode::Leaf {
+                            tabs: vec![4],
+                            active: 0,
+                        }),
+                        second: Box::new(SessionDockNode::Leaf {
+                            tabs: vec![5],
+                            active: 0,
+                        }),
+                    }),
+                },
+                active_leaf: 2,
+                other: serde_json::Map::new(),
+            })
+        );
+
+        let mut shifted = dock;
+        shift_dock_indices(&mut shifted.root, 1, 3);
+        assert_eq!(
+            shifted.root,
+            SessionDockNode::Split {
+                axis: crate::workspace::DockAxis::Horizontal,
+                ratio: 0.45,
+                first: Box::new(SessionDockNode::Leaf {
+                    tabs: vec![0, 4],
+                    active: 1,
+                }),
+                second: Box::new(SessionDockNode::Split {
+                    axis: crate::workspace::DockAxis::Vertical,
+                    ratio: 0.5,
+                    first: Box::new(SessionDockNode::Leaf {
+                        tabs: vec![5],
+                        active: 0,
+                    }),
+                    second: Box::new(SessionDockNode::Leaf {
+                        tabs: vec![6],
+                        active: 0,
+                    }),
+                }),
+            }
+        );
     }
 }

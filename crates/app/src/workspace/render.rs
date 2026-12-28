@@ -120,7 +120,7 @@ impl Render for Workspace {
                 self.view_at(spot).update(cx, |_, cx| cx.notify());
             }
         }
-        let rows_h = Self::top_rows_height(cx);
+        let pin_top = self.floating_pin_zone_top(cx);
         // What the sidebar draws from the window, as of this frame: it redraws only if that
         // changed.
         let props = self.sidebar_props(cx);
@@ -362,7 +362,7 @@ impl Render for Workspace {
                     div()
                         .occlude()
                         .absolute()
-                        .top(rows_h + theme::s_4())
+                        .top(pin_top)
                         .left(theme::sidebar_width() + theme::s_8())
                         .w(theme::sidebar_full_width() - theme::s_16())
                         .rounded(theme::r_8())
@@ -578,16 +578,30 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// Vertical position of the floating horizontal "Drop here to pin" card.
+    /// Places it cleanly below whichever tab strip row is visible (the window-level strip row
+    /// outside dock mode or on full-window pages, or the top per-pane tab strip row in dock mode).
+    pub(super) fn floating_pin_zone_top(&self, cx: &App) -> gpui::Pixels {
+        if self.dock.is_some() && !self.full_page_shown() {
+            theme::h_bar() + theme::h_ctl_md() + theme::s_8()
+        } else if Self::strip_own_row(cx) {
+            theme::h_bar() * 2. + theme::s_4()
+        } else {
+            theme::h_bar() + theme::s_4()
+        }
+    }
+
     /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
     /// Tabs on top: the strip under the title row (of the panes, or of the page shown instead).
     /// None with the tabs in the title bar, where the window's title row has them
-    /// (`title_bar.rs`).
+    /// (`title_bar.rs`). In recursive dock mode, hidden while docked panes (with per-pane tab
+    /// strips) are visible, and shown whenever a full-window page replaces the pane area.
     pub(super) fn tab_strip_under_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !Self::strip_own_row(cx) || self.dock.is_some() {
+        if !Self::strip_own_row(cx) || (self.dock.is_some() && !self.full_page_shown()) {
             return None;
         }
         let (left, right) = self.strip_parts();

@@ -344,11 +344,13 @@ impl Workspace {
 
     /// Whether a page covers the active tab.
     pub(super) fn page_shown(&self) -> bool {
-        self.home_open()
-            || self.settings_open()
-            || self.recycle_open()
-            || self.whats_new_open()
-            || self.welcome_open()
+        self.home_open() || self.full_page_shown()
+    }
+
+    /// Whether a full-window page (Settings, Recycle Bin, What's New, Welcome) replaces the pane
+    /// area (excluding Home, which renders inside its own docked pane).
+    pub(super) fn full_page_shown(&self) -> bool {
+        self.settings_open() || self.recycle_open() || self.whats_new_open() || self.welcome_open()
     }
 
     /// Whether the page is visible, i.e. the active tab owns it.

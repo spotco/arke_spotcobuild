@@ -780,6 +780,24 @@ impl Workspace {
         let Some(keep) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
+        if let Some(dock) = &self.dock
+            && let Some(leaf) = dock.leaf_of_tab(keep)
+            && let Some(leaf_tabs) = dock.leaf_tabs(leaf)
+            && let Some(pos) = leaf_tabs.iter().position(|&id| id == keep)
+        {
+            let doomed: Vec<u64> = leaf_tabs[pos + 1..]
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| !t.pinned)
+                })
+                .collect();
+            self.close_tabs_by_id(&doomed, Some(keep), window, cx);
+            return;
+        }
         // On its side of the window: those after it on the same strip.
         let end = self.side_range(self.is_right(from)).end;
         let doomed: Vec<u64> = self.tabs[from + 1..end]
@@ -792,11 +810,12 @@ impl Workspace {
 
     /// The tabs "Close duplicate tabs" closes (#440): those showing a folder another tab before
     /// them shows. Of the tabs on one folder the first stays; but a pinned one, and the active
-    /// tab, always stay (and then the ones that are not either go). The same folder spelled
-    /// differently (`C:\Work`, `c:\work\`) counts as one. A split tab, and a tab with a page
-    /// over its folder, neither count nor close. The window's two sides count apart.
+    /// tab (and every visible docked pane's active tab), always stay (and then the ones that are
+    /// not either go). The same folder spelled differently (`C:\Work`, `c:\work\`) counts as one.
+    /// A split tab, and a tab with a page over its folder, neither count nor close. The window's
+    /// sides or docked panes count apart.
     pub(crate) fn duplicate_tabs(&self, cx: &App) -> Vec<u64> {
-        let keys: Vec<Option<(bool, String)>> = self
+        let keys: Vec<Option<(Option<super::dock::DockLeafId>, bool, String)>> = self
             .tabs
             .iter()
             .enumerate()
@@ -812,12 +831,23 @@ impl Workspace {
                     .read(cx)
                     .display_path()
                     .map(arke_core::path::key)?;
-                Some((self.is_right(ix), key))
+                let leaf = self.dock.as_ref().and_then(|d| d.leaf_of_tab(tab.id));
+                Some((leaf, self.is_right(ix), key))
             })
             .collect();
         let beside = self.beside_tab();
-        let stays = |ix: usize, tab: &Tab| tab.pinned || ix == self.active || Some(ix) == beside;
-        let mut held: std::collections::HashSet<&(bool, String)> = std::collections::HashSet::new();
+        let visible_dock_tabs: std::collections::HashSet<u64> = self
+            .dock
+            .as_ref()
+            .map_or_default(|d| d.active_tabs().into_iter().map(|(_, id)| id).collect());
+        let stays = |ix: usize, tab: &Tab| {
+            tab.pinned
+                || ix == self.active
+                || Some(ix) == beside
+                || visible_dock_tabs.contains(&tab.id)
+        };
+        let mut held: std::collections::HashSet<&(Option<super::dock::DockLeafId>, bool, String)> =
+            std::collections::HashSet::new();
         for (ix, tab) in self.tabs.iter().enumerate() {
             if let Some(key) = &keys[ix]
                 && stays(ix, tab)

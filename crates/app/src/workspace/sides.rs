@@ -507,7 +507,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sides.is_some() {
+        if self.dock.is_some() || self.sides.is_some() {
             return;
         }
         let Some(tab) = self.tabs.get(left) else {
@@ -684,7 +684,11 @@ impl Workspace {
         at: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.len() < 2 || ix >= self.tabs.len() || self.tabs[ix].is_split() {
+        if self.dock.is_some()
+            || self.tabs.len() < 2
+            || ix >= self.tabs.len()
+            || self.tabs[ix].is_split()
+        {
             return;
         }
         if self.sides.is_some() && self.tabs[ix].right == right {
@@ -744,12 +748,26 @@ impl Workspace {
 
     /// The tab menu's "Move to the other side" and "Show beside the current tab": tab `ix` on the
     /// other side of the window, or with the tabs in the sidebar in one tab with the active one.
+    /// In recursive dock mode, moves `ix` into the next docked leaf in reading order.
     pub(super) fn tab_to_other_side(
         &mut self,
         ix: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(dock) = self.dock.as_ref() {
+            let Some(tab_id) = self.tabs.get(ix).map(|t| t.id) else {
+                return;
+            };
+            let src_leaf = dock.leaf_of_tab(tab_id).unwrap_or(dock.active_leaf);
+            let dst_leaf = dock.next_leaf(src_leaf, true);
+            if dst_leaf == src_leaf {
+                self.dock_tab_onto_leaf(tab_id, src_leaf, super::DockZone::Right, window, cx);
+            } else {
+                self.move_tab_to_dock_leaf(tab_id, dst_leaf, None, window, cx);
+            }
+            return;
+        }
         if !Self::horizontal_tabs(cx) {
             self.merge_tabs(ix, self.active, window, cx);
             return;
@@ -759,7 +777,7 @@ impl Workspace {
     }
 
     /// The tab menu's "Open on the other side too": the folder of tab `ix` in another tab there,
-    /// or beside it.
+    /// or beside it. In recursive dock mode, opens the folder in a new tab in the next docked leaf.
     pub(super) fn copy_tab_to_other_side(
         &mut self,
         ix: usize,
@@ -773,6 +791,20 @@ impl Workspace {
         let Some(folder) = folder else {
             return;
         };
+        if let Some(dock) = self.dock.as_ref() {
+            let src_leaf = self
+                .tabs
+                .get(ix)
+                .and_then(|t| dock.leaf_of_tab(t.id))
+                .unwrap_or(dock.active_leaf);
+            let dst_leaf = dock.next_leaf(src_leaf, true);
+            if dst_leaf == src_leaf {
+                self.split_pane_in_direction(super::DockAxis::Horizontal, Some(folder), window, cx);
+            } else {
+                self.open_folder_in_dock_leaf(dst_leaf, folder, window, cx);
+            }
+            return;
+        }
         if self.sides.is_some() {
             let end = self.side_range(!self.is_right(ix)).end;
             self.open_folder_tab(folder, end, true, window, cx);
@@ -842,7 +874,7 @@ impl Workspace {
     /// window) ends up here. Recursive dock mode preserves its tree across tab layout changes.
     pub(super) fn settle_tabs(&mut self, cx: &mut Context<Self>) {
         if self.dock.is_some() {
-            self.settle_dock();
+            self.settle_dock(cx);
             return;
         }
         if Self::horizontal_tabs(cx) {
