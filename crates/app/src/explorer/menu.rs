@@ -59,6 +59,8 @@ mod keys;
 mod lazy;
 mod new_types;
 pub(crate) use new_types::NewList;
+#[cfg(test)]
+pub(crate) use new_types::NewRow;
 mod open_with;
 mod parts;
 mod recall;

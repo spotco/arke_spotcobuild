@@ -24,7 +24,7 @@
 
 use rust_i18n::t;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arke_core::filter::rank_paths;
@@ -275,6 +275,19 @@ struct Row {
     blocked: Option<String>,
 }
 
+/// Whether two New Item targets represent the same creatable item (ignoring `fill` changes
+/// when OS `ShellNew` metadata merges into a built-in default template).
+fn same_new_item_target(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (Target::NewFolder(x), Target::NewFolder(y)) => x == y,
+        (Target::NewDirectFile { name: x, .. }, Target::NewDirectFile { name: y, .. })
+        | (Target::NewTemplateFile { ext: x, .. }, Target::NewTemplateFile { ext: y, .. }) => {
+            x == y
+        }
+        _ => a == b,
+    }
+}
+
 pub(crate) struct LocationPalette {
     input: Entity<TextInput>,
     current: PathBuf,
@@ -289,6 +302,10 @@ pub(crate) struct LocationPalette {
     rows: Vec<Row>,
     pub(crate) highlighted: usize,
     scroll: ScrollHandle,
+    /// Bumped only when the displayed validation error text changes, so screen readers do not
+    /// re-announce the same error on every keystroke.
+    validation_turn: usize,
+    last_validation: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -322,6 +339,8 @@ impl LocationPalette {
             rows: Vec::new(),
             highlighted: 0,
             scroll: ScrollHandle::new(),
+            validation_turn: 0,
+            last_validation: None,
             _subscriptions: vec![subscription],
         };
         this.refresh(cx);
@@ -358,20 +377,33 @@ impl LocationPalette {
             rows: Vec::new(),
             highlighted: 0,
             scroll: ScrollHandle::new(),
+            validation_turn: 0,
+            last_validation: None,
             _subscriptions: vec![subscription],
         };
         this.refresh(cx);
         this
     }
 
-    /// Live-updates OS `New` templates when background loading completes while open.
+    /// The folder captured when this palette opened.
+    pub(crate) fn current_dir(&self) -> &Path {
+        &self.current
+    }
+
+    /// Live-updates OS `New` templates when background loading completes while open, preserving
+    /// the highlighted target even if newly matched rows shift its index.
     pub(crate) fn set_new_list(&mut self, list: NewList, cx: &mut Context<Self>) {
         if self.mode != Mode::NewItem {
             return;
         }
-        let keep = self.highlighted;
+        let prev_target = self
+            .rows
+            .get(self.highlighted)
+            .map(|r| r.candidate.target.clone());
+        let prev_ix = self.highlighted;
         self.templates = build_new_templates(Some(&list));
-        self.refresh_new_item(true, keep, cx);
+        self.refresh_new_item(prev_target.as_ref(), prev_ix, cx);
+        self.scroll.scroll_to_item(self.highlighted);
     }
 
     pub(crate) const fn is_new_item(&self) -> bool {
@@ -564,7 +596,22 @@ impl LocationPalette {
         rows
     }
 
-    fn refresh_new_item(&mut self, keep_highlight: bool, prev: usize, cx: &mut Context<Self>) {
+    fn sync_validation(&mut self) {
+        let current = self.validation_error().map(str::to_owned);
+        if current != self.last_validation {
+            if current.is_some() {
+                self.validation_turn += 1;
+            }
+            self.last_validation = current;
+        }
+    }
+
+    fn refresh_new_item(
+        &mut self,
+        preserve_target: Option<&Target>,
+        prev_ix: usize,
+        cx: &mut Context<Self>,
+    ) {
         let query = self.input.read(cx).query_text();
         let trimmed = query.trim();
         self.rows = if trimmed.is_empty() {
@@ -572,17 +619,21 @@ impl LocationPalette {
         } else {
             self.new_item_typed_rows(trimmed)
         };
-        self.highlighted = if keep_highlight {
-            prev.min(self.rows.len().saturating_sub(1))
-        } else {
-            0
+        self.highlighted = match preserve_target {
+            Some(target) => self
+                .rows
+                .iter()
+                .position(|r| same_new_item_target(&r.candidate.target, target))
+                .unwrap_or_else(|| prev_ix.min(self.rows.len().saturating_sub(1))),
+            None => 0,
         };
+        self.sync_validation();
         cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::NewItem {
-            self.refresh_new_item(false, 0, cx);
+            self.refresh_new_item(None, 0, cx);
             return;
         }
         let query = self.input.read(cx).query_text();
@@ -680,6 +731,7 @@ impl LocationPalette {
         self.highlighted = self.highlighted.saturating_sub(1);
         if self.mode == Mode::NewItem {
             self.scroll.scroll_to_item(self.highlighted);
+            self.sync_validation();
         }
         cx.notify();
     }
@@ -688,6 +740,7 @@ impl LocationPalette {
         self.highlighted = (self.highlighted + 1).min(self.rows.len().saturating_sub(1));
         if self.mode == Mode::NewItem {
             self.scroll.scroll_to_item(self.highlighted);
+            self.sync_validation();
         }
         cx.notify();
     }
@@ -745,6 +798,7 @@ impl LocationPalette {
                 crate::a11y::item_label(&row.candidate.label, &[tag.as_ref()])
             })
             .aria_selected(on)
+            .a11y_disabled(blocked)
             .aria_position_in_set(ix)
             .relative()
             .h(height)
@@ -855,11 +909,15 @@ impl LocationPalette {
                 )
             })
     }
-    /// Inline validation / collision alert shown under the input in New Item mode.
-    fn render_validation_banner(msg: String) -> impl IntoElement {
+    /// Inline validation / collision banner shown under the input in New Item mode; announced
+    /// once per distinct message (`turn` only advances when the message text changes).
+    fn render_validation_banner(turn: usize, msg: String) -> impl IntoElement {
+        let announced = msg.clone();
         div()
             .id("palette-validation")
-            .a11y(gpui::Role::Alert, msg.clone())
+            // For the synthetic live status line to be in the accessibility tree.
+            .role(gpui::Role::Group)
+            .a11y_announce_each(turn, move || Some(announced))
             .px(theme::s_16())
             .py(theme::s_8())
             .flex()
@@ -974,11 +1032,12 @@ impl Render for LocationPalette {
         let new_item = self.mode == Mode::NewItem;
         let header_icon = if new_item { Icon::Plus } else { Icon::Search };
         let dialog_label = if new_item {
-            t!("palette.new_placeholder")
+            t!("cmd.new_file")
         } else {
             t!("palette.placeholder")
         };
         let validation = self.validation_error().map(str::to_owned);
+        let validation_turn = self.validation_turn;
         let max_list_h = (theme::s_32() + theme::s_4()) * NEW_ITEM_VISIBLE_ROWS + theme::s_8();
         div()
             .id("location-palette")
@@ -1024,7 +1083,7 @@ impl Render for LocationPalette {
                     )
                     .child(div().flex_1().min_w_0().child(self.input.clone())),
             )
-            .children(validation.map(Self::render_validation_banner))
+            .children(validation.map(|msg| Self::render_validation_banner(validation_turn, msg)))
             .child(
                 div()
                     .id("palette-results")

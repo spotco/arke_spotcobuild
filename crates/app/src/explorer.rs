@@ -27,6 +27,8 @@ use gpui::{
 mod menu;
 pub(crate) use menu::NewList;
 #[cfg(test)]
+pub(crate) use menu::NewRow;
+#[cfg(test)]
 pub(crate) use menu::forget_absent as forget_absent_pins;
 #[cfg(test)]
 pub(crate) use menu::{

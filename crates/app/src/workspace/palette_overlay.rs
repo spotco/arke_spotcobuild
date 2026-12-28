@@ -341,7 +341,7 @@ impl Workspace {
 
     fn on_palette_event(
         &mut self,
-        _: &Entity<LocationPalette>,
+        palette: &Entity<LocationPalette>,
         event: &PaletteEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -355,7 +355,13 @@ impl Workspace {
             self.dismiss_palette(window, cx);
             return;
         };
+        let opened_dir = palette.read(cx).current_dir().to_path_buf();
         self.close_palette(window, cx);
+        let same_target_dir = |view: &Entity<Explorer>, cx: &App| {
+            view.read(cx)
+                .current_path()
+                .is_some_and(|here| arke_core::path::key(here) == arke_core::path::key(&opened_dir))
+        };
         let path = match target {
             Target::Tab(ix) if !split => {
                 self.activate(*ix, window, cx);
@@ -384,6 +390,9 @@ impl Workspace {
             }
             Target::NewFolder(name) => {
                 let view = self.active_view().clone();
+                if !same_target_dir(&view, cx) {
+                    return;
+                }
                 match name {
                     Some(name) => {
                         let name = name.clone();
@@ -399,6 +408,9 @@ impl Workspace {
             }
             Target::NewDirectFile { name, fill } => {
                 let view = self.active_view().clone();
+                if !same_target_dir(&view, cx) {
+                    return;
+                }
                 let (name, fill) = (name.clone(), fill.clone());
                 view.update(cx, |e, cx| e.create_named_item(name, false, fill, cx));
                 return;
@@ -410,6 +422,9 @@ impl Workspace {
                 rename,
             } => {
                 let view = self.active_view().clone();
+                if !same_target_dir(&view, cx) {
+                    return;
+                }
                 let (stem, ext, fill, rename) = (stem.clone(), ext.clone(), fill.clone(), *rename);
                 view.update(cx, |e, cx| {
                     if e.allow_new_item_or_report(cx) {

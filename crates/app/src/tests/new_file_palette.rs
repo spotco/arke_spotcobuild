@@ -513,3 +513,204 @@ fn existing_palettes_and_shortcuts_remain_unaffected(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 }
+
+#[gpui::test]
+fn hidden_file_collision_on_disk_fails_safely_without_overwrite(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    *shell.new_types.lock() = os_templates();
+    let hidden_env = Entry::new(".env", EntryKind::File, 99, None, crate::shell::ATTR_HIDDEN);
+    let hidden_secret = Entry::new(
+        "secret.txt",
+        EntryKind::File,
+        77,
+        None,
+        crate::shell::ATTR_HIDDEN,
+    );
+    let (ws, view, fs, shell, cx) = start_with(
+        cx,
+        vec![file("alpha.txt", 10), hidden_env, hidden_secret],
+        shell,
+    );
+
+    // Confirm hidden files are omitted from the visible listing when show_hidden is off.
+    assert!(
+        !view.read_with(cx, |v, _| {
+            v.view()
+                .is_some_and(|rows| rows.iter().any(|e| e.name.as_ref() == ".env"))
+        }),
+        ".env should be hidden in the visible listing"
+    );
+
+    // 1. Direct filename matching hidden `.env`: background Fs::stat refuses with AlreadyExists
+    //    before FileOp::NewFile ever runs, never overwriting or creating `.env (2)`.
+    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.run_until_parked();
+    cx.simulate_input(".env");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "hidden .env collision reported", |v| {
+        v.error.is_some()
+    });
+    assert!(
+        shell.ops().is_empty(),
+        "must not run FileOp::NewFile when hidden .env exists on disk"
+    );
+    assert!(shell.filled.lock().is_empty());
+
+    // 2. Template creation matching hidden `secret.txt` (with OS NewFill::Data): also refused
+    //    before FileOp::NewFile or fill_new_file runs.
+    view.update(cx, |v, _| v.error = None);
+    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.run_until_parked();
+    cx.simulate_input("secret");
+    cx.run_until_parked();
+    let pal = palette(&ws, cx);
+    let txt_ix = pal
+        .read_with(cx, |p, _| p.row_labels())
+        .iter()
+        .position(|l| l == "secret.txt")
+        .expect("secret.txt template row should be listed");
+    for _ in 0..txt_ix {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "hidden secret.txt collision reported", |v| {
+        v.error.is_some()
+    });
+    assert!(shell.ops().is_empty());
+    assert!(shell.filled.lock().is_empty());
+
+    // Verify original hidden files remain intact on disk with their original sizes (checked on a
+    // background thread so FakeFs's UI-thread guard is respected).
+    let (env_size, secret_size) = std::thread::spawn(move || {
+        use arke_core::Fs as _;
+        (
+            fs.stat(Path::new(r"C:\work\.env")).unwrap().size,
+            fs.stat(Path::new(r"C:\work\secret.txt")).unwrap().size,
+        )
+    })
+    .join()
+    .unwrap();
+    assert_eq!((env_size, secret_size), (99, 77));
+}
+
+#[gpui::test]
+fn async_template_load_preserves_highlighted_target_when_rows_shift(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (ws, _view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
+
+    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.run_until_parked();
+    // Type "doc" so built-in "Text document" and "Markdown document" match; highlight `doc.md`.
+    cx.simulate_input("doc");
+    cx.run_until_parked();
+
+    let pal = palette(&ws, cx);
+    let before = pal.read_with(cx, |p, _| p.row_labels());
+    let md_ix = before
+        .iter()
+        .position(|l| l == "doc.md")
+        .expect("doc.md should be listed");
+    for _ in 0..md_ix {
+        cx.simulate_keystrokes("down");
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        pal.read_with(cx, |p, _| p.row_labels()[p.highlighted].clone()),
+        "doc.md"
+    );
+
+    // Simulate OS ShellNew finishing with a matching `.docx` ("Doc Template") entry that inserts
+    // ahead of `doc.md` in ranked order: highlight must stay on `doc.md`, not shift to another row.
+    let list = crate::explorer::NewList {
+        types: vec![crate::explorer::NewRow {
+            kind: NewType {
+                ext: ".docx".into(),
+                label: "Doc Template".into(),
+                item_name: None,
+                fill: NewFill::Empty,
+                rename: true,
+                icon: None,
+            },
+            icon: None,
+        }]
+        .into(),
+        shortcut: None,
+    };
+    pal.update(cx, |p, cx| p.set_new_list(list, cx));
+    cx.run_until_parked();
+
+    let (after_ix, after_labels) = pal.read_with(cx, |p, _| (p.highlighted, p.row_labels()));
+    assert_eq!(after_labels[after_ix], "doc.md", "{after_labels:?}");
+}
+
+#[gpui::test]
+fn folder_change_while_palette_open_does_not_create_in_wrong_folder(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (ws, view, fs, shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
+    fs.insert_dir(r"C:\other", vec![file("other.txt", 1)]);
+
+    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.run_until_parked();
+    cx.simulate_input("draft.txt");
+    cx.run_until_parked();
+
+    // Active pane navigates elsewhere before the user confirms.
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\other"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "navigated to other", loaded(r"C:\other"));
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    assert!(ws.read_with(cx, |ws, _| ws.palette.open.is_none()));
+    assert!(
+        shell.ops().is_empty(),
+        "must not create draft.txt in C:\\other after folder changed"
+    );
+}
+
+#[gpui::test]
+fn new_item_palette_a11y_dialog_name_and_disabled_blocked_rows(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, _view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
+    screen::connect(cx);
+
+    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.run_until_parked();
+    let s = screen::Screen::read(cx);
+    assert!(
+        s.with_role("Dialog")
+            .any(|n| n.label() == t!("cmd.new_file").as_ref()),
+        "dialog accessible name should be cmd.new_file"
+    );
+
+    // Invalid name marks blocked rows as disabled and announces the validation message.
+    cx.simulate_input("bad:name.txt");
+    cx.run_until_parked();
+    let s = screen::Screen::read(cx);
+    assert!(
+        s.with_role("ListBoxOption")
+            .any(|n| n.json()["aria"]["disabled"].as_bool() == Some(true)),
+        "blocked rows should be marked disabled for screen readers"
+    );
+    let bad_chars = arke_core::path::NameError::BadChars.to_string();
+    let first_id = s
+        .with_role("Status")
+        .find(|n| n.label() == bad_chars)
+        .expect("validation error should be announced")
+        .id();
+
+    // Another keystroke producing the exact same error keeps the same announcement node (no
+    // re-announcement spam).
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    let s = screen::Screen::read(cx);
+    let same_id = s
+        .with_role("Status")
+        .find(|n| n.label() == bad_chars)
+        .expect("validation error remains present")
+        .id();
+    assert_eq!(first_id, same_id, "same error must not re-announce");
+}

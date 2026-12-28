@@ -632,6 +632,10 @@ pub(crate) struct OpFollowUp {
     rename_again: Option<Box<RenameAgain>>,
     /// A rename of several items, for naming them around what the list doesn't show.
     batch: Option<Box<BatchRename>>,
+    /// Exact-name creation (New File picker): fail on the background thread if the target path
+    /// already exists on disk (including hidden/system files) instead of letting IFileOperation
+    /// auto-rename on collision.
+    exact_new: bool,
 }
 
 impl OpFollowUp {
@@ -3677,9 +3681,6 @@ impl Explorer {
         let Some(shown) = self.current_path().map(Path::to_path_buf) else {
             return;
         };
-        if self.refused_in_archive(&shown, cx) {
-            return;
-        }
         let Some(listing) = self.model.as_ref() else {
             return;
         };
@@ -3700,6 +3701,7 @@ impl Explorer {
             select: vec![name_arc],
             rename: None,
             fill: (!is_folder && fill != crate::shell::NewFill::Empty).then_some(fill),
+            exact_new: true,
             ..OpFollowUp::default()
         };
         let op = if is_folder {
@@ -4560,6 +4562,31 @@ impl Explorer {
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
         spawn_thread("file-op", move || {
             let (follow, op) = follow.around_unlisted(op, &*env.fs);
+            // Exact-name creation (New File picker): refuse on disk if an existing item (including
+            // hidden/system files omitted from the listing, or one created concurrently) already
+            // occupies the target path, so IFileOperation never auto-renames or overwrites it.
+            if follow.exact_new
+                && let FileOp::NewFile { parent, name } | FileOp::NewFolder { parent, name } = &op
+                && env.fs.stat(&parent.join(name)).is_ok()
+            {
+                let error = ShellError::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    t!("palette.new_item_exists", name = name.as_str()).into_owned(),
+                ));
+                deliver(
+                    &tx,
+                    AppEvent::OpFinished {
+                        verb: op.verb(),
+                        result: Err(error),
+                        follow: Box::new(OpFollowUp {
+                            job,
+                            op: Some(Box::new(op)),
+                            ..follow
+                        }),
+                    },
+                );
+                return;
+            }
             if let Some(folder) = &follow.into_new {
                 // Redone: the folder went with the undo. Still there, it stayed.
                 env.make_folder_again(folder);
@@ -4568,10 +4595,14 @@ impl Explorer {
             let (result, undo, _, _, reruns) = env.run(&op, &progress);
             let (follow, op) = follow.after_bin_ask(op, listening.answered(), &result);
             let follow = follow.looked_after(&op, &result, &*env.fs);
-            // A new file of a type: given its start before it shows to be renamed (#735).
+            // A new file of a type: given its start before it shows to be renamed (#735). Only
+            // fill a path the operation confirmed it created (never fall back to the requested
+            // path, which could truncate a pre-existing file if creation was unrecorded).
             if let (Ok(OpOutcome::Done), Some(fill), FileOp::NewFile { parent, name }) =
                 (&result, &follow.fill, &op)
-                && let made = made_item(undo.as_ref(), &parent.join(name))
+                && let Some(made) = created_item(undo.as_ref())
+                && (!follow.exact_new
+                    || arke_core::path::key(&made) == arke_core::path::key(&parent.join(name)))
                 && let Err(e) = env.shell.fill_new_file(&made, fill)
             {
                 log::warn!("new {name}: not filled: {e}");
@@ -5015,15 +5046,19 @@ fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     Some((first, undo.len()))
 }
 
+/// The exact path recorded as newly created by an operation, or `None` if unconfirmed.
+fn created_item(undo: Option<&Undo>) -> Option<PathBuf> {
+    match undo {
+        Some(Undo::Remove(made)) => made.first().cloned(),
+        _ => None,
+    }
+}
+
 /// The file or folder an operation asked to make `asked` made, to put something in it: the one it
 /// reported, since the system gives it another name where `asked` is taken by an item the list
 /// doesn't show, and that one must be left alone.
 fn made_item(undo: Option<&Undo>, asked: &Path) -> PathBuf {
-    let made = match undo {
-        Some(Undo::Remove(made)) => made.first(),
-        _ => None,
-    };
-    made.map_or_else(|| asked.to_path_buf(), Clone::clone)
+    created_item(undo).unwrap_or_else(|| asked.to_path_buf())
 }
 
 /// Whether a path the clipboard lists for a paste isn't there: just a name (a virtual machine's
