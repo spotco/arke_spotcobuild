@@ -1305,3 +1305,80 @@ fn batch_rename_in_search_prunes_hidden_category_items(cx: &mut TestAppContext) 
         "hidden folder must not be resurrected in selection: {selected:?}"
     );
 }
+
+/// Regression (Opus Part 2a Major): in a large folder (`> INLINE_FILTER_MAX`) where text
+/// filtering runs asynchronously, creating a new item that matches the active filter must not
+/// have its selection or auto-rename prematurely dropped against the stale filter result.
+#[gpui::test]
+fn async_text_filter_keeps_selection_and_rename_for_matching_new_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let mut entries: Vec<Entry> = (0..crate::explorer::INLINE_FILTER_MAX + 5)
+        .map(|i| file(&format!("item_{i:04}.dat"), 1))
+        .collect();
+    entries.push(dir("New folder existing"));
+    fs.insert_dir(DIR, entries);
+    fs.insert_dir(Path::new(DIR).join("New folder existing"), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    *shell.disk.lock() = Some(Arc::clone(&fs));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load large dir", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // Filter for "New folder" (runs asynchronously because len > INLINE_FILTER_MAX).
+    cx.dispatch_action(FocusFilter);
+    cx.run_until_parked();
+    cx.simulate_input("New folder");
+    wait_until(cx, &view, "async filter settled", |v| {
+        v.view().is_some_and(|e| e.len() == 1)
+    });
+    settle(cx);
+
+    // Create a new folder ("New folder"), which matches the filter.
+    let list_pt = bounds(cx, "file-list").center();
+    cx.simulate_click(list_pt, Modifiers::none());
+    cx.simulate_keystrokes("ctrl-shift-n");
+    wait_until(cx, &view, "new folder visible and renaming", |v| {
+        v.view().is_some_and(|e| e.len() == 2) && v.renaming.is_some()
+    });
+    assert!(
+        view.read_with(cx, |v, _| v.renaming.is_some()),
+        "matching new folder in large async-filtered folder enters inline rename"
+    );
+}
+
+/// Regression (Opus Part 2b Major): toggling a footer category while a search has 0 hits must
+/// not mark `search_pick.picked = true`, so later hits arriving still highlight hit 0.
+#[gpui::test]
+fn toggling_category_on_zero_hit_search_does_not_lock_out_first_hit_highlight(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![file("alpha.txt", 10)]);
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // Search for something that currently has 0 hits.
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("zzz_nomatch");
+    wait_until(cx, &view, "zero hits", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && r.hits.is_empty())
+    });
+    settle(cx);
+
+    // Toggle folders OFF while there are 0 hits (nothing was under the cursor).
+    click_sel(cx, "footer-toggle-folders");
+    assert!(
+        !view.read_with(cx, |v, _| v.search_pick.picked),
+        "toggling category on 0 hits must not lock picked=true"
+    );
+}

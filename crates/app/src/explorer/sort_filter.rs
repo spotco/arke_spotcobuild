@@ -451,6 +451,19 @@ impl Explorer {
         }
     }
 
+    /// Whether a text/content filter is active and its currently shown result lags the latest
+    /// listing version (still computing in the background). While stale, pruning selection or
+    /// disarming pending renames waits for the fresh filter result to land.
+    fn text_filter_stale(&self) -> bool {
+        if !self.is_filtering() {
+            return false;
+        }
+        self.model.as_ref().is_some_and(|m| {
+            self.shown_filter()
+                .is_none_or(|f| f.key.0 != m.generation || f.key.1 != m.version)
+        })
+    }
+
     /// Cancels an in-progress inline rename if the lead item is no longer visible under the
     /// active filters, and prunes any hidden entries from a batch rename so hidden items are
     /// never re-selected on commit. Returns keyboard focus to the file list if the rename box
@@ -460,6 +473,9 @@ impl Explorer {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        if !self.search.mode && self.text_filter_stale() {
+            return;
+        }
         let Some(lead_hidden) = self
             .renaming
             .as_ref()
@@ -504,11 +520,12 @@ impl Explorer {
     pub(super) fn after_visibility_changed(
         &mut self,
         window: Option<&mut Window>,
+        had_search_cursor: bool,
         cx: &mut Context<Self>,
     ) {
         self.similar.unfocus();
         if self.search.mode {
-            self.drop_hidden_search_selection();
+            self.drop_hidden_search_selection(had_search_cursor);
         } else {
             self.drop_filtered_out();
             self.resolve_cursor();
@@ -521,15 +538,20 @@ impl Explorer {
     /// the status bar, preview, and every action (delete, cut, drag, ...) only ever see visible
     /// items. They don't come back selected when the filter is cleared.
     pub(super) fn drop_filtered_out(&mut self) {
-        if !self.has_list_filter() {
+        if !self.has_list_filter() || self.text_filter_stale() {
             return;
         }
         let Some(view) = self.view() else {
             return;
         };
+        let before = self.selection.len();
         self.selection.retain_visible(&view);
-        self.press.on_release = None;
-        if let Some(model) = self.model.as_ref() {
+        if self.selection.len() != before {
+            self.press.on_release = None;
+        }
+        if !self.content_searching()
+            && let Some(model) = self.model.as_ref()
+        {
             self.awaited.disarm_hidden_renames(|name| {
                 model.entries.iter().any(|e| &e.name == name)
                     && !view.iter().any(|e| &e.name == name)

@@ -296,9 +296,9 @@ impl Explorer {
             self.footer.show_folders,
             self.footer.show_files,
         );
-        if let Some(hit) = at
-            && let Some(ix) = results.hits.iter().position(|h| Arc::ptr_eq(h, &hit))
-        {
+        let target_ix = at.and_then(|hit| results.hits.iter().position(|h| Arc::ptr_eq(h, &hit)));
+        self.search.results = Some(results);
+        if let Some(ix) = target_ix {
             self.search.cursor = Some(ix);
             let row = self.search_row_of(ix);
             self.search
@@ -307,7 +307,6 @@ impl Explorer {
         } else {
             self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        self.search.results = Some(results);
         self.pc_sorted(cx);
         cx.notify();
     }

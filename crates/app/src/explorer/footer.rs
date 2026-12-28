@@ -381,23 +381,26 @@ impl Explorer {
     }
 
     fn after_category_toggle(&mut self, cx: &mut Context<Self>) {
-        if self.search.mode {
-            self.apply_search_category_filter_for_toggle();
-        }
-        self.after_visibility_changed(None, cx);
+        let had_search_cursor = if self.search.mode {
+            self.apply_search_category_filter_for_toggle()
+        } else {
+            false
+        };
+        self.after_visibility_changed(None, had_search_cursor, cx);
         cx.notify();
     }
 
     /// Re-derives visible `search.results` from `search.unfiltered` after a footer category
-    /// toggle: keeps the cursor on the same hit if still visible, never auto-selects an unrelated
-    /// visible hit when a selected hit is hidden, and never conflicts with `similar_focused()`.
-    fn apply_search_category_filter_for_toggle(&mut self) {
+    /// toggle: keeps the cursor on the same hit if still visible, never conflicts with
+    /// `similar_focused()`, and returns whether a hit was under the cursor before filtering.
+    fn apply_search_category_filter_for_toggle(&mut self) -> bool {
         let Some(unfiltered) = self.search.unfiltered.clone() else {
-            return;
+            return false;
         };
         let prev_cursor_rel = self
             .search_hit(self.search.cursor)
             .map(|h| Arc::clone(&h.rel));
+        let had_cursor = prev_cursor_rel.is_some();
         let filtered =
             filter_search_results(unfiltered, self.footer.show_folders, self.footer.show_files);
         self.search.cursor = if self.similar_focused() {
@@ -406,7 +409,7 @@ impl Explorer {
             prev_cursor_rel.and_then(|rel| filtered.hits.iter().position(|h| h.rel == rel))
         };
         self.search.results = Some(filtered);
-        self.drop_hidden_search_selection();
+        had_cursor
     }
 
     /// Re-derives visible `search.results` from `search.unfiltered` after deleting hits or

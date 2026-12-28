@@ -532,12 +532,14 @@ impl Explorer {
 
     /// Invariant: hiding hits via a filter removes hidden hits from the search selection without
     /// auto-selecting an unrelated visible hit (unlike deleting a hit in [`Self::sync_search_pick`]).
-    pub(super) fn drop_hidden_search_selection(&mut self) {
+    /// `had_cursor` records whether a hit was under the cursor before filtering so toggling a
+    /// filter during a 0-hit streaming search does not lock out initial hit-0 highlighting.
+    pub(super) fn drop_hidden_search_selection(&mut self, had_cursor: bool) {
         if self.similar_focused() {
             return;
         }
         if !self.search_pick.picked {
-            if self.search.cursor.is_none() {
+            if had_cursor && self.search.cursor.is_none() {
                 // Implicitly-selected hit was hidden: mark explicit empty selection so nothing
                 // else becomes implicitly selected.
                 self.search_pick.picked = true;
