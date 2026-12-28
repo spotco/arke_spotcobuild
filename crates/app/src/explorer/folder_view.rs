@@ -471,7 +471,7 @@ impl Explorer {
     }
 
     /// The user picked how to group the folder shown: show it and remember it for the folder.
-    pub(super) fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
+    pub(crate) fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         if grouping == self.group_choice() {
             return;
         }

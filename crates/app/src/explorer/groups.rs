@@ -428,9 +428,9 @@ fn size_group(entry: &Entry) -> String {
 }
 
 /// Name section: first ASCII letter, with one section for digits and one for everything else
-/// ([`arke_core::name_bucket`]).
+/// ([`arke_core::name_bucket`]). Uses the leaf name so flattened subfolder rows match `sort.rs`.
 fn name_group(entry: &Entry) -> String {
-    match arke_core::name_bucket(&entry.name) {
+    match arke_core::name_bucket(arke_core::tree::leaf(entry.shown_name())) {
         0 => "0–9".into(),
         27 => t!("group.other").into_owned(),
         letter => char::from(b'A' + letter - 1).to_string(),
@@ -536,7 +536,7 @@ impl Explorer {
     /// the day it was sorted for: labels from that same day keep the sections whole until it is
     /// sorted again. Otherwise today.
     fn section_basis(&self) -> Option<(SortColumn, Today, bool)> {
-        let sorted = self.model.as_ref()?.sorted_by;
+        let (_, _, sorted) = self.source_key()?;
         Some(if let Some(group) = sorted.group {
             (group.column, group.days, !group.folders_join())
         } else if let Some(days) = sorted.date_sections() {

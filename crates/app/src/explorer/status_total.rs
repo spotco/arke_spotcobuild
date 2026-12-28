@@ -63,7 +63,7 @@ impl Explorer {
     }
 
     /// A click on the item count: shows the folder's size, or hides it when it is shown.
-    pub(super) fn toggle_status_total(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_status_total(&mut self, cx: &mut Context<Self>) {
         if self.status_total.shown.take().is_some() {
             cx.notify();
             return;

@@ -4801,11 +4801,17 @@ impl Explorer {
             Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
             None => renamed_back(follow.renamed_back, &result),
         };
-        if !renamed.is_empty() {
+        let had_renames = !renamed.is_empty();
+        if had_renames {
+            self.apply_subfolders_renames(&renamed);
             // Later: this pane is one of those that may follow.
             cx.defer(move |cx| crate::workspace::follow_own_renames(&renamed, cx));
         }
         let here = follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
+        let nested_prefix = follow
+            .dest
+            .as_deref()
+            .and_then(|dest| self.subfolders_nested_prefix(dest));
         // Servers and WSL folders send no change notifications (#804): relist to show what the
         // operation changed.
         let current = self.current_path().map(Path::to_path_buf);
@@ -4829,6 +4835,40 @@ impl Explorer {
         for dir in follow.undone_in.iter().chain(arrived_in) {
             cx.emit(super::ExplorerEvent::FolderRescanned(dir.clone()));
         }
+        // Reflect file operations targeting nested subfolders (and undos) immediately in
+        // flattened subfolder mode without collapsing unaffected rows.
+        if self.subfolders_active()
+            && matches!(
+                result,
+                Ok(OpOutcome::Done | OpOutcome::Cancelled) | Err(ShellError::Items { .. })
+            )
+        {
+            let mut touched_dirs: Vec<PathBuf> = Vec::new();
+            match follow.op.as_deref() {
+                Some(FileOp::Copy { dest, .. } | FileOp::Move { dest, .. }) => {
+                    touched_dirs.push(dest.clone());
+                }
+                Some(FileOp::NewFolder { parent, .. } | FileOp::NewFile { parent, .. }) => {
+                    touched_dirs.push(parent.clone());
+                }
+                _ => {}
+            }
+            if let Some((dir, _)) = &follow.arrive {
+                touched_dirs.push(dir.clone());
+            }
+            if !had_renames {
+                touched_dirs.extend(follow.undone_in.iter().cloned());
+            }
+            if follow.op.is_none()
+                && verb != "op.undo"
+                && let Some(dest) = &follow.dest
+            {
+                touched_dirs.push(dest.clone());
+            }
+            if !touched_dirs.is_empty() {
+                self.refresh_subfolders_dirs(&touched_dirs);
+            }
+        }
         // Copied or moved items: select them where they landed.
         if let (Ok(OpOutcome::Done), false, Some((dir, names))) =
             (&result, follow.handed_off, follow.arrive)
@@ -4836,6 +4876,12 @@ impl Explorer {
         {
             if self.current_path() == Some(dir.as_path()) {
                 self.select_arrived(names, cx);
+            } else if let Some(prefix) = self.subfolders_nested_prefix(&dir) {
+                let rel_names = names
+                    .into_iter()
+                    .map(|n| arke_core::tree::join(Some(&prefix), &n))
+                    .collect();
+                self.select_arrived(rel_names, cx);
             } else {
                 cx.emit(super::ExplorerEvent::Arrived { dir, names });
             }
@@ -4960,16 +5006,29 @@ impl Explorer {
                 self.scroll_to_cursor = None;
                 self.notice.text = Some(t!("ops.cancelled", op = t!(verb)).into_owned());
             }
-            Ok(OpOutcome::Done) if here => {
-                let moved_on = follow.select_if_still
-                    && !follow.select.iter().all(|n| self.selection.contains(n));
-                if !follow.select.is_empty() && !moved_on {
+            Ok(OpOutcome::Done) if here || nested_prefix.is_some() => {
+                let select: Vec<Arc<str>> = if let Some(prefix) = nested_prefix.as_deref() {
+                    follow
+                        .select
+                        .into_iter()
+                        .map(|n| arke_core::tree::join(Some(prefix), &n))
+                        .collect()
+                } else {
+                    follow.select
+                };
+                let moved_on =
+                    follow.select_if_still && !select.iter().all(|n| self.selection.contains(n));
+                if !select.is_empty() && !moved_on {
                     self.selection = Selection::default();
-                    self.selection.select_names(follow.select);
+                    self.selection.select_names(select);
                     self.scroll_to_cursor = Some(ScrollStrategy::Nearest);
                 }
-                if let Some(rename) = follow.rename {
-                    self.awaited.rename_when_appears = Some(rename);
+                if let Some((name, fresh)) = follow.rename {
+                    let qualified = match nested_prefix.as_deref() {
+                        Some(prefix) => arke_core::tree::join(Some(prefix), &name),
+                        None => name,
+                    };
+                    self.awaited.rename_when_appears = Some((qualified, fresh));
                 }
                 if let Some(deleted) = follow.deleted {
                     self.selection.clear();

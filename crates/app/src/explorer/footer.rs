@@ -56,12 +56,12 @@ fn pane_filter_w() -> Pixels {
 
 /// Narrower width of the bottom-left pane filter input in narrow or split panes.
 fn pane_filter_compact_w() -> Pixels {
-    theme::width_for_text(96.)
+    theme::width_for_text(84.)
 }
 
 /// Minimal width of the bottom-left pane filter input when active/focused in ultra-narrow panes.
 fn pane_filter_ultra_compact_w() -> Pixels {
-    theme::width_for_text(44.)
+    theme::width_for_text(36.)
 }
 
 /// Width of the upward view-mode flyout menu.
@@ -75,9 +75,10 @@ fn compact_trigger_w() -> Pixels {
     theme::width_for_text(440.)
 }
 
-/// Pane width below which the footer switches to ultra-compact padding and filter width.
+/// Pane width below which the footer switches to ultra-compact padding and filter width so
+/// trailing ratio counts and controls stay inside the row.
 fn ultra_compact_w() -> Pixels {
-    theme::width_for_text(280.)
+    theme::width_for_text(300.)
 }
 
 /// Choices listed in the upward view-mode flyout, in display order.
@@ -236,7 +237,7 @@ pub(crate) struct PaneFooter {
     pub(crate) keep_filter_on_nav: bool,
     placeholder_for: Option<(String, Option<usize>)>,
     pub(crate) subfolders_on: bool,
-    pub(super) subfolders_service: SubfolderService,
+    pub(crate) subfolders_service: SubfolderService,
     pub(crate) subfolders_snapshot: Option<SubfolderSnapshot>,
     pub(crate) show_folders: bool,
     pub(crate) show_files: bool,
@@ -474,12 +475,23 @@ impl Explorer {
         if self.search.mode || self.shows_shelf() || self.failed.is_some() || self.model.is_none() {
             return;
         }
+        if !self.display.status_chip {
+            if self.footer.subfolders_on {
+                self.set_subfolders_mode(false, cx);
+            }
+            return;
+        }
         self.set_subfolders_mode(!self.footer.subfolders_on, cx);
     }
 
     /// Enables or disables flattened subfolder listing in this pane.
     pub(crate) fn set_subfolders_mode(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on && (self.search.mode || self.shows_shelf() || self.failed.is_some()) {
+        if on
+            && (!self.display.status_chip
+                || self.search.mode
+                || self.shows_shelf()
+                || self.failed.is_some())
+        {
             return;
         }
         if self.footer.subfolders_on == on {
@@ -497,27 +509,47 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Starts (or restarts) the background subfolder walk for the current folder. When
+    /// Starts (or refreshes) the background subfolder walk for the current folder. When
     /// `reuse_root` is true and the pane's listing is complete, seeds root entries immediately
-    /// without re-reading the root directory.
+    /// without re-reading the root directory. When `reuse_root` is false (e.g. `F5` Refresh or
+    /// `Ctrl+H`), performs a non-collapsing background refresh so existing rows stay visible
+    /// until the fresh scan finishes.
     pub(super) fn restart_subfolders(&mut self, reuse_root: bool, cx: &mut Context<Self>) {
         let Some(root) = self.current_path().map(Path::to_path_buf) else {
             return;
         };
-        let root_items = reuse_root
-            .then(|| {
-                self.model
-                    .as_ref()
-                    .filter(|m| m.complete && same_folder(&m.path, &root))
-                    .map(|m| Arc::clone(&m.entries))
-            })
-            .flatten();
         let sort = self.list_sort();
-        self.footer
-            .subfolders_service
-            .start(root, self.display.show_hidden, sort, root_items);
+        if reuse_root {
+            let root_items = self
+                .model
+                .as_ref()
+                .filter(|m| m.complete && same_folder(&m.path, &root))
+                .map(|m| Arc::clone(&m.entries));
+            self.footer
+                .subfolders_service
+                .start(root, self.display.show_hidden, sort, root_items);
+        } else {
+            self.footer
+                .subfolders_service
+                .refresh(root, self.display.show_hidden, sort);
+        }
         self.ensure_filtered(cx);
         cx.notify();
+    }
+
+    /// Forwards the current effective `SortSpec` (including grouping and view-mode adjustments)
+    /// to `SubfolderService` when flattened subfolder mode is active.
+    pub(super) fn sync_subfolders_sort(&self) {
+        if !self.subfolders_active() {
+            return;
+        }
+        let want = self.list_sort();
+        if self
+            .active_subfolders_snapshot()
+            .is_none_or(|snap| snap.sorted_by != want)
+        {
+            self.footer.subfolders_service.set_sort(want);
+        }
     }
 
     /// Handles a streaming snapshot from `SubfolderService`, dropping stale generations.
@@ -537,8 +569,78 @@ impl Explorer {
         }
         self.footer.subfolders_snapshot = Some(snapshot);
         self.ensure_filtered(cx);
+        self.try_reselect_after_delete();
         self.after_visibility_changed(None, false, cx);
         cx.notify();
+    }
+
+    /// Patches a root folder watcher delta into the active subfolder snapshot without collapsing
+    /// nested rows or dropping nested selection.
+    pub(super) fn apply_subfolders_root_delta(&mut self, delta: arke_core::Delta) {
+        if delta.is_empty() || !self.subfolders_active() {
+            return;
+        }
+        let Some(root) = self.current_path().map(Path::to_path_buf) else {
+            return;
+        };
+        self.footer
+            .subfolders_service
+            .apply_root_delta(root, self.display.show_hidden, delta);
+    }
+
+    /// Immediately updates renamed files/folders (and any nested descendants) in the active
+    /// subfolder snapshot.
+    pub(super) fn apply_subfolders_renames(&mut self, renames: &[(PathBuf, PathBuf)]) {
+        if renames.is_empty() || !self.subfolders_active() {
+            return;
+        }
+        self.footer
+            .subfolders_service
+            .apply_renames(renames.to_vec());
+    }
+
+    /// Triggers a targeted non-collapsing refresh of affected directories inside the current
+    /// folder after a nested file operation (copy, move, paste, create, drop, undo, redo).
+    pub(super) fn refresh_subfolders_dirs(&mut self, dirs: &[PathBuf]) {
+        if dirs.is_empty() || !self.subfolders_active() {
+            return;
+        }
+        let Some(root) = self.current_path().map(Path::to_path_buf) else {
+            return;
+        };
+        let relevant: Vec<PathBuf> = dirs
+            .iter()
+            .filter(|d| arke_core::path::is_within(d, &root))
+            .cloned()
+            .collect();
+        if relevant.is_empty() {
+            return;
+        }
+        self.footer
+            .subfolders_service
+            .refresh_dirs(root, self.display.show_hidden, relevant);
+    }
+
+    /// If subfolder mode is active and `dir` is strictly inside the current folder, returns its
+    /// relative path prefix joined with `arke_core::tree::SEP`.
+    pub(super) fn subfolders_nested_prefix(&self, dir: &Path) -> Option<String> {
+        if !self.subfolders_active() {
+            return None;
+        }
+        let root = self.current_path()?;
+        if !arke_core::path::is_within(dir, root) || same_folder(dir, root) {
+            return None;
+        }
+        let root_comps = root.components().count();
+        let parts: Vec<String> = dir
+            .components()
+            .skip(root_comps)
+            .filter_map(|c| match c {
+                std::path::Component::Normal(seg) => Some(seg.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(&arke_core::tree::SEP.to_string()))
     }
 
     /// Immediately removes deleted or moved paths from the active subfolder snapshot.
@@ -551,7 +653,8 @@ impl Explorer {
             .remove_paths(removed.to_vec());
     }
 
-    /// Action handler for `FocusPaneFilter` (`Ctrl+F`).
+    /// Action handler for `FocusPaneFilter` (`Ctrl+F`). Falls back to the search popup when the
+    /// bottom status bar (`status_chip`) is hidden.
     pub(crate) fn focus_pane_filter(
         &mut self,
         _: &FocusPaneFilter,
@@ -559,6 +662,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if !self.display.status_chip {
+            self.focus_filter(&super::FocusFilter, window, cx);
             return;
         }
         self.close_search_popup(cx);
@@ -575,7 +679,8 @@ impl Explorer {
     }
 
     /// Action handler for `FocusPaneSubfolders` (`Ctrl+Shift+F`): always turns subfolders on
-    /// (never toggles off) and focuses the bottom-left pane filter input.
+    /// (never toggles off) and focuses the bottom-left pane filter input. Falls back to the
+    /// search popup in `Subfolders` scope when the bottom status bar (`status_chip`) is hidden.
     pub(crate) fn focus_pane_subfolders(
         &mut self,
         _: &FocusPaneSubfolders,
@@ -583,6 +688,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if !self.display.status_chip {
+            self.focus_search(&super::FocusSearch, window, cx);
             return;
         }
         self.close_search_popup(cx);
@@ -776,15 +882,27 @@ impl Explorer {
         self.footer.placeholder_for = Some((locale.to_owned(), count));
     }
 
+    /// Effective width available to the pane's status row (list column width when measured,
+    /// otherwise full paper width).
+    fn footer_available_width(&self) -> Pixels {
+        if self.measured.pane_width > px(0.) {
+            self.measured.pane_width
+        } else {
+            self.measured.paper_width
+        }
+    }
+
     /// Whether the pane paper is narrow enough to tighten footer gaps and hide the view label.
     pub(super) fn footer_compact(&self) -> bool {
-        self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w()
+        let w = self.footer_available_width();
+        w > px(0.) && w < compact_trigger_w()
     }
 
     /// Whether the pane paper is ultra-narrow (e.g., narrow window with sidebar open) and the
     /// footer needs minimal padding/filter width to keep trailing controls inside the row.
     pub(super) fn footer_ultra_compact(&self) -> bool {
-        self.measured.paper_width > px(0.) && self.measured.paper_width < ultra_compact_w()
+        let w = self.footer_available_width();
+        w > px(0.) && w < ultra_compact_w()
     }
 
     /// Renders the bottom-left pane filter input and adjacent Toggle Subfolders control.
@@ -814,8 +932,7 @@ impl Explorer {
             .contains_focused(window, cx);
         let active = self.pane_filter_active();
         let ultra_compact = self.footer_ultra_compact();
-        let compact =
-            self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w();
+        let compact = self.footer_compact();
         let collapsed = ultra_compact && !focused && !active;
         let box_w = if collapsed {
             theme::s_20()
@@ -837,7 +954,18 @@ impl Explorer {
             .w(box_w)
             .h(theme::s_20())
             .when(collapsed, gpui::Styled::justify_center)
-            .when(!collapsed, |d| d.px(theme::s_6()).gap(theme::s_4()))
+            .when(!collapsed, |d| {
+                d.px(if ultra_compact {
+                    theme::s_4()
+                } else {
+                    theme::s_6()
+                })
+                .gap(if ultra_compact {
+                    theme::s_2()
+                } else {
+                    theme::s_4()
+                })
+            })
             .overflow_hidden()
             .flex_none()
             .flex()
@@ -890,9 +1018,9 @@ impl Explorer {
 
         let subfolders_item = self.render_subfolders_item(cx);
         let show_filter_actions = active && !collapsed;
-        let show_edit_actions = show_filter_actions && focused && !ultra_compact;
+        let show_edit_actions = show_filter_actions && focused && !compact && !ultra_compact;
 
-        let pin_item = (show_filter_actions && !ultra_compact).then(|| {
+        let pin_item = (show_filter_actions && !compact && !ultra_compact).then(|| {
             let pinned = self.footer.keep_filter_on_nav;
             let tip = if pinned {
                 t!("footer.filter_retain")
@@ -1462,11 +1590,11 @@ impl Explorer {
         let totals = (!self.search.mode && self.is_filtering())
             .then(|| self.category_totals())
             .flatten();
-        let compact =
-            self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w();
+        let compact = self.footer_compact();
+        let ultra_compact = self.footer_ultra_compact();
         let folder_order_item = (!self.search.mode).then(|| self.render_folder_order_item(cx));
-        let view_trigger =
-            (!self.search.mode).then(|| self.render_view_trigger(compact, window, cx));
+        let view_trigger = (!self.search.mode)
+            .then(|| self.render_view_trigger(compact, ultra_compact, window, cx));
         if counts.is_none() && view_trigger.is_none() {
             return None;
         }
@@ -1495,6 +1623,7 @@ impl Explorer {
                 },
                 count_text,
                 active,
+                ultra_compact,
                 tip,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_folders(cx)),
                 move |_, cx| {
@@ -1527,6 +1656,7 @@ impl Explorer {
                 },
                 count_text,
                 active,
+                ultra_compact,
                 tip,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_files(cx)),
                 move |_, cx| {
@@ -1612,6 +1742,7 @@ impl Explorer {
         icon: Icon,
         count: String,
         active: bool,
+        ultra_compact: bool,
         tip: String,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -1629,7 +1760,11 @@ impl Explorer {
             .aria_toggled(crate::a11y::toggled(active))
             .a11y_on_click(on_a11y_click)
             .h(theme::s_20())
-            .px(theme::s_4())
+            .px(if ultra_compact {
+                theme::s_2()
+            } else {
+                theme::s_4()
+            })
             .flex_none()
             .flex()
             .items_center()
@@ -1669,6 +1804,7 @@ impl Explorer {
     fn render_view_trigger(
         &self,
         compact: bool,
+        ultra_compact: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1697,7 +1833,11 @@ impl Explorer {
                 this.toggle_footer_view_menu(true, window, cx);
             })
             .h(theme::s_20())
-            .px(theme::s_4())
+            .px(if ultra_compact {
+                theme::s_2()
+            } else {
+                theme::s_4()
+            })
             .flex_none()
             .flex()
             .items_center()

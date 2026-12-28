@@ -165,6 +165,7 @@ impl Explorer {
     /// sizes change or when the list changes, since listings from the service carry no folder
     /// sizes.
     pub(super) fn ensure_sorted(&mut self, cx: &mut Context<Self>) {
+        self.sync_subfolders_sort();
         let Some(model) = &self.model else { return };
         let want = self
             .sort
@@ -376,7 +377,7 @@ impl Explorer {
         Query::parse(&self.query, Clock::default()).is_empty()
     }
 
-    pub(super) fn is_filtering(&self) -> bool {
+    pub(crate) fn is_filtering(&self) -> bool {
         !self.search.mode && (!self.query.trim().is_empty() || self.pane_filter_active())
     }
 

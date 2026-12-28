@@ -83,6 +83,45 @@ impl Explorer {
         (!info.is_empty() || selection.is_some()).then_some((info, selection))
     }
 
+    /// Active status indicators rendered beside the bottom-left pane filter when relevant
+    /// (subfolders scanning, truncation cap, active content search, cached/loading status, or
+    /// explicitly enabled "Show folder size"). Empty at normal idle rest so the status strip
+    /// stays clean.
+    pub(crate) fn footer_status_info(&self, _cx: &App) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(entries) = self.source_entries().filter(|_| !self.show_loading) {
+            if self.subfolders_scanning() {
+                parts.push(t!("footer.subfolders_scanning").into_owned());
+            } else if self.subfolders_truncated() {
+                parts.push(
+                    t!(
+                        "footer.subfolders_truncated",
+                        count = format_count(entries.len())
+                    )
+                    .into_owned(),
+                );
+            }
+            if self.is_filtering() {
+                parts.extend(self.content_info());
+            }
+            if self.showing_cached {
+                parts.push(if self.error.is_some() {
+                    t!("info.cached_offline").into_owned()
+                } else {
+                    t!("info.cached_refreshing").into_owned()
+                });
+            }
+        }
+        if self.pending.is_some() {
+            parts.push(
+                self.held_up_text()
+                    .unwrap_or_else(|| t!("info.loading").into_owned()),
+            );
+        }
+        parts.extend(self.status_total_parts());
+        parts.join(" · ")
+    }
+
     /// Selected items summary next to the pane filter: `"6 files, 5.5KB"`, `"6 folders, 6.2MB"`,
     /// or `"6 files, 5 folders, 6.7MB"`; `None` when nothing is selected.
     fn chip_selection_text(&self) -> Option<String> {
@@ -167,10 +206,13 @@ impl Explorer {
         }
         let (_, selection) = texts.unwrap_or_default();
         let pane_filter = self.render_pane_filter(window, cx);
-        // Next to the bottom-left pane filter, only show info about selected items (empty if none
-        // selected). In search mode (where the pane filter is absent), keep search match info.
-        let info = if pane_filter.is_some() {
-            String::new()
+        let has_pane_filter = pane_filter.is_some();
+        // Next to the bottom-left pane filter, keep the strip clean at normal idle rest while
+        // still surfacing active/important indicators (scanning, truncation, content search,
+        // cached/loading, or explicit Show folder size). In search mode (where the pane filter is
+        // absent), keep full search match info.
+        let info = if has_pane_filter {
+            self.footer_status_info(cx)
         } else {
             let mut parts = self.info_parts(cx);
             parts.extend(self.status_total_parts());
@@ -181,7 +223,8 @@ impl Explorer {
         let corner = self.render_tag_corner(window, cx);
         let controls = self.render_footer_controls(window, cx);
         let has_trailing = corner.is_some() || controls.is_some();
-        // A click on the count shows or hides the folder's size; the tooltip says so.
+        // A click on the count or visible folder size shows or hides the folder's size; the
+        // tooltip says so.
         let toggle = self.status_total_available().then(|| {
             (
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_status_total(cx)),
@@ -192,6 +235,57 @@ impl Explorer {
                 },
             )
         });
+        let info_el = (!ultra_compact && !info.is_empty()).then(|| {
+            div()
+                .id("status-row-count")
+                .debug_selector(|| "status-row-info".to_owned())
+                // In search mode (no pane filter), keep the match count whole and let selection
+                // truncate first. Beside the pane filter, give selection priority and let
+                // secondary status info truncate cleanly on narrow panes.
+                .when(!has_pane_filter && selection.is_some(), gpui::Styled::flex_shrink_0)
+                .when(has_pane_filter || selection.is_none(), gpui::Styled::min_w_0)
+                .truncate()
+                .when_some(toggle, |d, (on_click, hint)| {
+                    d.cursor_pointer()
+                        .on_click(on_click)
+                        .tooltip(crate::workspace::tooltip(hint))
+                })
+                .child(info)
+                .into_any_element()
+        });
+        let selection_el = selection.filter(|_| !ultra_compact).map(|selection| {
+            // In a narrow pane it is cut short, not the trailing controls pushed out.
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(
+                    div()
+                        .debug_selector(|| "status-row-selection".to_owned())
+                        .min_w_0()
+                        .truncate()
+                        .child(selection),
+                )
+                // Selected folders with no size: worked out on a click (#991).
+                .when(self.offers_selected_sizes(), |d| {
+                    d.child(
+                        div()
+                            .id("status-row-calculate")
+                            .debug_selector(|| "status-row-calculate".to_owned())
+                            .a11y(gpui::Role::Button, t!("sel.calculate_size"))
+                            .cursor_pointer()
+                            .text_color(theme::text_muted())
+                            .underline()
+                            .hover(|s| s.text_color(theme::text()))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.calculate_selected_sizes(cx);
+                            }))
+                            .child(t!("sel.calculate_size")),
+                    )
+                })
+                .into_any_element()
+        });
         Some(
             div()
                 .id("status-row")
@@ -201,7 +295,9 @@ impl Explorer {
                 .h(theme::s_24())
                 .flex()
                 .items_center()
-                .gap(if compact || ultra_compact {
+                .gap(if ultra_compact {
+                    theme::s_2()
+                } else if compact {
                     theme::s_4()
                 } else {
                     theme::s_8()
@@ -241,58 +337,13 @@ impl Explorer {
                         .flex()
                         .items_center()
                         .gap(theme::s_8())
-                        .when(!ultra_compact && !info.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .id("status-row-count")
-                                    .debug_selector(|| "status-row-info".to_owned())
-                                    // When a selection is shown, keep the count whole and let the
-                                    // selection truncate first; without a selection, let long info
-                                    // strings (e.g. "5 items · 1 hidden") truncate cleanly.
-                                    .when(selection.is_some(), gpui::Styled::flex_shrink_0)
-                                    .when(selection.is_none(), gpui::Styled::min_w_0)
-                                    .truncate()
-                                    .when_some(toggle, |d, (on_click, hint)| {
-                                        d.cursor_pointer()
-                                            .on_click(on_click)
-                                            .tooltip(crate::workspace::tooltip(hint))
-                                    })
-                                    .child(info),
-                            )
-                        })
-                        .children(selection.filter(|_| !ultra_compact).map(|selection| {
-                            // In a narrow pane it is cut short, not the trailing controls pushed
-                            // out.
-                            div()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(theme::s_8())
-                                .child(
-                                    div()
-                                        .debug_selector(|| "status-row-selection".to_owned())
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(selection),
-                                )
-                                // Selected folders with no size: worked out on a click (#991).
-                                .when(self.offers_selected_sizes(), |d| {
-                                    d.child(
-                                        div()
-                                            .id("status-row-calculate")
-                                            .debug_selector(|| "status-row-calculate".to_owned())
-                                            .a11y(gpui::Role::Button, t!("sel.calculate_size"))
-                                            .cursor_pointer()
-                                            .text_color(theme::text_muted())
-                                            .underline()
-                                            .hover(|s| s.text_color(theme::text()))
-                                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.calculate_selected_sizes(cx);
-                                            }))
-                                            .child(t!("sel.calculate_size")),
-                                    )
-                                })
-                        })),
+                        .map(|d| {
+                            if has_pane_filter {
+                                d.children(selection_el).children(info_el)
+                            } else {
+                                d.children(info_el).children(selection_el)
+                            }
+                        }),
                 )
                 .when(has_trailing, |d| {
                     d.child(
@@ -300,7 +351,11 @@ impl Explorer {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(theme::s_4())
+                            .gap(if ultra_compact {
+                                theme::s_2()
+                            } else {
+                                theme::s_4()
+                            })
                             .children(corner)
                             .children(controls),
                     )

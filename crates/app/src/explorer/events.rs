@@ -423,6 +423,7 @@ impl Explorer {
         self.tags_appeared(&delta, cx);
         // With folders expanded, rows above the screen may come and go: keep the view.
         let anchor = self.scroll_anchor(None);
+        let subfolders = self.subfolders_active();
         let Some(model) = self.model.as_mut().filter(|m| m.generation == generation) else {
             return;
         };
@@ -431,6 +432,7 @@ impl Explorer {
             return;
         }
         let removed = delta.removed.clone();
+        let delta_for_subfolders = subfolders.then(|| delta.clone());
         if model.apply_delta(delta) == DeltaOutcome::NeedsRescan {
             self.announce_rescan(cx);
             self.reload(cx);
@@ -438,8 +440,28 @@ impl Explorer {
         }
         self.note_vanished_selection(&removed);
         self.selection.remove_names(&removed);
-        if self.subfolders_active() {
-            self.restart_subfolders(true, cx);
+        if let Some(sub_delta) = delta_for_subfolders {
+            if !removed.is_empty() {
+                let nested_removed: Vec<Arc<str>> = self
+                    .selection
+                    .names()
+                    .filter(|name| {
+                        let top = name.split(arke_core::tree::SEP).next().unwrap_or(name);
+                        removed.iter().any(|r| {
+                            if cfg!(windows) {
+                                r.eq_ignore_ascii_case(top)
+                            } else {
+                                r.as_ref() == top
+                            }
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                if !nested_removed.is_empty() {
+                    self.selection.remove_names(&nested_removed);
+                }
+            }
+            self.apply_subfolders_root_delta(sub_delta);
         }
         self.after_content_change(cx);
         self.reselect_returned(back);
@@ -569,6 +591,9 @@ impl Explorer {
             return;
         }
         self.selection.remove_names(removed);
+        if self.subfolders_active() {
+            self.restart_subfolders(false, cx);
+        }
         self.after_content_change(cx);
         self.restore_scroll_anchor(anchor);
         for delta in merge.backlog {
@@ -835,8 +860,10 @@ impl Explorer {
         self.cursor = None;
         self.stop_filling_tags();
         self.tree_clear();
+        if !self.footer.keep_filter_on_nav {
+            self.clear_pane_filter(cx);
+        }
         self.set_subfolders_mode(false, cx);
-        self.clear_pane_filter(cx);
         self.filter.result = None;
         self.close_footer_view_menu(None, cx);
         self.error = None;

@@ -7,11 +7,15 @@
 use gpui::{Bounds, Focusable as _, Modifiers, MouseButton, Pixels, px, size};
 
 use super::*;
+use crate::explorer::groups::{Grouping, Row};
+use crate::explorer::scope::Scope;
 use crate::explorer::{
-    FocusPaneFilter, FocusSearch, Refresh, RenameFile, ToggleHidden, ToggleSubfolders, ViewDetails,
-    ViewIcons, ViewList, ViewMode, ViewPhotos,
+    FocusPaneFilter, FocusPaneSubfolders, FocusSearch, OpenSelected, Refresh, RenameFile,
+    ToggleHidden, ToggleSubfolders, UndoFileOp, ViewDetails, ViewIcons, ViewList, ViewMode,
+    ViewPhotos,
 };
 use crate::settings::SettingsStore;
+use crate::workspace::{CloseTab, NewTab};
 
 #[cfg(windows)]
 const DIR: &str = r"C:\pfilter";
@@ -190,7 +194,18 @@ fn toggle_subfolders_streams_nested_items_with_inline_crumbs_and_dynamic_counts(
 
     let (_ws, view, fs, cx) = open_tree(cx, 1200.);
     screen::connect(cx);
+    // Wait for initial folder-size reads to settle so read_dir counts are deterministic.
+    wait_until(cx, &view, "initial folder sizes settled", |v| {
+        matches!(
+            v.folder_size("alpha_dir"),
+            crate::explorer::FolderSize::Known { .. }
+        ) && matches!(
+            v.folder_size("log"),
+            crate::explorer::FolderSize::Known { .. }
+        )
+    });
     let initial_reads = fs.read_dir_calls();
+    let initial_root_reads = fs.listings_of(Path::new(DIR));
 
     // Initially OFF: 5 root items, a11y toggled = False.
     assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
@@ -220,6 +235,7 @@ fn toggle_subfolders_streams_nested_items_with_inline_crumbs_and_dynamic_counts(
 
     // Root directory was reused from model.entries (only 3 visible subfolders scanned: alpha_dir,
     // alpha_dir/deep, log; hidden .git is skipped).
+    assert_eq!(fs.listings_of(Path::new(DIR)), initial_root_reads);
     assert_eq!(fs.read_dir_calls() - initial_reads, 3);
 
     // Dynamic placeholder and footer counts reflect all 9 items (3 folders, 6 files).
@@ -864,4 +880,594 @@ fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &m
     assert!(cx.debug_bounds("search-panel").is_none());
     assert!(!popup_input_focused(cx));
     assert_eq!(visible_names(cx, &view).len(), 5);
+}
+
+/// Wires `FakeShell` operations onto `FakeFs` without emitting watcher events on nested folders,
+/// matching real Windows behavior where only the root folder is watched.
+fn wire_nested_disk_shell(fs: &Arc<FakeFs>) -> Arc<FakeShell> {
+    let shell = Arc::new(FakeShell::default());
+    *shell.disk.lock() = Some(Arc::clone(fs));
+    let op_fs = Arc::clone(fs);
+    *shell.on_op.lock() = Some(Box::new(move |op| {
+        use arke_core::Fs as _;
+        match op {
+            FileOp::Rename { path, new_name } => {
+                let to = path.with_file_name(new_name);
+                if let Ok(entry) = op_fs.stat(path) {
+                    if entry.is_dir_like() {
+                        op_fs.rename_dir(path, &to);
+                    } else if let Some(parent) = path.parent() {
+                        let old_leaf = path.file_name().unwrap().to_string_lossy().into_owned();
+                        op_fs.remove(parent, &old_leaf);
+                        op_fs.add_entry(parent, entry.renamed(new_name));
+                    }
+                }
+            }
+            FileOp::Delete { paths, recycle } => {
+                for path in paths {
+                    if let (Some(parent), Some(leaf)) = (path.parent(), path.file_name()) {
+                        let leaf = leaf.to_string_lossy().into_owned();
+                        if *recycle
+                            && let Ok(entry) = op_fs.stat(path)
+                            && !entry.is_dir_like()
+                        {
+                            op_fs.add_entry(Path::new(r"C:\$Recycle.Bin"), entry.renamed(&leaf));
+                        }
+                        op_fs.remove(parent, &leaf);
+                    }
+                }
+            }
+            FileOp::Copy { sources, dest } => {
+                for src in sources {
+                    if let (Ok(entry), Some(leaf)) = (op_fs.stat(src), src.file_name()) {
+                        let leaf = leaf.to_string_lossy().into_owned();
+                        op_fs.add_entry(dest, entry.renamed(&leaf));
+                    }
+                }
+            }
+            FileOp::NewFolder { parent, name } => {
+                op_fs.insert_dir(parent.join(name), Vec::new());
+            }
+            FileOp::NewFile { parent, name } => {
+                op_fs.add_file(parent, name, 0);
+            }
+            _ => {}
+        }
+    }));
+    shell
+}
+
+/// File operations on nested entries in flattened subfolder mode reflect immediately without
+/// manual refresh: inline rename (old row replaced, selection follows), delete + Ctrl+Z undo,
+/// copy/paste into a nested subfolder, and Enter to open a nested file.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "uses Windows Recycle Bin path in FakeShell")]
+fn nested_file_ops_in_subfolders_mode_rename_delete_undo_paste_and_open(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![dir("alpha_dir"), dir("log"), file("alpha.txt", 10)],
+    );
+    fs.insert_dir(
+        Path::new(DIR).join("alpha_dir"),
+        vec![file("nested.txt", 40)],
+    );
+    fs.insert_dir(
+        Path::new(DIR).join("log"),
+        vec![file("development.log", 60)],
+    );
+    let shell = wire_nested_disk_shell(&fs);
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load root", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(cx, &view, "subfolders loaded", |v| {
+        v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 5)
+    });
+    settle(cx);
+
+    // 1. Inline rename of nested file `alpha_dir\nested.txt` -> `renamed.txt`.
+    let nested_old = rel(&["alpha_dir", "nested.txt"]);
+    let nested_new = rel(&["alpha_dir", "renamed.txt"]);
+    let nested_ix = visible_names(cx, &view)
+        .iter()
+        .position(|n| n == &nested_old)
+        .expect("nested.txt visible");
+    view.update(cx, |v, cx| v.select_index(nested_ix, cx));
+    settle(cx);
+    cx.dispatch_action(RenameFile);
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.renaming.is_some()));
+    cx.simulate_input("renamed");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "nested rename reflected", |v| {
+        v.view().is_some_and(|e| {
+            e.iter().any(|item| *item.name == *nested_new)
+                && !e.iter().any(|item| *item.name == *nested_old)
+        })
+    });
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.selection.contains(&nested_new)),
+        "selection follows renamed nested file"
+    );
+
+    // 2. Delete nested file + Ctrl+Z undo restores it automatically in subfolder mode.
+    cx.dispatch_action(DeleteFiles);
+    wait_until(cx, &view, "nested delete reflected", |v| {
+        v.running.count() == 0
+            && v.view()
+                .is_some_and(|e| !e.iter().any(|item| *item.name == *nested_new))
+    });
+    cx.dispatch_action(UndoFileOp);
+    wait_until(cx, &view, "nested undo reflected", |v| {
+        v.running.count() == 0
+            && v.view()
+                .is_some_and(|e| e.iter().any(|item| *item.name == *nested_new))
+    });
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.selection.contains(&nested_new)),
+        "selection follows undone nested file"
+    );
+
+    // 3. Copy root `alpha.txt` and paste into nested folder `alpha_dir`.
+    let alpha_ix = visible_names(cx, &view)
+        .iter()
+        .position(|n| n == "alpha.txt")
+        .expect("alpha.txt visible");
+    view.update(cx, |v, cx| v.select_index(alpha_ix, cx));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-c");
+    wait_shell("clipboard populated", || shell.clipboard().is_some());
+    view.update(cx, |v, cx| {
+        v.paste_into(Path::new(DIR).join("alpha_dir"), cx);
+    });
+    let pasted_rel = rel(&["alpha_dir", "alpha.txt"]);
+    wait_until(cx, &view, "nested paste reflected", |v| {
+        v.running.count() == 0
+            && v.view()
+                .is_some_and(|e| e.iter().any(|item| *item.name == *pasted_rel))
+    });
+    // Unaffected nested sibling in `log` stayed intact.
+    assert!(visible_names(cx, &view).contains(&rel(&["log", "development.log"])));
+
+    // 4. Enter opens a nested file using its full path.
+    let log_rel = rel(&["log", "development.log"]);
+    let log_ix = visible_names(cx, &view)
+        .iter()
+        .position(|n| n == &log_rel)
+        .expect("development.log visible");
+    view.update(cx, |v, cx| v.select_index(log_ix, cx));
+    settle(cx);
+    cx.dispatch_action(OpenSelected);
+    let expected_open = Path::new(DIR).join("log").join("development.log");
+    wait_shell("nested file opened", || {
+        shell.opened.lock().contains(&expected_open)
+    });
+}
+
+/// Root folder watcher delta while subfolders is ON patches the root change in place without
+/// collapsing existing nested rows or dropping selection on a nested item.
+#[gpui::test]
+fn root_watcher_delta_preserves_nested_rows_and_selection_in_subfolders_mode(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, fs, cx) = open_tree(cx, 1200.);
+
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(cx, &view, "subfolders loaded", |v| {
+        v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 9)
+    });
+    settle(cx);
+
+    // Select a deeply nested file.
+    let leaf_rel = rel(&["alpha_dir", "deep", "leaf.rs"]);
+    let leaf_ix = visible_names(cx, &view)
+        .iter()
+        .position(|n| n == &leaf_rel)
+        .expect("leaf.rs visible");
+    view.update(cx, |v, cx| v.select_index(leaf_ix, cx));
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.selection.contains(&leaf_rel)));
+
+    // Simulate a root watcher delta adding a root file and a brand-new root subfolder.
+    fs.add_file(Path::new(DIR), "watched_new.txt", 15);
+    fs.insert_dir(
+        Path::new(DIR).join("watched_sub"),
+        vec![file("inside_new.txt", 25)],
+    );
+    fs.emit_changed(Path::new(DIR), &["watched_new.txt", "watched_sub"]);
+
+    let inside_new = rel(&["watched_sub", "inside_new.txt"]);
+    wait_until(cx, &view, "root delta and new subfolder reflected", |v| {
+        v.view().is_some_and(|e| {
+            e.iter().any(|item| &*item.name == "watched_new.txt")
+                && e.iter().any(|item| *item.name == *inside_new)
+        })
+    });
+    settle(cx);
+
+    // Nested rows and selection on the deeply nested file survived completely intact.
+    let names = visible_names(cx, &view);
+    assert!(names.contains(&leaf_rel), "{names:?}");
+    assert!(
+        names.contains(&rel(&["log", "development.log"])),
+        "{names:?}"
+    );
+    assert!(
+        view.read_with(cx, |v, _| v.selection.contains(&leaf_rel)),
+        "selection on nested item survived root watcher delta"
+    );
+    assert_eq!(
+        view.read_with(cx, |v, _| v
+            .cursor
+            .and_then(|ix| v.view()?.get(ix).map(|e| e.name.to_string()))),
+        Some(leaf_rel)
+    );
+}
+
+/// Changing grouping (`pick_grouping`) and view mode while subfolders is ON forwards the
+/// effective `SortSpec` to `SubfolderService` and keeps group headers and rows in sync.
+#[gpui::test]
+fn changing_grouping_and_view_mode_keeps_subfolders_sorted_and_headers_in_sync(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(cx, &view, "subfolders loaded", |v| {
+        v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 9)
+    });
+    settle(cx);
+
+    // Enable grouping by Name (folders join letters): nested items must group under their leaf
+    // letter (e.g. `alpha_dir\nested.txt` under "N", `log\development.log` under "D").
+    let by_name = Grouping {
+        on: true,
+        by: Some(SortColumn::Name),
+        folders_own: false,
+    };
+    view.update(cx, |v, cx| v.pick_grouping(by_name, cx));
+    wait_until(cx, &view, "subfolders sorted for Name grouping", |v| {
+        v.footer
+            .subfolders_snapshot
+            .as_ref()
+            .is_some_and(|s| s.sorted_by == v.list_sort())
+    });
+    settle(cx);
+
+    view.read_with(cx, |v, _| {
+        let entries = v.view().expect("view present");
+        let groups = v.groups().expect("groups active in Details view");
+        let mut current_label = String::new();
+        let mut saw_nested_under_n = false;
+        let mut saw_dev_under_d = false;
+        for row in &groups.rows {
+            match row {
+                Row::Header { label, .. } => current_label = label.to_string(),
+                Row::Item(ix) => {
+                    let entry = &entries[*ix];
+                    let leaf = arke_core::tree::leaf(&entry.name);
+                    let expected = leaf
+                        .chars()
+                        .next()
+                        .unwrap()
+                        .to_ascii_uppercase()
+                        .to_string();
+                    assert_eq!(
+                        current_label, expected,
+                        "entry {} should sit under header {expected}, found {current_label}",
+                        entry.name
+                    );
+                    if *entry.name == rel(&["alpha_dir", "nested.txt"]) && current_label == "N" {
+                        saw_nested_under_n = true;
+                    }
+                    if *entry.name == rel(&["log", "development.log"]) && current_label == "D" {
+                        saw_dev_under_d = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_nested_under_n, "nested.txt grouped under N");
+        assert!(saw_dev_under_d, "development.log grouped under D");
+    });
+
+    // Switch grouping to Size -> subfolder sort updates and group headers stay in sync.
+    let by_size = Grouping {
+        on: true,
+        by: Some(SortColumn::Size),
+        folders_own: true,
+    };
+    view.update(cx, |v, cx| v.pick_grouping(by_size, cx));
+    wait_until(cx, &view, "subfolders sorted for Size grouping", |v| {
+        v.footer
+            .subfolders_snapshot
+            .as_ref()
+            .is_some_and(|s| s.sorted_by == v.list_sort() && s.sorted_by.group.is_some())
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.groups().is_some()));
+
+    // Switch to List view (which drops grouping from `list_sort`) -> subfolder sort follows.
+    cx.dispatch_action(ViewList);
+    wait_until(cx, &view, "subfolders re-sorted for List view", |v| {
+        v.view_mode == ViewMode::List
+            && v.footer
+                .subfolders_snapshot
+                .as_ref()
+                .is_some_and(|s| s.sorted_by == v.list_sort() && s.sorted_by.group.is_none())
+    });
+
+    // Switch to Icons view (which re-applies grouping) -> subfolder sort and grid_groups sync.
+    cx.dispatch_action(ViewIcons);
+    wait_until(cx, &view, "subfolders re-sorted for Icons view", |v| {
+        v.view_mode == ViewMode::Icons
+            && v.footer
+                .subfolders_snapshot
+                .as_ref()
+                .is_some_and(|s| s.sorted_by == v.list_sort() && s.sorted_by.group.is_some())
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.grid_groups().is_some()));
+}
+
+/// Mid-scan cancellation works cleanly on entering search mode, toggling hidden items (`Ctrl+H`),
+/// and closing a tab while a subfolder scan is blocked in flight.
+#[gpui::test]
+fn mid_scan_cancellation_on_search_mode_toggle_hidden_and_tab_close(cx: &mut TestAppContext) {
+    let (ws, view, fs, cx) = open_tree(cx, 1200.);
+    let deep = Path::new(DIR).join("alpha_dir").join("deep");
+
+    // 1. Entering search mode mid-scan cancels the active subfolder scan cleanly.
+    fs.hang(&deep);
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(
+        cx,
+        &view,
+        "subfolders scanning",
+        Explorer::subfolders_scanning,
+    );
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "entered search mode", |v| v.search.mode);
+    assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
+    fs.release(&deep);
+    settle(cx);
+    assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // 2. Ctrl+H mid-scan bumps generation and finishes cleanly with hidden items included.
+    fs.hang(&deep);
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(
+        cx,
+        &view,
+        "subfolders scanning before Ctrl+H",
+        Explorer::subfolders_scanning,
+    );
+    let gen_before = view.read_with(cx, |v, _| v.footer.subfolders_service.current_gen());
+    cx.dispatch_action(ToggleHidden);
+    wait_until(cx, &view, "Ctrl+H restarted generation", |v| {
+        v.footer.subfolders_service.current_gen() > gen_before
+    });
+    fs.release(&deep);
+    wait_until(cx, &view, "Ctrl+H scan finished with hidden", |v| {
+        v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 14)
+    });
+    cx.dispatch_action(ToggleSubfolders);
+    settle(cx);
+
+    // 3. Closing a tab mid-scan stops and drops SubfolderService cleanly with no hang/panic.
+    cx.dispatch_action(NewTab);
+    cx.run_until_parked();
+    let tab2 = ws.update(cx, |ws, _| ws.active_view().clone());
+    tab2.update(cx, |v, cx| v.navigate(PathBuf::from(DIR), NavKind::New, cx));
+    wait_until(cx, &tab2, "tab2 loaded", loaded(DIR));
+    fs.hang(&deep);
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(cx, &tab2, "tab2 scanning", Explorer::subfolders_scanning);
+    cx.dispatch_action(CloseTab);
+    settle(cx);
+    fs.release(&deep);
+    settle(cx);
+}
+
+/// When `status_chip = false`, `Ctrl+F` falls back to the search popup, `Ctrl+Shift+F` opens the
+/// search popup in `Subfolders` scope, and `Ctrl+E` refuses to enable hidden subfolders.
+#[gpui::test]
+fn status_chip_false_falls_back_hotkeys_to_search_popup_and_blocks_subfolders(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    settle(cx);
+
+    let popup_input_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .filter_input_for_test()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    };
+
+    assert!(cx.debug_bounds("status-row").is_none());
+    assert!(cx.debug_bounds("pane-filter-group").is_none());
+
+    // Ctrl+F falls back to opening the search popup.
+    cx.dispatch_action(FocusPaneFilter);
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_some());
+    assert!(popup_input_focused(cx));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+
+    // Ctrl+Shift+F falls back to opening the search popup in Subfolders scope.
+    cx.dispatch_action(FocusPaneSubfolders);
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_some());
+    assert!(popup_input_focused(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.scope()), Scope::Subfolders);
+    assert!(!view.read_with(cx, |v, _| v.footer.subfolders_on));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // Ctrl+E does not enable invisible subfolders when status_chip is false.
+    cx.dispatch_action(ToggleSubfolders);
+    settle(cx);
+    assert!(!view.read_with(cx, |v, _| v.footer.subfolders_on));
+    assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
+}
+
+/// Visible footer status indicators (drawn bounds and text, not just a11y) appear for subfolders
+/// scanning, truncation cap, and explicit "Show folder size", while staying clean at idle rest
+/// and prioritizing selection summary when items are selected.
+#[gpui::test]
+fn visible_footer_status_indicators_for_scanning_truncation_and_folder_size(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, fs, cx) = open_tree(cx, 1200.);
+    let deep = Path::new(DIR).join("alpha_dir").join("deep");
+
+    // Idle rest: clean footer with no visible status-row-info.
+    assert!(cx.debug_bounds("status-row-info").is_none());
+    assert!(view.read_with(cx, |v, cx| v.footer_status_info(cx).is_empty()));
+
+    // 1. Subfolders scanning indicator is drawn visibly while scan is in flight.
+    fs.hang(&deep);
+    click_sel(cx, "footer-toggle-subfolders");
+    wait_until(
+        cx,
+        &view,
+        "subfolders scanning",
+        Explorer::subfolders_scanning,
+    );
+    settle(cx);
+    assert!(
+        cx.debug_bounds("status-row-info").is_some(),
+        "Scanning subfolders indicator must be visibly drawn"
+    );
+    assert!(
+        view.read_with(cx, Explorer::footer_status_info)
+            .contains(&*t!("footer.subfolders_scanning"))
+    );
+
+    fs.release(&deep);
+    wait_until(cx, &view, "subfolders scan done", |v| {
+        v.subfolders_active() && !v.subfolders_scanning()
+    });
+    settle(cx);
+    // Clean again once scanning finishes without truncation.
+    assert!(cx.debug_bounds("status-row-info").is_none());
+
+    // 2. Truncated cap indicator is drawn visibly when the snapshot hits its cap.
+    view.update(cx, |v, cx| {
+        let mut snap = v
+            .footer
+            .subfolders_snapshot
+            .clone()
+            .expect("snapshot present");
+        snap.truncated = true;
+        snap.version += 1;
+        v.footer.subfolders_snapshot = Some(snap);
+        cx.notify();
+    });
+    settle(cx);
+    assert!(
+        cx.debug_bounds("status-row-info").is_some(),
+        "Truncated cap indicator must be visibly drawn"
+    );
+    assert!(
+        view.read_with(cx, Explorer::footer_status_info)
+            .contains(&*t!("footer.subfolders_truncated", count = "9"))
+    );
+    cx.dispatch_action(ToggleSubfolders);
+    settle(cx);
+    assert!(cx.debug_bounds("status-row-info").is_none());
+
+    // 3. Explicit "Show folder size" is drawn visibly and yields left priority to selection.
+    view.update(cx, Explorer::toggle_status_total);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("status-row-info").is_some(),
+        "Explicit Show folder size must be visibly drawn"
+    );
+    assert!(
+        view.read_with(cx, Explorer::footer_status_info)
+            .contains("in files")
+    );
+
+    // Selecting a file draws selection summary to the left of the folder size indicator.
+    view.update(cx, |v, cx| {
+        v.selection.clear();
+        v.selection.select_names([Arc::<str>::from("alpha.txt")]);
+        cx.notify();
+    });
+    settle(cx);
+    let sel_bounds = bounds(cx, "status-row-selection");
+    let info_bounds = bounds(cx, "status-row-info");
+    assert!(
+        sel_bounds.right() <= info_bounds.left() + px(1.),
+        "selection has priority before secondary status info: sel={sel_bounds:?}, info={info_bounds:?}"
+    );
+
+    // Turning folder size off hides status-row-info while keeping selection visible.
+    view.update(cx, Explorer::toggle_status_total);
+    settle(cx);
+    assert!(cx.debug_bounds("status-row-info").is_none());
+    assert!(cx.debug_bounds("status-row-selection").is_some());
+}
+
+/// Narrow window with subfolders ON and filtered `n/total` ratio counts renders cleanly without
+/// overlap or clipping outside the status row.
+#[gpui::test]
+fn narrow_window_with_subfolders_and_ratio_counts_renders_without_overlap(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+
+    cx.dispatch_action(ToggleSubfolders);
+    wait_until(cx, &view, "subfolders loaded", |v| {
+        v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 9)
+    });
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("a");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.is_filtering()));
+
+    for (width, collapse_sidebar) in [(640., false), (520., false), (420., true), (340., true)] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.sidebar_collapsed = collapse_sidebar, cx);
+            });
+        });
+        cx.simulate_resize(size(px(width), px(650.)));
+        settle(cx);
+        let row = bounds(cx, "status-row");
+        let left = bounds(cx, "pane-filter-group");
+        let right = bounds(cx, "pane-footer-controls");
+        let toggle_sub = bounds(cx, "footer-toggle-subfolders");
+        let folders = bounds(cx, "footer-toggle-folders");
+        let files = bounds(cx, "footer-toggle-files");
+        let view_btn = bounds(cx, "footer-view-mode");
+        assert!(
+            left.left() >= row.left() - px(1.) && left.right() <= right.left() + px(1.),
+            "width={width} (collapsed={collapse_sidebar}): filter group {left:?} overlaps trailing controls {right:?} in {row:?}"
+        );
+        assert!(
+            right.right() <= row.right() + px(1.),
+            "width={width} (collapsed={collapse_sidebar}): trailing controls {right:?} overflow row {row:?}"
+        );
+        assert!(toggle_sub.right() <= right.left() + px(1.));
+        assert!(folders.right() <= files.left() + px(1.));
+        assert!(view_btn.right() <= row.right() + px(1.));
+    }
 }
