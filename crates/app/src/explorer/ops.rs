@@ -3629,6 +3629,87 @@ impl Explorer {
         self.create_new(NewItem::Folder, None, cx);
     }
 
+    /// Checks whether a new item can be created in this pane; if blocked by an unchangeable
+    /// archive, reports that reason on the pane just like [`Self::new_folder`].
+    pub(crate) fn allow_new_item_or_report(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.can_new_item() {
+            return true;
+        }
+        if let Some(shown) = self.display_path().map(Path::to_path_buf) {
+            let _ = self.refused_in_archive(&shown, cx);
+        }
+        false
+    }
+
+    /// Lowercase names of the items currently listed in this folder (never touches disk).
+    pub(crate) fn existing_entry_names(&self) -> HashSet<String> {
+        self.model
+            .as_ref()
+            .map_or_default(|m| m.entries.iter().map(|e| e.name.to_lowercase()).collect())
+    }
+
+    /// Creates a new auto-named folder in the current folder and enters inline rename once it
+    /// appears (used by the New Item picker when confirmed on Folder with empty input).
+    pub(crate) fn create_new_folder_here(&mut self, cx: &mut Context<Self>) {
+        if !self.allow_new_item_or_report(cx) {
+            return;
+        }
+        self.create_new(NewItem::Folder, None, cx);
+    }
+
+    /// Creates a file or folder with an exact user-provided `name` in the current folder (no
+    /// inline rename), selects it and scrolls to it. Refuses invalid names, non-writable folders,
+    /// and collisions with existing listed items so an existing file is never overwritten.
+    pub(crate) fn create_named_item(
+        &mut self,
+        name: String,
+        is_folder: bool,
+        fill: crate::shell::NewFill,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.trim().to_owned();
+        if arke_core::path::validate_file_name(&name).is_err() {
+            return;
+        }
+        if !self.allow_new_item_or_report(cx) {
+            return;
+        }
+        let Some(shown) = self.current_path().map(Path::to_path_buf) else {
+            return;
+        };
+        if self.refused_in_archive(&shown, cx) {
+            return;
+        }
+        let Some(listing) = self.model.as_ref() else {
+            return;
+        };
+        let lower = name.to_lowercase();
+        if listing
+            .entries
+            .iter()
+            .any(|e| e.name.to_lowercase() == lower)
+        {
+            self.error = Some(t!("palette.new_item_exists", name = name).into_owned());
+            cx.notify();
+            return;
+        }
+        let parent = listing.path.clone();
+        let name_arc: Arc<str> = Arc::from(name.as_str());
+        let follow = OpFollowUp {
+            dest: Some(shown),
+            select: vec![name_arc],
+            rename: None,
+            fill: (!is_folder && fill != crate::shell::NewFill::Empty).then_some(fill),
+            ..OpFollowUp::default()
+        };
+        let op = if is_folder {
+            FileOp::NewFolder { parent, name }
+        } else {
+            FileOp::NewFile { parent, name }
+        };
+        self.run_op(op, follow, cx);
+    }
+
     /// Creates a new folder or file in the folder shown (`row: None`) or in the expanded tree
     /// folder `row`, picking a name not taken there, then starts renaming it once it appears.
     fn create_new(&mut self, kind: NewItem, row: Option<&Arc<str>>, cx: &mut Context<Self>) {

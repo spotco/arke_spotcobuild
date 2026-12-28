@@ -10,11 +10,13 @@ use std::sync::Arc;
 
 use arke_core::NavKind;
 use arke_core::path::shown_text;
-use gpui::{App, Context, Entity, SharedString, Window, prelude::*};
+use gpui::{App, Context, Entity, Focusable as _, SharedString, Window, prelude::*};
 use rust_i18n::t;
 
 use super::sides::Spot;
-use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, home, sidebar};
+use super::{
+    NewTab, OpenCommandPalette, OpenNewItemPalette, OpenPalette, Workspace, home, sidebar,
+};
 use crate::explorer::{Explorer, Printers};
 use crate::palette::{Candidate, Command, LocationPalette, PaletteEvent, Source, Target};
 
@@ -88,8 +90,64 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match &self.palette.open {
+            Some((palette, _)) if palette.read(cx).is_new_item() => {
+                self.palette.open = None;
+                self.show_palette(true, window, cx);
+            }
             Some((palette, _)) => palette.update(cx, LocationPalette::enter_commands),
             None => self.show_palette(true, window, cx),
+        }
+    }
+
+    /// Ctrl+Shift+Alt+N: opens the palette in New Item mode for the active folder.
+    pub(super) fn open_new_item_palette(
+        &mut self,
+        _: &OpenNewItemPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page_shown() {
+            return;
+        }
+        let view = self.active_view().clone();
+        let can_create = view.update(cx, Explorer::allow_new_item_or_report);
+        if !can_create {
+            return;
+        }
+        if let Some((palette, _)) = &self.palette.open {
+            if palette.read(cx).is_new_item() {
+                let focus = palette.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                return;
+            }
+            self.palette.open = None;
+        }
+        let (current, existing, new_list) = view.update(cx, |e, cx| {
+            (
+                e.current_path().map_or_else(home, Path::to_path_buf),
+                e.existing_entry_names(),
+                e.new_list_for_palette(cx),
+            )
+        });
+        let shell = Arc::clone(&self.services.shell);
+        let palette =
+            cx.new(|cx| LocationPalette::new_item(current, existing, new_list, shell, window, cx));
+        let subscription = cx.subscribe_in(&palette, window, Self::on_palette_event);
+        self.palette.open = Some((palette, subscription));
+        cx.notify();
+    }
+
+    /// Updates an open New Item palette when OS `New` templates finish loading asynchronously.
+    pub(super) fn refresh_new_item_palette(&self, cx: &mut Context<Self>) {
+        let Some((palette, _)) = &self.palette.open else {
+            return;
+        };
+        if !palette.read(cx).is_new_item() {
+            return;
+        }
+        let view = self.active_view().clone();
+        if let Some(list) = view.update(cx, |e, cx| e.new_list_for_palette(cx)) {
+            palette.update(cx, |p, cx| p.set_new_list(list, cx));
         }
     }
 
@@ -115,8 +173,11 @@ impl Workspace {
     }
 
     fn show_palette(&mut self, commands: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.open.is_some() {
-            return;
+        if let Some((palette, _)) = &self.palette.open {
+            if !palette.read(cx).is_new_item() {
+                return;
+            }
+            self.palette.open = None;
         }
         let current = self.current_dir(cx);
         let mut candidates: Vec<Candidate> = Vec::new();
@@ -319,6 +380,42 @@ impl Workspace {
             }
             Target::Command(id) => {
                 Self::run_command(id, window, cx);
+                return;
+            }
+            Target::NewFolder(name) => {
+                let view = self.active_view().clone();
+                match name {
+                    Some(name) => {
+                        let name = name.clone();
+                        view.update(cx, |e, cx| {
+                            e.create_named_item(name, true, crate::shell::NewFill::Empty, cx);
+                        });
+                    }
+                    None => {
+                        view.update(cx, Explorer::create_new_folder_here);
+                    }
+                }
+                return;
+            }
+            Target::NewDirectFile { name, fill } => {
+                let view = self.active_view().clone();
+                let (name, fill) = (name.clone(), fill.clone());
+                view.update(cx, |e, cx| e.create_named_item(name, false, fill, cx));
+                return;
+            }
+            Target::NewTemplateFile {
+                stem,
+                ext,
+                fill,
+                rename,
+            } => {
+                let view = self.active_view().clone();
+                let (stem, ext, fill, rename) = (stem.clone(), ext.clone(), fill.clone(), *rename);
+                view.update(cx, |e, cx| {
+                    if e.allow_new_item_or_report(cx) {
+                        e.create_new_of_type(&stem, &ext, fill, rename, cx);
+                    }
+                });
                 return;
             }
         };

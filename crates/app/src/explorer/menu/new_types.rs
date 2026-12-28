@@ -39,7 +39,7 @@ const ICON_PX: u32 = 32;
 /// A file type under "New", with its icon.
 pub(crate) struct NewRow {
     pub(crate) kind: NewType,
-    icon: Option<MenuIcon>,
+    pub(crate) icon: Option<MenuIcon>,
 }
 
 /// What "New" lists besides Folder: the file types, and the shortcut when it is known.
@@ -157,6 +157,12 @@ impl ContextMenu {
 }
 
 impl Explorer {
+    /// What a folder's "New" lists now, for the New File picker modal: `None` off local disks
+    /// (servers, phones, archives use Arke's built-in types only). Never blocks the UI thread.
+    pub(crate) fn new_list_for_palette(&self, cx: &mut Context<Self>) -> Option<NewList> {
+        (!self.off_disk()).then(|| self.new_list(cx))
+    }
+
     /// What a folder's "New" lists now, for a menu opening; read again in the background when it
     /// is old or was never read. Never waits.
     pub(super) fn new_list(&self, cx: &mut Context<Self>) -> NewList {
@@ -222,6 +228,7 @@ impl Explorer {
             menu.show_new_list(&list, cx);
             cx.notify();
         }
+        cx.emit(crate::explorer::ExplorerEvent::NewTypesReady);
     }
 
     /// "Shortcut" in a folder's "New": an empty shortcut, given to Windows' wizard, as File

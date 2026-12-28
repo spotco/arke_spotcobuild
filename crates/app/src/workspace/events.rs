@@ -210,6 +210,9 @@ impl Workspace {
                 self.active_view()
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
             }
+            ExplorerEvent::NewTypesReady => {
+                self.refresh_new_item_palette(cx);
+            }
             ExplorerEvent::ToggleSplit => {
                 self.toggle_split(
                     Spot {

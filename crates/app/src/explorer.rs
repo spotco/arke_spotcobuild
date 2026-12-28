@@ -25,6 +25,7 @@ use gpui::{
 };
 
 mod menu;
+pub(crate) use menu::NewList;
 #[cfg(test)]
 pub(crate) use menu::forget_absent as forget_absent_pins;
 #[cfg(test)]
@@ -829,6 +830,8 @@ pub(crate) enum ExplorerEvent {
         dir: PathBuf,
         kind: ops::NewItem,
     },
+    /// The OS "New" file types finished loading in the background (`menu/new_types.rs`).
+    NewTypesReady,
     /// Split or unsplit the current tab.
     ToggleSplit,
     /// This pane was clicked (becomes the active side in dual pane).

@@ -58,6 +58,7 @@ mod drop_parts;
 mod keys;
 mod lazy;
 mod new_types;
+pub(crate) use new_types::NewList;
 mod open_with;
 mod parts;
 mod recall;

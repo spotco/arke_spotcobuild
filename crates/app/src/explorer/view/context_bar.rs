@@ -102,6 +102,13 @@ impl Explorer {
         self.lists_a_folder() && !fixed && takes
     }
 
+    /// Whether a new file or folder can be created in the folder this pane currently shows
+    /// (excluding Shelf, search results, bare server share lists, read-only devices, and
+    /// unchangeable archives).
+    pub(crate) fn can_new_item(&self) -> bool {
+        !self.shows_shelf() && self.can_new_folder()
+    }
+
     /// With a selection, "New folder" is the first of the pane row's buttons to move into "⋯",
     /// whose menu (the selection's) has to offer it then.
     pub(in crate::explorer) fn new_folder_folded(&self, row: &RowLayout) -> bool {

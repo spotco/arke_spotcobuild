@@ -92,6 +92,7 @@ mod menu_more;
 mod menu_parts;
 mod motion;
 mod narrow_window;
+mod new_file_palette;
 mod notice_timeout;
 mod op_pause;
 mod open_ahead;

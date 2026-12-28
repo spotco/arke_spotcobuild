@@ -126,6 +126,8 @@ actions!(
         OpenPalette,
         /// Ctrl+Shift+P: the same box, searching commands.
         OpenCommandPalette,
+        /// Ctrl+Shift+Alt+N: the same box, creating a new file or folder.
+        OpenNewItemPalette,
         CloseTab,
         NextTab,
         PrevTab,
@@ -182,6 +184,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-t", OpenPalette, ctx),
         KeyBinding::new("ctrl-n", NewWindow, ctx),
         KeyBinding::new("ctrl-shift-p", OpenCommandPalette, ctx),
+        KeyBinding::new("ctrl-alt-shift-n", OpenNewItemPalette, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
         KeyBinding::new("ctrl-shift-t", ReopenClosedTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),

@@ -498,6 +498,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::ops::NewFolder
     ),
     command!(
+        files "new_file",
+        WORKSPACE,
+        ["ctrl-alt-shift-n"],
+        crate::workspace::OpenNewItemPalette
+    ),
+    command!(
         files "undo",
         crate::explorer::ops::UNDO_CONTEXTS,
         ["ctrl-z"],
