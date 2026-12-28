@@ -177,10 +177,11 @@ impl Entry {
     }
 
     /// The name's place in File Explorer's name order (`collate.rs`), made the first time it's
-    /// asked for: the name shown, as there.
+    /// asked for: the leaf name shown, as there (nested subfolder rows collate by their file name,
+    /// with full relative path breaking ties in `name_cmp`).
     pub fn collation(&self) -> &[u8] {
         self.collation
-            .get_or_init(|| crate::collate::key(self.shown_name()))
+            .get_or_init(|| crate::collate::key(crate::tree::leaf(self.shown_name())))
     }
 
     /// The name shown: the one `desktop.ini` gives (#370), else the file name.
@@ -188,11 +189,11 @@ impl Entry {
         self.shown.as_deref().unwrap_or(&self.name)
     }
 
-    /// [`Self::shown_name`] in lowercase, as [`Self::sort_key`] is for the file name.
+    /// [`Self::shown_name`] leaf in lowercase, as [`Self::sort_key`] is for the file name.
     pub fn shown_key(&self) -> std::borrow::Cow<'_, str> {
         match &self.shown {
-            Some(shown) => std::borrow::Cow::Owned(shown.to_lowercase()),
-            None => std::borrow::Cow::Borrowed(&self.sort_key),
+            Some(shown) => std::borrow::Cow::Owned(crate::tree::leaf(shown).to_lowercase()),
+            None => std::borrow::Cow::Borrowed(crate::tree::leaf(&self.sort_key)),
         }
     }
 

@@ -221,14 +221,27 @@ impl Explorer {
         )
     }
 
-    /// The words typed in the search box, as they are looked for in names: in the folder's own
-    /// filtered list and in search results alike.
+    /// The words typed in the search box or pane filter, as they are looked for in names: in the
+    /// folder's own filtered list and in search results alike.
     fn searched_words(&self) -> Option<NameWords> {
         if !self.search.mode && !self.is_filtering() {
             return None;
         }
         // The clock only shifts date ranges, which aren't in the names.
-        NameWords::of(&Query::parse(&self.query, Clock::default()).text)
+        let mut combined = String::new();
+        if !self.query.trim().is_empty() {
+            combined.push_str(&Query::parse(&self.query, Clock::default()).text);
+        }
+        if !self.search.mode && self.pane_filter_active() {
+            let pane_text = Query::parse(&self.footer.filter_text, Clock::default()).text;
+            if !pane_text.trim().is_empty() {
+                if !combined.is_empty() {
+                    combined.push(' ');
+                }
+                combined.push_str(&pane_text);
+            }
+        }
+        NameWords::of(&combined)
     }
 
     /// What the search hits `hits`, named by their path below `root`, are decorated by.
@@ -357,7 +370,7 @@ impl Explorer {
             version: marks.versions.get(&entry.name).copied(),
             programs: marks.programs.get(k).cloned().unwrap_or_default(),
             locked: marks.locked.get(k).copied().unwrap_or(false),
-            hidden: entry.dimmed(),
+            hidden: entry.dimmed() || self.is_in_hidden_subfolder(entry),
             cut: marks.cut.get(k).copied().unwrap_or(false),
             whole: None,
             tags,

@@ -300,6 +300,7 @@ impl Explorer {
             }
             AppEvent::ShellMenu(event) => self.handle_shell_menu_event(event, cx),
             AppEvent::Tree { node, rel, event } => self.handle_tree_io(node, &rel, event, cx),
+            AppEvent::Subfolders(snapshot) => self.handle_subfolders(snapshot, cx),
             AppEvent::PhotoHeaders { job, batch } => self.photo_headers_arrived(job, batch, cx),
             AppEvent::MediaReads { token, found } => self.reads_arrived(token, found, cx),
         }
@@ -437,6 +438,9 @@ impl Explorer {
         }
         self.note_vanished_selection(&removed);
         self.selection.remove_names(&removed);
+        if self.subfolders_active() {
+            self.restart_subfolders(true, cx);
+        }
         self.after_content_change(cx);
         self.reselect_returned(back);
         self.restore_scroll_anchor(anchor);
@@ -831,6 +835,8 @@ impl Explorer {
         self.cursor = None;
         self.stop_filling_tags();
         self.tree_clear();
+        self.set_subfolders_mode(false, cx);
+        self.clear_pane_filter(cx);
         self.filter.result = None;
         self.close_footer_view_menu(None, cx);
         self.error = None;

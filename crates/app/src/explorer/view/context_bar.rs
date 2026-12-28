@@ -1134,14 +1134,25 @@ impl Explorer {
             return parts;
         }
         // Once the list says "Loading", the old folder's counts would read as the new one's.
-        if let Some(model) = self.model.as_ref().filter(|_| !self.show_loading) {
-            let total = format_count(model.entries.len());
+        if let Some(entries) = self.source_entries().filter(|_| !self.show_loading) {
+            let total = format_count(entries.len());
             parts.push(if self.is_filtering() || self.category_filtering() {
                 let shown = self.view().map_or(0, |v| v.len());
                 t!("info.filtered", shown = format_count(shown), total = total).into_owned()
             } else {
-                tn!("info.items", model.entries.len()).into_owned()
+                tn!("info.items", entries.len()).into_owned()
             });
+            if self.subfolders_scanning() {
+                parts.push(t!("footer.subfolders_scanning").into_owned());
+            } else if self.subfolders_truncated() {
+                parts.push(
+                    t!(
+                        "footer.subfolders_truncated",
+                        count = format_count(entries.len())
+                    )
+                    .into_owned(),
+                );
+            }
             if self.is_filtering() {
                 parts.extend(self.content_info());
             }

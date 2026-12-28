@@ -268,6 +268,8 @@ actions!(
         Refresh,
         FocusPathBar,
         FocusFilter,
+        FocusPaneFilter,
+        ToggleSubfolders,
         FocusSearch,
         /// Ctrl+K: the search box, searching the whole computer.
         FocusComputerSearch,
@@ -389,6 +391,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-enter", LookOpenWith, list),
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
+        KeyBinding::new("down", SelectNext, Some("PaneFilter")),
         KeyBinding::new("alt-up", GoUp, root),
         KeyBinding::new("alt-left", GoBack, root),
         KeyBinding::new("alt-right", GoForward, root),
@@ -400,6 +403,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", FocusPathBar, root),
         KeyBinding::new("alt-d", FocusPathBar, root),
         KeyBinding::new("ctrl-f", FocusFilter, root),
+        KeyBinding::new("ctrl-e", ToggleSubfolders, root),
         KeyBinding::new("ctrl-shift-f", FocusSearch, root),
         KeyBinding::new("ctrl-k", FocusComputerSearch, root),
         KeyBinding::new("alt-s", ToggleSearchMode, root),
@@ -710,6 +714,8 @@ pub(crate) enum AppEvent {
         rel: Arc<str>,
         event: IoEvent,
     },
+    /// Streaming snapshot from the pane's recursive subfolder scanner (`explorer/footer.rs`).
+    Subfolders(arke_core::SubfolderSnapshot),
     /// Cloud sync states of a folder's items (`explorer/cloud.rs`).
     CloudScan {
         dir: PathBuf,
@@ -1584,12 +1590,14 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (events_tx, dir_service, search, event_loop) =
+        let (events_tx, dir_service, search, subfolders_service, event_loop) =
             Self::start_services(&services, &start_path, cx);
 
         let path_input = cx.new(|cx| TextInput::new(t!("path.placeholder").to_string(), cx));
         let input_focus = path_input.read(cx).focus_handle(cx);
         let filter_input = cx.new(|cx| TextInput::new(t!("filter.placeholder").to_string(), cx));
+        let pane_filter_input =
+            cx.new(|cx| TextInput::new(t!("footer.filter_empty").to_string(), cx));
         // Thumbnail and system icon cache is shared app-wide; repaint when new images load.
         let media = MediaStore::global(&services, cx);
         let settings = SettingsStore::global(cx);
@@ -1610,6 +1618,7 @@ impl Explorer {
                 }
             }),
             cx.subscribe_in(&filter_input, window, Self::on_filter_event),
+            cx.subscribe_in(&pane_filter_input, window, Self::on_pane_filter_event),
             // Quick Look is a transient overlay: switching to another window closes it, so it's
             // never found still open (and taking over clicks) on return.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -1722,7 +1731,7 @@ impl Explorer {
             list_flow: flow::FlowState::default(),
             view_options: viewopts::ViewOptions::new(),
             sort_options: sortopts::SortOptions::new(),
-            footer: footer::PaneFooter::new(cx),
+            footer: footer::PaneFooter::new(pane_filter_input, subfolders_service, cx),
             tree: tree::Tree::new(settings.read(cx).settings.details_tree),
             media,
             owner: Self::owner_from(window),
@@ -1805,7 +1814,13 @@ impl Explorer {
         services: &Services,
         start_path: &Path,
         cx: &mut Context<Self>,
-    ) -> (flume::Sender<AppEvent>, DirService, SearchService, Task<()>) {
+    ) -> (
+        flume::Sender<AppEvent>,
+        DirService,
+        SearchService,
+        arke_core::SubfolderService,
+        Task<()>,
+    ) {
         let (events_tx, events_rx) = flume::unbounded::<AppEvent>();
         let io_tx = events_tx.clone();
         let fs = Arc::clone(&services.fs);
@@ -1828,6 +1843,13 @@ impl Explorer {
                 let _ = search_tx.send(AppEvent::Search(results));
             }),
             Some(Arc::new(crate::global_search::indexed_tree)),
+        );
+        let subfolders_tx = events_tx.clone();
+        let subfolders_service = arke_core::SubfolderService::new(
+            Arc::clone(&services.fs),
+            Arc::new(move |snapshot| {
+                let _ = subfolders_tx.send(AppEvent::Subfolders(snapshot));
+            }),
         );
         // Background results are handled in order on this foreground task; awaiting doesn't block
         // the UI thread.
@@ -1852,7 +1874,13 @@ impl Explorer {
             });
         }
 
-        (events_tx, dir_service, search, event_loop)
+        (
+            events_tx,
+            dir_service,
+            search,
+            subfolders_service,
+            event_loop,
+        )
     }
 
     fn on_settings_changed(&mut self, settings: Entity<SettingsStore>, cx: &mut Context<Self>) {
@@ -1889,8 +1917,7 @@ impl Explorer {
             )
         };
         if was_status_chip && !self.display.status_chip {
-            self.close_footer_view_menu(None, cx);
-            self.restore_categories(cx);
+            self.reset_footer_on_hide(cx);
         }
         if !crate::tags::on(cx) {
             self.stop_filling_tags();
@@ -1963,6 +1990,9 @@ impl Explorer {
             self.display.show_hidden = show_hidden;
             self.reload(cx);
             self.levels_relist();
+            if self.subfolders_active() {
+                self.restart_subfolders(false, cx);
+            }
             if self.search.mode {
                 self.update_search(cx);
             }
@@ -2027,6 +2057,7 @@ impl Drop for Explorer {
         self.dir_service.cancel();
         self.give_up_if_held_up();
         self.search.service.stop();
+        self.footer.subfolders_service.stop();
     }
 }
 

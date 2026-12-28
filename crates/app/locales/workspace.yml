@@ -3383,6 +3383,42 @@ cmd.focus_filter:
   uk: Фільтрувати цю папку
   sk: Filtrovať tento priečinok
   cs: Filtrovat tuto složku
+cmd.focus_pane_filter:
+  en: Focus pane filter
+  zh-TW: 聚焦窗格篩選列
+  zh-CN: 聚焦窗格筛选栏
+  de: Bereichsfilter fokussieren
+  es: Enfocar filtro del panel
+  pt-BR: Focar filtro do painel
+  ja: ペインのフィルターにフォーカス
+  ru: "Перейти к фильтру панели"
+  fr: "Activer le filtre du volet"
+  ko: "창 필터로 포커스 이동"
+  th: "โฟกัสตัวกรองบานหน้าต่าง"
+  vi: Chuyển tới bộ lọc khung
+  it: Attiva filtro del riquadro
+  pl: Przejdź do filtra panelu
+  uk: Перейти до фільтра панелі
+  sk: Zamerať filter panela
+  cs: Zaměřit filtr panelu
+cmd.toggle_subfolders:
+  en: Toggle subfolders
+  zh-TW: 切換子資料夾
+  zh-CN: 切换子文件夹
+  de: Unterordner umschalten
+  es: Alternar subcarpetas
+  pt-BR: Alternar subpastas
+  ja: サブフォルダーを切り替え
+  ru: "Переключить подпапки"
+  fr: "Afficher ou masquer les sous-dossiers"
+  ko: "하위 폴더 전환"
+  th: "สลับการแสดงโฟลเดอร์ย่อย"
+  vi: Bật/tắt thư mục con
+  it: Mostra o nascondi sottocartelle
+  pl: Przełącz podfoldery
+  uk: Перемкнути вкладені папки
+  sk: Prepnúť podpriečinky
+  cs: Přepnout podsložky
 cmd.focus_search:
   en: Search subfolders
   zh-TW: 搜尋子資料夾

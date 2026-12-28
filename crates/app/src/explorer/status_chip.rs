@@ -118,7 +118,7 @@ impl Explorer {
     /// screen readers.
     #[expect(clippy::too_many_lines, reason = "the row's parts, from left to right")]
     pub(super) fn render_status_row(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -154,6 +154,8 @@ impl Explorer {
             return None;
         }
         let (info, selection) = texts.unwrap_or_default();
+        let pane_filter = self.render_pane_filter(window, cx);
+        let ultra_compact = self.footer_ultra_compact();
         let corner = self.render_tag_corner(window, cx);
         let controls = self.render_footer_controls(window, cx);
         let has_trailing = corner.is_some() || controls.is_some();
@@ -177,9 +179,18 @@ impl Explorer {
                 .h(theme::s_24())
                 .flex()
                 .items_center()
-                .gap(theme::s_8())
-                // Where the Name column starts (the list's inset and the row's padding).
-                .pl(theme::list_inset() + super::layout::row_pad_l())
+                .gap(if ultra_compact {
+                    theme::s_4()
+                } else {
+                    theme::s_8()
+                })
+                // Where the Name column starts (the list's inset and the row's padding), tightening
+                // in ultra-narrow panes so trailing footer controls never clip off-screen.
+                .pl(if ultra_compact {
+                    theme::s_8()
+                } else {
+                    theme::list_inset() + super::layout::row_pad_l()
+                })
                 .pr(if has_trailing {
                     theme::s_8()
                 } else {
@@ -197,6 +208,7 @@ impl Explorer {
                         window.prevent_default();
                     }),
                 )
+                .children(pane_filter)
                 .child(
                     div()
                         .flex_1()
@@ -205,7 +217,7 @@ impl Explorer {
                         .flex()
                         .items_center()
                         .gap(theme::s_8())
-                        .when(!info.is_empty(), |d| {
+                        .when(!ultra_compact && !info.is_empty(), |d| {
                             d.child(
                                 div()
                                     .id("status-row-count")
@@ -224,7 +236,7 @@ impl Explorer {
                                     .child(info),
                             )
                         })
-                        .children(selection.map(|selection| {
+                        .children(selection.filter(|_| !ultra_compact).map(|selection| {
                             // In a narrow pane it is cut short, not the trailing controls pushed
                             // out.
                             div()

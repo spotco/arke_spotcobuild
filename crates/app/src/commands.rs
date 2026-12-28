@@ -346,6 +346,18 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::FocusFilter
     ),
     command!(
+        "focus_pane_filter",
+        EXPLORER,
+        [],
+        crate::explorer::FocusPaneFilter
+    ),
+    command!(
+        "toggle_subfolders",
+        EXPLORER,
+        ["ctrl-e"],
+        crate::explorer::ToggleSubfolders
+    ),
+    command!(
         "focus_search",
         EXPLORER_PAGES,
         ["ctrl-shift-f"],

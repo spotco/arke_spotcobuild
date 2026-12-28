@@ -425,6 +425,8 @@ impl Explorer {
             .on_action(cx.listener(Self::unless_asking(Self::refresh)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_path_bar)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_filter)))
+            .on_action(cx.listener(Self::unless_asking(Self::focus_pane_filter)))
+            .on_action(cx.listener(Self::unless_asking(Self::toggle_subfolders_action)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_search)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_computer_search)))
             .on_action(cx.listener(Self::unless_asking(Self::toggle_search_mode)))

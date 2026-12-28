@@ -501,6 +501,11 @@ impl TextInput {
         self.last_bounds
     }
 
+    /// Text shown while the box is empty.
+    pub fn placeholder_text(&self) -> &str {
+        &self.placeholder
+    }
+
     /// Replaces the text shown while the box is empty.
     pub fn set_placeholder(
         &mut self,

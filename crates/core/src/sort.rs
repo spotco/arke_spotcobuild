@@ -132,7 +132,7 @@ impl GroupKey {
     /// others compare the entries themselves, see [`Self::order`]).
     fn rank(&self, e: &Entry) -> GroupRank {
         match self.column {
-            SortColumn::Name => GroupRank::Small(name_bucket(&e.name)),
+            SortColumn::Name => GroupRank::Small(name_bucket(crate::tree::leaf(e.shown_name()))),
             SortColumn::Size => GroupRank::Small(size_bucket(e.size)),
             SortColumn::Modified => GroupRank::Date(self.days.section(e.modified)),
             SortColumn::Created => GroupRank::Date(self.days.section(e.created)),

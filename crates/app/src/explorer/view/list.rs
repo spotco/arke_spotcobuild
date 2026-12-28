@@ -236,8 +236,16 @@ impl Explorer {
     /// Screen reader name of an item of the folder shown.
     pub(super) fn item_a11y_label(&self, entry: &Entry, decor: &Decoration) -> String {
         // As it is shown: a folder's localized name (#370), no extension while they are hidden
-        // (#880).
-        self.row_a11y_label(&self.shown_name_of(entry), entry, decor, None)
+        // (#880). When flattened subfolders are listed, append the relative parent folder so
+        // screen readers distinguish identically named items across subfolders.
+        let mut label = self.row_a11y_label(&self.shown_name_of(entry), entry, decor, None);
+        if self.subfolders_active()
+            && let Some(parent) = arke_core::tree::parent(&entry.name)
+        {
+            label.push_str(", ");
+            label.push_str(parent);
+        }
+        label
     }
 
     /// What a screen reader reads of an item, in every view (#1687): its name as shown, what
@@ -542,6 +550,48 @@ impl Explorer {
             }));
         // The Name column of a split pane, and of the views without columns, is a narrow one.
         let room = !self.pane.split && self.measured.cols.is_some();
+        let subpath = (rename_input.is_none() && self.subfolders_active())
+            .then(|| arke_core::tree::parent(&entry.name))
+            .flatten()
+            .map(|parent| {
+                let name = Arc::clone(&entry.name);
+                div()
+                    .debug_selector(move || format!("subpath:{name}"))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_4())
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child(
+                        svg()
+                            .path(Icon::ChevronRight.path())
+                            .size(theme::icon_sm())
+                            .flex_none()
+                            .text_color(theme::text_subtle()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(SharedString::from(parent.to_owned())),
+                    )
+            });
+        let tags = Self::row_tags(decor, room, cx);
+        let after = match (subpath, tags) {
+            (Some(subpath), Some(tags)) => Some(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_6())
+                    .child(subpath)
+                    .child(tags),
+            ),
+            (Some(subpath), None) => Some(subpath),
+            (None, Some(tags)) => Some(tags),
+            (None, None) => None,
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -555,7 +605,7 @@ impl Explorer {
                 RenamePlace::Row,
                 Some(press),
                 rename_box_h(self.row_height()),
-                Self::row_tags(decor, room, cx),
+                after,
             ))
             .children(super::super::compare::compare_badge(
                 self.compare_mark(&entry.name),

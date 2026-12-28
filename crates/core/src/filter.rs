@@ -24,16 +24,45 @@ pub fn filter_entries(entries: &[Entry], query: &str) -> Option<Vec<Entry>> {
     if query.trim().is_empty() {
         return None;
     }
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
-    let mut matcher = Matcher::default();
+    let path_query = query.contains(['\\', '/']);
+    let normalized;
+    let effective = if path_query {
+        normalized = normalize_path_sep(query);
+        normalized.as_str()
+    } else {
+        query
+    };
+    let pattern = Pattern::parse(effective, CaseMatching::Ignore, Normalization::Smart);
+    let mut matcher = if path_query {
+        Matcher::new(nucleo::Config::DEFAULT.match_paths())
+    } else {
+        Matcher::default()
+    };
     let mut buf = Vec::new();
     Some(
         entries
             .iter()
-            .filter(|e| name_matches(&pattern, e.shown_name(), &mut matcher, &mut buf))
+            .filter(|e| {
+                let target = if path_query {
+                    e.shown_name()
+                } else {
+                    crate::tree::leaf(e.shown_name())
+                };
+                name_matches(&pattern, target, &mut matcher, &mut buf)
+            })
             .cloned()
             .collect(),
     )
+}
+
+/// Normalizes `/` and `\` in a path-filter query to the platform separator ([`crate::tree::SEP`])
+/// so typing either `tmp/pids` or `tmp\pids` matches nested relative paths on every OS.
+fn normalize_path_sep(query: &str) -> String {
+    let sep = crate::tree::SEP;
+    query
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { sep } else { c })
+        .collect()
 }
 
 /// Whether `pattern` matches a listed name, as typed or by its pinyin (#217; only names with Han
@@ -90,15 +119,31 @@ pub fn filter_by_query(entries: &[Entry], query: &Query, similar: bool) -> Optio
             similar: 0,
         });
     }
+    let path_query = query.text.contains(['\\', '/']);
+    let normalized;
+    let query_text = if path_query {
+        normalized = normalize_path_sep(&query.text);
+        normalized.as_str()
+    } else {
+        query.text.as_str()
+    };
     let parse = |text: &str| Pattern::parse(text, CaseMatching::Ignore, Normalization::Smart);
-    let exact = parse(&exact_text(&query.text));
-    let fuzzy = has_similar(&query.text).then(|| parse(&fuzzy_text(&query.text)));
-    let mut matcher = Matcher::default();
+    let exact = parse(&exact_text(query_text));
+    let fuzzy = has_similar(query_text).then(|| parse(&fuzzy_text(query_text)));
+    let mut matcher = if path_query {
+        Matcher::new(nucleo::Config::DEFAULT.match_paths())
+    } else {
+        Matcher::default()
+    };
     let mut buf = Vec::new();
     let mut found: Vec<Entry> = Vec::new();
     let mut others: Vec<&Entry> = Vec::new();
     for entry in accepted {
-        let name = entry.shown_name();
+        let name = if path_query {
+            entry.shown_name()
+        } else {
+            crate::tree::leaf(entry.shown_name())
+        };
         // Similar names only matter while none was found as typed, unless they are asked for. A
         // name that has the text as typed has its letters in order too, so one that hasn't is out
         // after a single look, whichever of the two is wanted.
@@ -135,7 +180,7 @@ pub fn entry_accepted(query: &Query, entry: &Entry) -> bool {
     if is_dir && query.content_needle().is_some() {
         return false;
     }
-    query.accepts(&entry.name, is_dir, entry.size, modified)
+    query.accepts(crate::tree::leaf(&entry.name), is_dir, entry.size, modified)
 }
 
 /// How one field of a row given to [`filter_fields`] matches the query.

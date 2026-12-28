@@ -152,6 +152,9 @@ impl Explorer {
         self.tree_resort();
         self.levels_resort();
         self.ensure_sorted(cx);
+        if self.subfolders_active() {
+            self.footer.subfolders_service.set_sort(self.list_sort());
+        }
         cx.notify();
     }
 
@@ -338,34 +341,33 @@ impl Explorer {
     // ───────────────────────── Filter and search ─────────────────────────
 
     /// Eligible entries before applying the pane footer's folder/file visibility toggles (#377):
-    /// text/facet filter results when a query is active, otherwise the folder (or Details tree).
+    /// text/facet filter results when a query or pane filter is active, otherwise the active
+    /// source listing (flattened subfolders when enabled, or the folder / Details tree).
     pub(super) fn base_view(&self) -> Option<Arc<Vec<Entry>>> {
-        let model = self.model.as_ref()?;
         if let Some(f) = self.shown_filter() {
             // Keep the previous result while the filter recomputes so the full list doesn't flash
             // back.
             return Some(Arc::clone(&f.entries));
         }
         if self.footer.both_on()
+            && !self.subfolders_active()
             && let Some(tree) = self.tree_view()
         {
             return Some(tree);
         }
-        Some(Arc::clone(&model.entries))
+        self.source_entries()
     }
 
-    /// The displayed list: filter results when there's a query, otherwise the whole folder,
-    /// composed with the pane footer's folder/file visibility toggles (#377).
+    /// The displayed list: filter results when there's a query or pane filter, otherwise the
+    /// active source listing (current folder or flattened subfolders), composed with the pane
+    /// footer's folder/file visibility toggles (#377).
     pub(crate) fn view(&self) -> Option<Arc<Vec<Entry>>> {
-        let model = self.model.as_ref()?;
+        let (generation, version, _) = self.source_key()?;
         let base = self.base_view()?;
         if self.footer.both_on() {
             return Some(base);
         }
-        Some(
-            self.footer
-                .filter_cached(model.generation, model.version, &base),
-        )
+        Some(self.footer.filter_cached(generation, version, &base))
     }
 
     /// No name and no filters to search for (blank, or `content:""` still being typed).
@@ -375,7 +377,7 @@ impl Explorer {
     }
 
     pub(super) fn is_filtering(&self) -> bool {
-        !self.search.mode && !self.query.trim().is_empty()
+        !self.search.mode && (!self.query.trim().is_empty() || self.pane_filter_active())
     }
 
     pub(super) fn ensure_filtered(&mut self, cx: &mut Context<Self>) {
@@ -383,7 +385,7 @@ impl Explorer {
             self.filter.clear();
             return;
         }
-        let (Some(model), Some(key)) = (&self.model, self.filter_key(cx)) else {
+        let (Some(entries), Some(key)) = (self.source_entries(), self.filter_key(cx)) else {
             return;
         };
         if self.filter.result.as_ref().is_some_and(|f| f.key == key)
@@ -391,18 +393,56 @@ impl Explorer {
         {
             return;
         }
-        let entries = Arc::clone(&model.entries);
-        let mut query = Query::parse(&self.query, crate::platform::sys::clock());
-        let among = self.tagged_here(&mut query, cx);
-        if query.content_needle().is_some() {
-            self.start_content_filter(key, entries, query, among, cx);
+        let clock = crate::platform::sys::clock();
+        let mut top_query =
+            (!self.query.trim().is_empty()).then(|| Query::parse(&self.query, clock));
+        let pane_query = self
+            .pane_filter_active()
+            .then(|| Query::parse(&self.footer.filter_text, clock));
+        let among = top_query.as_mut().and_then(|q| self.tagged_here(q, cx));
+        let similar = key.4;
+        if let Some(query) = top_query.as_ref().filter(|q| q.content_needle().is_some()) {
+            let candidates = match &pane_query {
+                Some(pane) => Arc::new(
+                    arke_core::filter::filter_by_query(&entries, pane, similar)
+                        .map_or_else(Vec::new, |hits| hits.entries),
+                ),
+                None => entries,
+            };
+            self.start_content_filter(key, candidates, query.clone(), among, cx);
             return;
         }
         self.filter.content = None;
-        let similar = key.4;
+        let run_filter = move |entries: &[Entry],
+                               top: Option<&Query>,
+                               pane: Option<&Query>,
+                               among: Option<&super::tagging::Among>| {
+            match (top, pane) {
+                (Some(top), Some(pane)) => {
+                    let first = super::tagging::find(entries, top, among, similar);
+                    arke_core::filter::filter_by_query(&first.entries, pane, similar)
+                        .unwrap_or_default()
+                }
+                (Some(top), None) => super::tagging::find(entries, top, among, similar),
+                (None, Some(pane)) => {
+                    arke_core::filter::filter_by_query(entries, pane, similar).unwrap_or_default()
+                }
+                (None, None) => arke_core::filter::NameHits::default(),
+            }
+        };
+        let primary_query = pane_query
+            .as_ref()
+            .or(top_query.as_ref())
+            .cloned()
+            .unwrap_or_else(|| Query::parse("", clock));
         if entries.len() <= INLINE_FILTER_MAX {
-            let found = super::tagging::find(&entries, &query, among.as_ref(), similar);
-            self.filter.result = Some(Filtered::new(key, &query, found));
+            let found = run_filter(
+                &entries,
+                top_query.as_ref(),
+                pane_query.as_ref(),
+                among.as_ref(),
+            );
+            self.filter.result = Some(Filtered::new(key, &primary_query, found));
             self.filter.inflight = None;
             self.filter.task = None;
             self.drop_filtered_out();
@@ -410,17 +450,22 @@ impl Explorer {
         }
         self.filter.inflight = Some(key.clone());
         self.filter.task = Some(cx.spawn(async move |this, cx| {
-            let (query, found) = cx
+            let (primary_query, found) = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = super::tagging::find(&entries, &query, among.as_ref(), similar);
-                    (query, found)
+                    let found = run_filter(
+                        &entries,
+                        top_query.as_ref(),
+                        pane_query.as_ref(),
+                        among.as_ref(),
+                    );
+                    (primary_query, found)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.filter.inflight = None;
                 if this.is_filtering() && this.filter_key(cx).as_ref() == Some(&key) {
-                    this.filter.result = Some(Filtered::new(key, &query, found));
+                    this.filter.result = Some(Filtered::new(key, &primary_query, found));
                     this.drop_filtered_out();
                     this.cancel_hidden_rename(None, cx);
                     this.resolve_cursor();
@@ -458,9 +503,9 @@ impl Explorer {
         if !self.is_filtering() {
             return false;
         }
-        self.model.as_ref().is_some_and(|m| {
+        self.source_key().is_some_and(|(generation, version, _)| {
             self.shown_filter()
-                .is_none_or(|f| f.key.0 != m.generation || f.key.1 != m.version)
+                .is_none_or(|f| f.key.0 != generation || f.key.1 != version)
         })
     }
 
@@ -550,11 +595,10 @@ impl Explorer {
             self.press.on_release = None;
         }
         if !self.content_searching()
-            && let Some(model) = self.model.as_ref()
+            && let Some(entries) = self.source_entries()
         {
             self.awaited.disarm_hidden_renames(|name| {
-                model.entries.iter().any(|e| &e.name == name)
-                    && !view.iter().any(|e| &e.name == name)
+                entries.iter().any(|e| &e.name == name) && !view.iter().any(|e| &e.name == name)
             });
         }
     }
@@ -690,6 +734,7 @@ impl Explorer {
         self.path_bar
             .input
             .update(cx, |input, cx| input.set_placeholder(path, cx));
+        self.refresh_pane_filter_placeholder(locale, cx);
     }
 
     pub(crate) fn focus_filter(

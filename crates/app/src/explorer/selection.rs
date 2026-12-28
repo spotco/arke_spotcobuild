@@ -670,6 +670,9 @@ impl Explorer {
         } else if !self.query.is_empty() || self.search.mode {
             self.reset_filter(cx);
             self.resolve_cursor();
+        } else if self.pane_filter_active() {
+            self.clear_pane_filter(cx);
+            self.resolve_cursor();
         } else {
             self.selection.clear();
             self.drop_level_pick();

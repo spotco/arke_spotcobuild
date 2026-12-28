@@ -123,6 +123,7 @@ impl Explorer {
             && !self.search.mode
             && !self.is_filtering()
             && !self.category_filtering()
+            && !self.subfolders_active()
     }
 
     /// Changes whenever a folder is expanded, collapsed or relisted.

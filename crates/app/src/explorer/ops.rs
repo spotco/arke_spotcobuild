@@ -4732,6 +4732,7 @@ impl Explorer {
             let mut gone = removed_paths(op, &result);
             gone.extend(follow.merged.clone().filter(|_| follow.merged_gone));
             self.forget_search_hits(&gone, cx);
+            self.forget_subfolders_paths(&gone);
             // The sidebar's tree drops them now, not when a watcher gets round to it (#914).
             if !gone.is_empty() {
                 cx.emit(super::ExplorerEvent::PathsGone(gone));

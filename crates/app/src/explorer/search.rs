@@ -136,6 +136,7 @@ impl Explorer {
         self.refresh_placeholders(&rust_i18n::locale(), cx);
         if on {
             self.close_footer_view_menu(None, cx);
+            self.set_subfolders_mode(false, cx);
             self.update_search(cx);
         } else {
             self.search.end();

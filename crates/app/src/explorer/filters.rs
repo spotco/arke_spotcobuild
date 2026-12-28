@@ -63,10 +63,10 @@ fn no_contents(dir: &Path) -> Option<Cow<'static, str>> {
 /// The dropdown filters, in panel order.
 pub(crate) const FACETS: [Facet; 3] = [Facet::Type, Facet::Size, Facet::Date];
 
-/// Inputs a filter result depends on: directory, content version, sort, query, and whether the
-/// names similar to it are listed too; when it asks for tags, the state of the list of those too.
-/// Any change means recompute.
-pub(super) type FilterKey = (Gen, u64, SortSpec, String, bool, Option<u64>);
+/// Inputs a filter result depends on: source generation, content version, sort, top-bar query +
+/// pane filter text, whether similar names are listed too, and (when tags are queried) the tag
+/// revision. Any change means recompute.
+pub(super) type FilterKey = (Gen, u64, SortSpec, (String, String), bool, Option<u64>);
 
 /// A filter result and the inputs it was made from.
 pub(super) struct Filtered {
@@ -873,20 +873,20 @@ impl Explorer {
 
     /// The inputs of the filter of the list as it is now.
     pub(super) fn filter_key(&self, cx: &App) -> Option<FilterKey> {
-        let model = self.model.as_ref()?;
+        let (generation, version, sorted_by) = self.source_key()?;
         Some((
-            model.generation,
-            model.version,
-            model.sorted_by,
-            self.query.clone(),
+            generation,
+            version,
+            sorted_by,
+            (self.query.clone(), self.footer.filter_text.clone()),
             self.similar_opened(),
             self.tags_revision(cx),
         ))
     }
 
-    /// The filter result on show; `None` without a filter, and before the folder's first result.
+    /// The filter result on show; `None` without a filter, and before the source's first result.
     pub(super) fn shown_filter(&self) -> Option<&Filtered> {
-        let generation = self.model.as_ref()?.generation;
+        let (generation, _, _) = self.source_key()?;
         self.filter
             .result
             .as_ref()

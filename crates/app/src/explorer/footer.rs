@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Pane footer controls (#377): per-pane folder and file visibility toggles with eligible item
-//! counts, and an upward view-mode flyout anchored to the trailing edge of the pane status row.
+//! Pane footer controls (#377, #381):
+//! - Leading bottom-left live **Current Filter** box (`pane-filter-box`) with dynamic item-count
+//!   placeholder and adjacent **Toggle Subfolders** (`Ctrl+E`) button (`footer-toggle-subfolders`)
+//!   backed by `arke_core::SubfolderService` for responsive dynamic streaming.
+//! - Trailing per-pane folder and file visibility toggles with eligible item counts, and an
+//!   upward view-mode flyout anchored to the trailing edge of the pane status row.
 //!
-//! - Category toggles (`show_folders`, `show_files`) belong to each `Explorer` pane (default on)
-//!   and compose with existing text/facet filtering, search results, hidden/system visibility
-//!   rules, and sorting without extra filesystem or network reads.
+//! - Category toggles (`show_folders`, `show_files`), pane filter text, and subfolder flattening
+//!   belong to each `Explorer` pane (per-pane isolated in split view) and compose with existing
+//!   top-bar text/facet filtering, search results, hidden/system visibility rules, and sorting.
 //! - Counts always show eligible folders and files from the already-loaded listing *before*
 //!   applying these two toggles, so turning a category off still shows how many items turning it
 //!   back on will reveal.
@@ -17,34 +21,62 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arke_core::format::format_count;
-use arke_core::{Entry, Gen, SearchResults};
+use arke_core::{Entry, Gen, SearchResults, SortSpec, SubfolderService, SubfolderSnapshot};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Window, anchored, deferred, div, point, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Window, anchored, deferred, div, point, prelude::*, px,
+    svg,
 };
 use rust_i18n::t;
 
 use super::{
-    Explorer, IconSize, ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium,
-    ViewIconsSmall, ViewList, ViewMode, ViewPhotos,
+    Explorer, FocusPaneFilter, IconSize, ToggleSubfolders, ViewColumns, ViewDetails, ViewIcons,
+    ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode, ViewPhotos,
+    same_folder,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Button, ButtonVariant, MenuRow};
+use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize, MenuRow};
+use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
+
+/// High-bit tag distinguishing `SubfolderService` generations from `DirModel` generations in
+/// shared caches (`CategoryCache`, `FilterKey`).
+const SUBFOLDERS_GEN_BIT: Gen = 1 << 63;
+
+/// Width of the bottom-left pane filter input at regular pane widths.
+fn pane_filter_w() -> Pixels {
+    theme::width_for_text(176.)
+}
+
+/// Narrower width of the bottom-left pane filter input in narrow or split panes.
+fn pane_filter_compact_w() -> Pixels {
+    theme::width_for_text(108.)
+}
+
+/// Minimal width of the bottom-left pane filter input when active/focused in ultra-narrow panes.
+fn pane_filter_ultra_compact_w() -> Pixels {
+    theme::width_for_text(44.)
+}
 
 /// Width of the upward view-mode flyout menu.
 fn flyout_w() -> Pixels {
     theme::width_for_text(210.)
 }
 
-/// Pane width below which the footer view-mode trigger hides its text label to stay compact in
-/// narrow or split panes.
+/// Pane width below which the footer view-mode trigger hides its text label and the pane filter
+/// input tightens to stay compact in narrow or split panes.
 fn compact_trigger_w() -> Pixels {
     theme::width_for_text(440.)
+}
+
+/// Pane width below which the footer switches to ultra-compact padding and filter width.
+fn ultra_compact_w() -> Pixels {
+    theme::width_for_text(280.)
 }
 
 /// Choices listed in the upward view-mode flyout, in display order.
@@ -187,13 +219,19 @@ struct CategoryCache {
     entries: Arc<Vec<Entry>>,
 }
 
-/// Per-pane footer state: folder/file visibility toggles, cached filtered list, and the upward
-/// view-mode flyout.
+/// Per-pane footer state: bottom-left live filter + dynamic subfolder toggle, folder/file
+/// visibility toggles, cached filtered list, and the upward view-mode flyout.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent folder/file toggles and flyout open/keyboard flags"
+    reason = "independent folder/file/subfolders toggles and flyout open/keyboard flags"
 )]
 pub(crate) struct PaneFooter {
+    pub(crate) filter_input: Entity<TextInput>,
+    pub(crate) filter_text: String,
+    placeholder_for: Option<(String, Option<usize>)>,
+    pub(crate) subfolders_on: bool,
+    pub(super) subfolders_service: SubfolderService,
+    pub(crate) subfolders_snapshot: Option<SubfolderSnapshot>,
     pub(crate) show_folders: bool,
     pub(crate) show_files: bool,
     cache: RefCell<Option<CategoryCache>>,
@@ -208,8 +246,18 @@ pub(crate) struct PaneFooter {
 }
 
 impl PaneFooter {
-    pub(super) fn new(cx: &mut Context<Explorer>) -> Self {
+    pub(super) fn new(
+        filter_input: Entity<TextInput>,
+        subfolders_service: SubfolderService,
+        cx: &mut Context<Explorer>,
+    ) -> Self {
         Self {
+            filter_input,
+            filter_text: String::new(),
+            placeholder_for: None,
+            subfolders_on: false,
+            subfolders_service,
+            subfolders_snapshot: None,
             show_folders: true,
             show_files: true,
             cache: RefCell::new(None),
@@ -329,6 +377,500 @@ fn active_view_label(mode: ViewMode) -> Cow<'static, str> {
 }
 
 impl Explorer {
+    // ───────────────────────── Pane filter & Toggle Subfolders ─────────────────────────
+
+    /// Whether the bottom-left pane filter currently holds non-blank filter text.
+    pub(crate) fn pane_filter_active(&self) -> bool {
+        !self.footer.filter_text.trim().is_empty()
+    }
+
+    /// Whether flattened subfolder browsing is currently active in this pane.
+    pub(crate) fn subfolders_active(&self) -> bool {
+        self.footer.subfolders_on && !self.search.mode && self.model.is_some()
+    }
+
+    /// The active subfolder snapshot for the current folder, if one has arrived.
+    fn active_subfolders_snapshot(&self) -> Option<&SubfolderSnapshot> {
+        if !self.subfolders_active() {
+            return None;
+        }
+        let here = self.current_path()?;
+        self.footer
+            .subfolders_snapshot
+            .as_ref()
+            .filter(|snap| same_folder(&snap.root, here))
+    }
+
+    /// Whether the background recursive subfolder scanner is currently streaming results.
+    pub(crate) fn subfolders_scanning(&self) -> bool {
+        self.subfolders_active()
+            && self
+                .active_subfolders_snapshot()
+                .is_none_or(|snap| snap.scanning)
+    }
+
+    /// Whether the active subfolder scan hit its entry cap.
+    pub(crate) fn subfolders_truncated(&self) -> bool {
+        self.active_subfolders_snapshot()
+            .is_some_and(|snap| snap.truncated)
+    }
+
+    /// Whether `entry` resides inside a hidden ancestor folder of the active subfolder scan, so
+    /// it should draw dimmed without altering `entry.attributes`.
+    pub(super) fn is_in_hidden_subfolder(&self, entry: &Entry) -> bool {
+        let Some(snap) = self.active_subfolders_snapshot() else {
+            return false;
+        };
+        if snap.hidden_ancestors.is_empty() {
+            return false;
+        }
+        arke_core::tree::parent(&entry.name)
+            .is_some_and(|parent| snap.hidden_ancestors.contains(parent))
+    }
+
+    /// The active source listing for folder mode: flattened subfolders when enabled (and ready),
+    /// otherwise the current folder's `DirModel` entries.
+    pub(super) fn source_entries(&self) -> Option<Arc<Vec<Entry>>> {
+        if let Some(snap) = self.active_subfolders_snapshot() {
+            return Some(Arc::clone(&snap.entries));
+        }
+        self.model.as_ref().map(|m| Arc::clone(&m.entries))
+    }
+
+    /// Cache key `(generation, version, sorted_by)` of [`Self::source_entries`].
+    pub(super) fn source_key(&self) -> Option<(Gen, u64, SortSpec)> {
+        if let Some(snap) = self.active_subfolders_snapshot() {
+            return Some((
+                snap.generation | SUBFOLDERS_GEN_BIT,
+                snap.version,
+                snap.sorted_by,
+            ));
+        }
+        self.model
+            .as_ref()
+            .map(|m| (m.generation, m.version, m.sorted_by))
+    }
+
+    /// Action handler for `ToggleSubfolders` (`Ctrl+E`).
+    pub(super) fn toggle_subfolders_action(
+        &mut self,
+        _: &ToggleSubfolders,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_subfolders(cx);
+    }
+
+    /// Toggles flattened subfolder listing for this pane only.
+    pub(crate) fn toggle_subfolders(&mut self, cx: &mut Context<Self>) {
+        if self.search.mode || self.shows_shelf() || self.failed.is_some() || self.model.is_none() {
+            return;
+        }
+        self.set_subfolders_mode(!self.footer.subfolders_on, cx);
+    }
+
+    /// Enables or disables flattened subfolder listing in this pane.
+    pub(crate) fn set_subfolders_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on && (self.search.mode || self.shows_shelf() || self.failed.is_some()) {
+            return;
+        }
+        if self.footer.subfolders_on == on {
+            return;
+        }
+        self.footer.subfolders_on = on;
+        if on {
+            self.restart_subfolders(true, cx);
+        } else {
+            self.footer.subfolders_service.stop();
+            self.footer.subfolders_snapshot = None;
+            self.ensure_filtered(cx);
+            self.after_visibility_changed(None, false, cx);
+        }
+        cx.notify();
+    }
+
+    /// Starts (or restarts) the background subfolder walk for the current folder. When
+    /// `reuse_root` is true and the pane's listing is complete, seeds root entries immediately
+    /// without re-reading the root directory.
+    pub(super) fn restart_subfolders(&mut self, reuse_root: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.current_path().map(Path::to_path_buf) else {
+            return;
+        };
+        let root_items = reuse_root
+            .then(|| {
+                self.model
+                    .as_ref()
+                    .filter(|m| m.complete && same_folder(&m.path, &root))
+                    .map(|m| Arc::clone(&m.entries))
+            })
+            .flatten();
+        let sort = self.list_sort();
+        self.footer
+            .subfolders_service
+            .start(root, self.display.show_hidden, sort, root_items);
+        self.ensure_filtered(cx);
+        cx.notify();
+    }
+
+    /// Handles a streaming snapshot from `SubfolderService`, dropping stale generations.
+    pub(super) fn handle_subfolders(
+        &mut self,
+        snapshot: SubfolderSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.footer.subfolders_on
+            || self.search.mode
+            || snapshot.generation != self.footer.subfolders_service.current_gen()
+            || !self
+                .current_path()
+                .is_some_and(|here| same_folder(here, &snapshot.root))
+        {
+            return;
+        }
+        self.footer.subfolders_snapshot = Some(snapshot);
+        self.ensure_filtered(cx);
+        self.after_visibility_changed(None, false, cx);
+        cx.notify();
+    }
+
+    /// Immediately removes deleted or moved paths from the active subfolder snapshot.
+    pub(super) fn forget_subfolders_paths(&mut self, removed: &[PathBuf]) {
+        if removed.is_empty() || !self.footer.subfolders_on {
+            return;
+        }
+        self.footer
+            .subfolders_service
+            .remove_paths(removed.to_vec());
+    }
+
+    /// Action handler for `FocusPaneFilter`.
+    pub(super) fn focus_pane_filter(
+        &mut self,
+        _: &FocusPaneFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search.mode || !self.display.status_chip {
+            return;
+        }
+        self.close_footer_view_menu(None, cx);
+        self.footer
+            .filter_input
+            .update(cx, TextInput::select_all_text);
+        let focus = self.footer.filter_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Clears the bottom-left pane filter input and recomputes visible entries.
+    pub(crate) fn clear_pane_filter(&mut self, cx: &mut Context<Self>) {
+        let had = !self.footer.filter_text.is_empty()
+            || !self.footer.filter_input.read(cx).text().is_empty();
+        if !had {
+            return;
+        }
+        self.footer.filter_text.clear();
+        self.footer
+            .filter_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.similar.unfocus();
+        self.ensure_filtered(cx);
+        self.after_visibility_changed(None, false, cx);
+        cx.notify();
+    }
+
+    /// Handles edits, Enter, and Escape from the bottom-left pane filter input.
+    pub(super) fn on_pane_filter_event(
+        &mut self,
+        _: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Changed => {
+                let text = self.footer.filter_input.read(cx).text().to_owned();
+                if text != self.footer.filter_text {
+                    self.footer.filter_text = text;
+                    self.similar.unfocus();
+                    self.ensure_filtered(cx);
+                    self.after_visibility_changed(Some(window), false, cx);
+                    self.scroll_to_top();
+                    cx.notify();
+                }
+            }
+            InputEvent::Confirm => {
+                if self.similar_focused() {
+                    self.toggle_similar(cx);
+                    return;
+                }
+                let ix = self.cursor.unwrap_or(0);
+                if ix < self.list_len() {
+                    let shortcut =
+                        |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+                    if self
+                        .path_at(ix)
+                        .is_some_and(|(path, is_dir)| is_dir || shortcut(&path))
+                    {
+                        window.focus(&self.list_focus, cx);
+                    }
+                    self.open_index(ix, cx);
+                }
+            }
+            InputEvent::Cancel => {
+                if self.close_footer_view_menu(Some(window), cx) {
+                    return;
+                }
+                self.clear_pane_filter(cx);
+                window.focus(&self.list_focus, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Resets the cached pane filter placeholder after a language switch.
+    pub(super) fn refresh_pane_filter_placeholder(&mut self, locale: &str, cx: &mut Context<Self>) {
+        self.footer.placeholder_for = None;
+        self.sync_pane_filter_placeholder(locale, cx);
+    }
+
+    /// Keeps the bottom-left filter placeholder synchronized with the live source item count
+    /// (e.g. `"Filter 16 items"` -> `"Filter 303 items"` as subfolders stream in).
+    fn sync_pane_filter_placeholder(&mut self, locale: &str, cx: &mut Context<Self>) {
+        let count = self
+            .source_entries()
+            .filter(|_| !self.show_loading)
+            .map(|e| e.len());
+        if self
+            .footer
+            .placeholder_for
+            .as_ref()
+            .is_some_and(|(loc, prev)| loc == locale && *prev == count)
+        {
+            return;
+        }
+        let text = match count {
+            Some(n) => tn!("footer.filter_placeholder", n, locale = locale).into_owned(),
+            None => t!("footer.filter_empty", locale = locale).into_owned(),
+        };
+        self.footer
+            .filter_input
+            .update(cx, |input, cx| input.set_placeholder(text, cx));
+        self.footer.placeholder_for = Some((locale.to_owned(), count));
+    }
+
+    /// Whether the pane paper is ultra-narrow (e.g., narrow window with sidebar open) and the
+    /// footer needs minimal padding/filter width to keep trailing controls inside the row.
+    pub(super) fn footer_ultra_compact(&self) -> bool {
+        self.measured.paper_width > px(0.) && self.measured.paper_width < ultra_compact_w()
+    }
+
+    /// Renders the bottom-left pane filter input and adjacent Toggle Subfolders control.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "bottom-left pane filter input with clear control and responsive collapse"
+    )]
+    pub(super) fn render_pane_filter(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let blank_disc = !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty());
+        if self.search.mode || self.failed.is_some() || blank_disc {
+            return None;
+        }
+        let locale = rust_i18n::locale().to_string();
+        self.sync_pane_filter_placeholder(&locale, cx);
+
+        let focused = self
+            .footer
+            .filter_input
+            .read(cx)
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let active = self.pane_filter_active();
+        let ultra_compact = self.footer_ultra_compact();
+        let compact =
+            self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w();
+        let collapsed = ultra_compact && !focused && !active;
+        let box_w = if collapsed {
+            theme::s_20()
+        } else if ultra_compact {
+            pane_filter_ultra_compact_w()
+        } else if compact {
+            pane_filter_compact_w()
+        } else {
+            pane_filter_w()
+        };
+        let (fill, line) = crate::components::search_field(focused, active);
+
+        let clear = (active && !collapsed).then(|| {
+            IconButton::new(
+                "pane-filter-clear",
+                Icon::Close,
+                t!("footer.clear_filter").into_owned(),
+            )
+            .size(IconButtonSize::Small)
+            .into_div()
+            .debug_selector(|| "pane-filter-clear".to_owned())
+            .tooltip(crate::workspace::tooltip(
+                t!("footer.clear_filter").into_owned(),
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.clear_pane_filter(cx);
+                window.focus(&this.list_focus, cx);
+            }))
+        });
+
+        let filter_box = div()
+            .id("pane-filter-box")
+            .debug_selector(|| "pane-filter-box".to_owned())
+            .key_context("PaneFilter")
+            .on_action(cx.listener(Self::filter_to_list))
+            .w(box_w)
+            .h(theme::s_20())
+            .when(collapsed, gpui::Styled::justify_center)
+            .when(!collapsed, |d| d.px(theme::s_6()).gap(theme::s_4()))
+            .overflow_hidden()
+            .flex_none()
+            .flex()
+            .items_center()
+            .rounded(theme::r_4())
+            .border_1()
+            .bg(fill)
+            .border_color(line)
+            .text_size(theme::fs_12())
+            .text_color(theme::text())
+            .when(collapsed, |d| {
+                d.cursor_pointer().tooltip(crate::workspace::tooltip(
+                    self.footer
+                        .filter_input
+                        .read(cx)
+                        .placeholder_text()
+                        .to_owned(),
+                ))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let focus = this.footer.filter_input.read(cx).focus_handle(cx);
+                    if !focus.is_focused(window) {
+                        window.focus(&focus, cx);
+                    }
+                }),
+            )
+            .child(
+                svg()
+                    .path(Icon::Search.path())
+                    .size(theme::icon_sm())
+                    .flex_none()
+                    .text_color(if active || focused {
+                        theme::text_muted()
+                    } else {
+                        theme::text_subtle()
+                    }),
+            )
+            .when(!collapsed, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(self.footer.filter_input.clone()),
+                )
+            })
+            .children(clear);
+
+        let subfolders_item = self.render_subfolders_item(cx);
+
+        Some(
+            div()
+                .id("pane-filter-group")
+                .debug_selector(|| "pane-filter-group".to_owned())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(theme::s_2())
+                .child(filter_box)
+                .child(subfolders_item)
+                .into_any_element(),
+        )
+    }
+
+    /// Renders the Toggle Subfolders control beside the bottom-left pane filter box.
+    fn render_subfolders_item(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sub_on = self.footer.subfolders_on;
+        let state_tip = if sub_on {
+            t!("footer.subfolders_on")
+        } else {
+            t!("footer.subfolders_off")
+        };
+        let cmd_tip =
+            crate::commands::with_key(t!("cmd.toggle_subfolders"), "toggle_subfolders", cx);
+        let sub_tip = format!("{state_tip}\n{cmd_tip}");
+        let key_hint = crate::commands::key_now("toggle_subfolders", cx);
+        let weak = cx.entity().downgrade();
+        div()
+            .id("footer-toggle-subfolders")
+            .debug_selector(|| "footer-toggle-subfolders".to_owned())
+            .a11y(gpui::Role::Button, sub_tip.clone())
+            .aria_toggled(crate::a11y::toggled(sub_on))
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
+            .a11y_on_click(move |_, cx| {
+                let _ = weak.update(cx, Self::toggle_subfolders);
+            })
+            .h(theme::s_20())
+            .w(theme::s_24())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .when(sub_on, |d| {
+                d.bg(theme::signal())
+                    .hover(|s| s.bg(theme::accent_hover()))
+                    .active(|s| s.bg(theme::accent_pressed()))
+            })
+            .when(!sub_on, |d| {
+                d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
+            })
+            .tooltip(crate::workspace::tooltip(sub_tip))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_subfolders(cx);
+            }))
+            .child(
+                svg()
+                    .path(Icon::Subfolders.path())
+                    .size(theme::icon_sm())
+                    .flex_none()
+                    .text_color(if sub_on {
+                        theme::on_signal()
+                    } else {
+                        theme::text_muted()
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// Resets transient footer filters and flyout state when the status row is turned off in
+    /// Settings so items are never left stranded hidden.
+    pub(super) fn reset_footer_on_hide(&mut self, cx: &mut Context<Self>) {
+        self.close_footer_view_menu(None, cx);
+        self.clear_pane_filter(cx);
+        self.set_subfolders_mode(false, cx);
+        self.restore_categories(cx);
+    }
+
     /// Whether either footer category toggle (folders or files) is currently hiding items.
     pub(crate) const fn category_filtering(&self) -> bool {
         self.footer.any_off()
@@ -435,10 +977,22 @@ impl Explorer {
         self.sync_search_pick();
     }
 
-    /// Restores keyboard focus to `list_focus` if a closed footer flyout or cancelled hidden
-    /// rename left focus stranded on an unmounted `FocusHandle`.
+    /// Restores keyboard focus to `list_focus` if a closed footer flyout, hidden pane filter
+    /// box, or cancelled hidden rename left focus stranded on an unmounted `FocusHandle`.
     pub(super) fn restore_orphaned_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.footer.view_menu_open && self.footer.view_menu_focus.is_focused(window) {
+            window.focus(&self.list_focus, cx);
+        }
+        let filter_unmounted =
+            !self.display.status_chip || self.search.mode || self.failed.is_some();
+        if filter_unmounted
+            && self
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        {
             window.focus(&self.list_focus, cx);
         }
         if let Some(dropped) = self.footer.dropped_focus.take()

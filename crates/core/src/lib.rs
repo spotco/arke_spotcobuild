@@ -151,6 +151,7 @@ pub mod selection;
 pub mod service;
 pub mod site;
 pub mod sort;
+pub mod subfolders;
 pub mod tags;
 pub mod takeover;
 pub mod thumb_cache;
@@ -182,6 +183,7 @@ pub use sort::{
     DateSection, DayBuckets, GroupKey, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
     name_bucket, size_bucket, sort_search_hits,
 };
+pub use subfolders::{SubfolderService, SubfolderSink, SubfolderSnapshot};
 pub use typeahead::TypeAhead;
 #[cfg(windows)]
 pub use wide::wide;

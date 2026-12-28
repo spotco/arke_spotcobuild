@@ -340,6 +340,8 @@ impl Explorer {
             // Filter and search belong to the old folder, and so does a folder comparison. The
             // shelf's list gives way too, to a move the tab can't refuse.
             self.search.shelf = None;
+            self.clear_pane_filter(cx);
+            self.set_subfolders_mode(false, cx);
             if !keeps_search {
                 self.reset_filter(cx);
             }
@@ -991,6 +993,9 @@ impl Explorer {
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();
         self.levels_relist();
+        if self.subfolders_active() {
+            self.restart_subfolders(false, cx);
+        }
         if self.search.mode {
             // Refresh also rewalks subfolders.
             self.search.root = None;

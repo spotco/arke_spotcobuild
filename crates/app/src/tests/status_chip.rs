@@ -107,12 +107,17 @@ fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
         "thin: {row:?}"
     );
     assert!(list.bottom() <= row.top() + px(0.5), "under the list");
-    // Where the Name column starts: a row's left edge and its padding (`layout::row_pad_l`).
+    // Leading pane filter group lines up with the Name column's start; item count follows it.
+    let filter_group = bounds(cx, "pane-filter-group");
     let info = bounds(cx, "status-row-info");
     let first = bounds(cx, "row-0");
     assert!(
-        (info.left() - (first.left() + crate::theme::s_12())).abs() <= px(1.),
-        "lined up with the Name column: {info:?} {first:?}"
+        (filter_group.left() - (first.left() + crate::theme::s_12())).abs() <= px(1.),
+        "pane filter group lined up with the Name column: {filter_group:?} {first:?}"
+    );
+    assert!(
+        info.left() >= filter_group.right(),
+        "item count follows pane filter group: {info:?} {filter_group:?}"
     );
     assert!(cx.debug_bounds("status-row-selection").is_none());
 }
