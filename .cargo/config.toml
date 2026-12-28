@@ -7,10 +7,12 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # The workspace has two binaries (arke, arke-indexd)
 arke = "run --bin arke"
 # Fast incremental dev/test commands for feature development (reserve `--release` / `xtask build`
-# without `--fast` for release builds)
+# without `--fast` for release builds). `test-fast` uses cargo-nextest for process-isolated
+# parallel execution across all CPU cores (`.config/nextest.toml`).
 dev-build = "build -p arke-app --bin arke"
 fast-build = "build --profile release-fast -p arke-app --bin arke"
-test-fast = "test -p arke-app --lib -- --test-threads=1"
+test-fast = "nextest run -p arke-app --lib"
+test-all = "nextest run --workspace"
 lint = "clippy --workspace --all-targets -- -D warnings"
 # Release tooling: changesets, versioning, packaging, publishing (see CONTRIBUTING.md)
 xtask = "run -q -p xtask --"
