@@ -574,6 +574,7 @@ impl Sidebar {
                     .pl(theme::s_4())
                     .child(t!("recycle.title").into_owned()),
             )
+            .tooltip(crate::workspace::tooltip(t!("recycle.title").into_owned()))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 let kind = super::super::pages::PageKind::Recycle;
                 if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {

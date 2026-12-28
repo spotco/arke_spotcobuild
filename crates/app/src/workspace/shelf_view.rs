@@ -438,10 +438,12 @@ impl Sidebar {
                         .child(arke_core::format::format_count(held)),
                 )
             })
-            // Explains itself until it's in use.
-            .when(held == 0, |d| {
-                d.tooltip(crate::workspace::tooltip(shelf_tip(cx)))
-            })
+            // Explains itself until it's in use, and shows its title once populated.
+            .tooltip(crate::workspace::tooltip(if held == 0 {
+                shelf_tip(cx)
+            } else {
+                t!("shelf.title").into_owned()
+            }))
             .on_click(self.on_window(|this, _: &ClickEvent, _, cx| this.toggle_shelf(cx)))
             .on_mouse_down(
                 MouseButton::Right,

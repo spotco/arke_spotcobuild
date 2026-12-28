@@ -1059,3 +1059,97 @@ fn narrow_bar_with_search_tag_keeps_current_folder_visible(cx: &mut TestAppConte
         current.size.width
     );
 }
+
+/// Hovering any path-bar folder button (parent or current) displays a Settings-style tooltip with
+/// the destination path of that button.
+#[gpui::test]
+fn hovering_path_bar_crumbs_shows_destination_path_tooltip(cx: &mut TestAppContext) {
+    #[cfg(windows)]
+    let (chain, root_tip, parent_tip, current_tip) = (
+        [
+            r"Z:\",
+            r"Z:\home",
+            r"Z:\home\spotco",
+            r"Z:\home\spotco\RobeatsDev",
+            r"Z:\home\spotco\RobeatsDev\robeatsds",
+        ],
+        r"Z:\",
+        r"Z:\home\spotco\RobeatsDev",
+        r"Z:\home\spotco\RobeatsDev\robeatsds",
+    );
+    #[cfg(not(windows))]
+    let (chain, root_tip, parent_tip, current_tip) = (
+        [
+            "/",
+            "/home",
+            "/home/spotco",
+            "/home/spotco/RobeatsDev",
+            "/home/spotco/RobeatsDev/robeatsds",
+        ],
+        "/",
+        "/home/spotco/RobeatsDev",
+        "/home/spotco/RobeatsDev/robeatsds",
+    );
+    let fs = FakeFs::new();
+    for p in chain {
+        fs.insert_many(p, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, current_tip);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load benchmark", loaded(current_tip));
+    super::screen::connect(cx);
+
+    cx.simulate_resize(gpui::size(gpui::px(828.), gpui::px(662.)));
+    settle_path_bar(cx);
+
+    let hover_tip = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| -> Vec<String> {
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle_path_bar(cx);
+        assert!(
+            cx.debug_bounds("tooltip-card").is_some(),
+            "tooltip-card shown at {at:?}"
+        );
+        super::screen::Screen::read(cx)
+            .with_role("Tooltip")
+            .map(|tip| tip.label().to_owned())
+            .collect()
+    };
+    let clear_hover = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(
+            gpui::point(gpui::px(800.), gpui::px(600.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        settle_path_bar(cx);
+        assert!(
+            cx.debug_bounds("tooltip-card").is_none(),
+            "tooltip dismissed when pointer leaves"
+        );
+    };
+
+    let chev = crate::explorer::crumb_chevron_w();
+    // Root parent button (no leading chevron).
+    let root_b = cx.debug_bounds("crumb-0").expect("root crumb drawn");
+    assert_eq!(hover_tip(cx, root_b.center()), [root_tip]);
+    clear_hover(cx);
+
+    // Intermediate parent button (past its leading › separator).
+    let parent_b = cx.debug_bounds("crumb-3").expect("parent crumb drawn");
+    let parent_pt = gpui::point(
+        parent_b.left() + chev + (parent_b.size.width - chev) / 2.,
+        parent_b.center().y,
+    );
+    assert_eq!(hover_tip(cx, parent_pt), [parent_tip]);
+    clear_hover(cx);
+
+    // Current folder button (past its leading › separator).
+    let current_b = cx.debug_bounds("crumb-4").expect("current crumb drawn");
+    let current_pt = gpui::point(
+        current_b.left() + chev + (current_b.size.width - chev) / 2.,
+        current_b.center().y,
+    );
+    assert_eq!(hover_tip(cx, current_pt), [current_tip]);
+    clear_hover(cx);
+}

@@ -115,6 +115,7 @@ impl super::sidebar::Sidebar {
                 Icon::KfHome,
                 t!("home.title").into_owned(),
             ))
+            .tooltip(crate::workspace::tooltip(t!("home.title").into_owned()))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Home while it is shown stays: closing it would close the tab that was
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.

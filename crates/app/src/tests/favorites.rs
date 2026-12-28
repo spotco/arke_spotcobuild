@@ -676,23 +676,84 @@ fn a_long_name_stays_on_its_tile(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "favorite-row-1"), "not a row");
 }
 
-/// #1672: a name of the sidebar's list that is cut off has its whole name on hover, as a tile has
-/// its path; a name that fits has no tooltip.
+/// Sidebar list rows (cut-off or short), Home, and This PC places all show a Settings-style
+/// hover tooltip naming their destination path or page; moving the pointer away dismisses it.
 #[gpui::test]
 fn a_cut_off_name_in_the_sidebar_shows_whole_on_hover(cx: &mut TestAppContext) {
     const LONG_ROW: &str = "Quarterly reports for the board of directors and its committees 2026";
-    let (_ws, cx) = window(cx);
+    let fs = FakeFs::new();
+    let names = ["a", "b", LONG_ROW];
+    fs.insert_dir(r"C:\", vec![dir("w")]);
+    fs.insert_dir(r"C:\w", names.iter().map(|n| dir(n)).collect());
+    for name in names {
+        fs.insert_dir(p(name), Vec::new());
+    }
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(crate::shell::Place {
+        label: "Local Disk (C:)".to_owned(),
+        path: PathBuf::from(r"C:\"),
+        kind: crate::shell::PlaceKind::Drive {
+            remote: false,
+            space: Some((10 << 30, 100 << 30)),
+        },
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\w")(v) && !v.places.is_empty()
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    super::screen::connect(cx);
     change(cx, |st| st.pinned = vec![p(LONG_ROW), p("a")]);
     refresh(cx);
+
+    let read_tips = |cx: &mut VisualTestContext| -> Vec<String> {
+        super::screen::Screen::read(cx)
+            .with_role("Tooltip")
+            .map(|tip| tip.label().to_owned())
+            .collect()
+    };
+    let clear_hover = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(point(px(900.), px(600.)), None, Modifiers::none());
+        refresh(cx);
+        assert!(!drawn(cx, "tooltip-card"), "gone with the pointer");
+    };
+
+    // Long / cut-off favorite list row shows its full path (including the full folder name).
     let cut = bounds(cx, &format!("sidebar {LONG_ROW}"));
     hover_for_tooltip(cx, cut.center());
-    assert!(drawn(cx, "tooltip-card"), "the whole name, on hover");
-    cx.simulate_mouse_move(point(px(900.), px(600.)), None, Modifiers::none());
-    refresh(cx);
-    assert!(!drawn(cx, "tooltip-card"), "gone with the pointer");
+    assert!(drawn(cx, "tooltip-card"), "path tooltip on cut-off row");
+    assert_eq!(read_tips(cx), [arke_core::path::shown_text(&p(LONG_ROW))]);
+    clear_hover(cx);
+
+    // Short favorite list row also shows its destination path on hover.
     let fits = bounds(cx, "sidebar a");
     hover_for_tooltip(cx, fits.center());
-    assert!(!drawn(cx, "tooltip-card"), "a name that fits has none");
+    assert!(drawn(cx, "tooltip-card"), "path tooltip on short favorite");
+    assert_eq!(read_tips(cx), [arke_core::path::shown_text(&p("a"))]);
+    clear_hover(cx);
+
+    // Home button in the left sidebar shows its hover tooltip.
+    let home = bounds(cx, "open-home");
+    hover_for_tooltip(cx, home.center());
+    assert!(drawn(cx, "tooltip-card"), "tooltip on Home button");
+    assert_eq!(read_tips(cx), [rust_i18n::t!("home.title").into_owned()]);
+    clear_hover(cx);
+
+    // This PC drive row shows its path on hover (plus free/total space on the second line).
+    let drive = bounds(cx, "sidebar Local Disk (C:)");
+    hover_for_tooltip(cx, drive.center());
+    assert!(drawn(cx, "tooltip-card"), "tooltip on This PC drive");
+    let drive_tips = read_tips(cx);
+    assert_eq!(drive_tips.len(), 1, "{drive_tips:?}");
+    assert!(
+        drive_tips[0].starts_with(&format!(
+            "{}\n",
+            arke_core::path::shown_text(Path::new(r"C:\"))
+        )),
+        "drive tooltip starts with path and includes space: {drive_tips:?}"
+    );
+    clear_hover(cx);
 }
 
 /// #1045: F2 right after clicking a favorite renames the favorite, as File Explorer renames the

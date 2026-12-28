@@ -177,11 +177,12 @@ const PEEK_EDGE: f32 = 6.;
 /// doesn't close it).
 pub(super) const PEEK_CLOSE: Duration = Duration::from_millis(200);
 
-/// One square button of the rail: an icon, its name on hover.
+/// One square button of the rail: an icon, its name (or custom `tip`) on hover.
 fn rail_button(
     id: impl Into<ElementId>,
     icon: AnyElement,
     label: &str,
+    tip: Option<String>,
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -203,7 +204,19 @@ fn rail_button(
         .when(selected, |d| d.bg(theme::selection()))
         .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
         .child(icon)
-        .tooltip(crate::workspace::tooltip(label.to_owned()))
+        .tooltip(crate::workspace::tooltip(
+            tip.unwrap_or_else(|| label.to_owned()),
+        ))
+}
+
+/// Hover tooltip for an icon-only rail folder/file button: its label plus destination path.
+fn rail_path_tip(label: &str, path: &std::path::Path) -> String {
+    let path_text = arke_core::path::shown_text(path);
+    if path_text == label {
+        path_text
+    } else {
+        format!("{label}\n{path_text}")
+    }
 }
 
 fn icon(icon: Icon, selected: bool) -> AnyElement {
@@ -986,6 +999,7 @@ impl Sidebar {
             "rail-home",
             icon(Icon::KfHome, home_open),
             &t!("home.title"),
+            None,
             home_open,
         )
         .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
@@ -1032,6 +1046,7 @@ impl Sidebar {
                     "rail-new-tab",
                     icon(Icon::Plus, false),
                     &super::palette_overlay::new_tab_button_hint(cx).0,
+                    None,
                     false,
                 )
                 .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
@@ -1099,8 +1114,9 @@ impl Sidebar {
             Workspace::tab_target(&self.workspace),
         )
         .key(format!("rail:{}", path.display()));
+        let tip = rail_path_tip(label, &path);
         let (open, background) = (path.clone(), path);
-        rail_button(id, icon_el, label, here)
+        rail_button(id, icon_el, label, Some(tip), here)
             .children(place.spring_bar(cx))
             .drop_target(place)
             .when(favorite, |d| {
@@ -1147,6 +1163,7 @@ impl Sidebar {
             DropPlace::folder(zip, Role::FavoriteZip, tab)
                 .key(format!("rail-zip:{}", path.display()))
         });
+        let tip = rail_path_tip(label, &path);
         rail_button(
             ("rail-pin", ix),
             own.map_or_else(
@@ -1154,6 +1171,7 @@ impl Sidebar {
                 |icon| file_icon(icon, theme::icon()),
             ),
             label,
+            Some(tip),
             false,
         )
         .when_some(zip, TakesDrops::drop_target)
@@ -1405,7 +1423,7 @@ impl Sidebar {
             let custom = self.tab_icons(tab, cx).get(tab.active_pane).cloned();
             Self::tab_icon(tab, tab.active_pane, custom.flatten())
         };
-        rail_button(("rail-tab", ix), icon_el, &title, active)
+        rail_button(("rail-tab", ix), icon_el, &title, None, active)
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 this.activate(ix, window, cx);
             }))

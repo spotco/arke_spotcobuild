@@ -34,7 +34,7 @@ use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::{KnownFolder, Place, PlaceKind};
 use crate::theme;
 use crate::workspace::sidebar_keys::{Expand, NavRow};
-use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
+use crate::workspace::{TooltipBelowExt as _, Workspace};
 
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
@@ -44,12 +44,6 @@ fn tree_indent() -> gpui::Pixels {
 /// so the bar doesn't sit against the next row's label).
 fn usage_bar_h() -> gpui::Pixels {
     crate::theme::scaled_px(2.)
-}
-
-/// What a row draws beside its name, apart from its indent: the padding at both ends, the chevron,
-/// the icon and the gaps between them.
-fn row_chrome() -> Pixels {
-    theme::s_4() * 4. + theme::s_20() + theme::icon() + theme::s_8()
 }
 
 /// How much taller a drive's row is than a folder's: room for the usage bar under its name.
@@ -357,20 +351,6 @@ impl Tree {
 }
 
 impl Sidebar {
-    /// The whole `label` for the tooltip of a row that cuts it off (#1672), `None` for a name
-    /// that fits. `indent`: how far the row is indented. Measured as the tiles' names are, in the
-    /// width the places list had last frame, so it costs one line's measure per row, not a layout.
-    fn cut_off_tip(&self, label: &str, indent: Pixels, cx: &App) -> Option<SharedString> {
-        // In a group's frame it is that much narrower.
-        let frame = if self.keys.nest.get() > 0 {
-            super::groups::frame_inset() * 2.
-        } else {
-            Pixels::ZERO
-        };
-        let room = self.places_width() - frame - indent - row_chrome();
-        cut_off(label, gpui::FontWeight::NORMAL, room, cx)
-    }
-
     /// A folder row's icon, its own if it has one. The sidebar draws the active pane's icons, so
     /// without a pane it has only the plain one.
     fn tree_folder_icon(&self, path: Rc<Path>, cx: &App) -> AnyElement {
@@ -522,14 +502,25 @@ impl Sidebar {
         };
         let unconnected = state.is_some();
         let spoken = || crate::a11y::item_label(&label, state.as_slice());
-        // A name the row cuts off shows whole on hover (#1672); a drive's row has its space there,
-        // and a name being typed is covered by the box.
-        let cut_tip = if space.is_some() || renaming.is_some() {
+        // Show the target path on hover (same style as the Settings button tooltip), keeping drive
+        // space and disconnected status alongside it; hidden while renaming so it never covers the
+        // inline rename box.
+        let hover_tip: Option<SharedString> = if renaming.is_some() {
             None
-        } else if unconnected {
-            Some(SharedString::from(spoken()))
         } else {
-            self.cut_off_tip(&label, indent, cx)
+            let path_text = arke_core::path::shown_text(path);
+            if let Some((free, total)) = space_tip {
+                let space_text = t!(
+                    "home.space",
+                    free = arke_core::format::format_size(free),
+                    total = arke_core::format::format_size(total)
+                );
+                Some(SharedString::from(format!("{path_text}\n{space_text}")))
+            } else if let Some(state_text) = state.as_deref() {
+                Some(SharedString::from(format!("{path_text}\n{state_text}")))
+            } else {
+                Some(SharedString::from(path_text))
+            }
         };
         let key = tree_key(favorite, depth, path);
         if !here
@@ -647,17 +638,9 @@ impl Sidebar {
                         });
                     }),
                 )
-                .when_some(space_tip, |d, (free, total)| {
-                    d.tooltip(move |window, cx| {
-                        let text = t!(
-                            "home.space",
-                            free = arke_core::format::format_size(free),
-                            total = arke_core::format::format_size(total)
-                        );
-                        Tooltip::view(text.into_owned(), window, cx)
-                    })
-                })
-                .when_some(cut_tip, |d, tip| d.tooltip(crate::workspace::tooltip(tip)));
+                .when_some(hover_tip, |d, tip| {
+                    d.tooltip(crate::workspace::tooltip(tip))
+                });
         // Only made while the keyboard is in the sidebar or a screen reader is attached.
         let at = shared;
         let row_menu = Rc::clone(&at);
@@ -753,12 +736,10 @@ impl Sidebar {
         let shared: Rc<Path> = Rc::from(path);
         let (open, middle, menu_path) =
             (Rc::clone(&shared), Rc::clone(&shared), Rc::clone(&shared));
-        // A name the row cuts off shows whole on hover (#1672).
-        let cut_tip = if renaming.is_none() {
-            self.cut_off_tip(&label, Pixels::ZERO, cx)
-        } else {
-            None
-        };
+        // Show the target file's path on hover; hidden while renaming so it never covers the box.
+        let hover_tip = renaming
+            .is_none()
+            .then(|| SharedString::from(arke_core::path::shown_text(path)));
         let row = div()
             .id(key.clone())
             .a11y_lazy(gpui::Role::TreeItem, || label.clone())
@@ -815,7 +796,9 @@ impl Sidebar {
                     });
                 }),
             )
-            .when_some(cut_tip, |d, tip| d.tooltip(crate::workspace::tooltip(tip)));
+            .when_some(hover_tip, |d, tip| {
+                d.tooltip(crate::workspace::tooltip(tip))
+            });
         let at = shared;
         self.nav_row(
             row,

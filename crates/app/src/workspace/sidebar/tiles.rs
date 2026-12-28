@@ -341,7 +341,8 @@ impl Sidebar {
             // Not over its own rename box.
             .when(!renamed, |d| {
                 d.tooltip(crate::workspace::tooltip(
-                    t!("sidebar.tile_tooltip", path = path.display()).to_string(),
+                    t!("sidebar.tile_tooltip", path = arke_core::path::shown_text(path))
+                        .to_string(),
                 ))
             });
         let open = path.to_path_buf();

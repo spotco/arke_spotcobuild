@@ -1858,6 +1858,7 @@ fn crumb_piece(
     )
     .key(format!("crumb:{}", target.display()));
     let spring_bar = place.spring_bar(cx);
+    let tip = shown_text(&target);
     div()
         .id(("crumb", i))
         .a11y_lazy(gpui::Role::Link, || label.clone())
@@ -1878,6 +1879,7 @@ fn crumb_piece(
         })
         .when(!is_last, |d| d.text_color(theme::text_muted()))
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
+        .tooltip(crate::workspace::tooltip(tip))
         .drop_target(place)
         .child(label)
         .children(spring_bar)
