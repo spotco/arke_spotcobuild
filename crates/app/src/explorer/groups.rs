@@ -1394,6 +1394,7 @@ mod tests {
                     for folders in [
                         FolderOrder::First,
                         FolderOrder::AlwaysFirst,
+                        FolderOrder::FilesFirst,
                         FolderOrder::Mixed,
                     ] {
                         let sort = folders.apply(SortSpec::by(column, ascending, false));

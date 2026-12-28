@@ -1096,6 +1096,16 @@ impl Explorer {
     /// What the status row under the list says about the folder or the search: the item
     /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
+        self.info_parts_with_count(cx, true)
+    }
+
+    /// Folder-mode status info without the redundant `"N items"` count when the bottom-left
+    /// filter box already displays it in its placeholder.
+    pub(crate) fn info_parts_without_item_count(&self, cx: &App) -> Vec<String> {
+        self.info_parts_with_count(cx, false)
+    }
+
+    fn info_parts_with_count(&self, cx: &App, include_item_count: bool) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if self.search.global && !self.searches_tags() {
             return self.computer_info(cx);
@@ -1135,13 +1145,15 @@ impl Explorer {
         }
         // Once the list says "Loading", the old folder's counts would read as the new one's.
         if let Some(entries) = self.source_entries().filter(|_| !self.show_loading) {
-            let total = format_count(entries.len());
-            parts.push(if self.is_filtering() || self.category_filtering() {
-                let shown = self.view().map_or(0, |v| v.len());
-                t!("info.filtered", shown = format_count(shown), total = total).into_owned()
-            } else {
-                tn!("info.items", entries.len()).into_owned()
-            });
+            if include_item_count {
+                let total = format_count(entries.len());
+                parts.push(if self.is_filtering() || self.category_filtering() {
+                    let shown = self.view().map_or(0, |v| v.len());
+                    t!("info.filtered", shown = format_count(shown), total = total).into_owned()
+                } else {
+                    tn!("info.items", entries.len()).into_owned()
+                });
+            }
             if self.subfolders_scanning() {
                 parts.push(t!("footer.subfolders_scanning").into_owned());
             } else if self.subfolders_truncated() {

@@ -107,17 +107,17 @@ fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
         "thin: {row:?}"
     );
     assert!(list.bottom() <= row.top() + px(0.5), "under the list");
-    // Leading pane filter group lines up with the Name column's start; item count follows it.
+    // Leading pane filter group lines up with the list's left inset; duplicate bare item count
+    // label is omitted because the filter placeholder already shows "Filter 3 items".
     let filter_group = bounds(cx, "pane-filter-group");
-    let info = bounds(cx, "status-row-info");
     let first = bounds(cx, "row-0");
     assert!(
-        (filter_group.left() - (first.left() + crate::theme::s_12())).abs() <= px(1.),
-        "pane filter group lined up with the Name column: {filter_group:?} {first:?}"
+        (filter_group.left() - first.left()).abs() <= px(1.),
+        "pane filter group lined up with the rows: {filter_group:?} {first:?}"
     );
     assert!(
-        info.left() >= filter_group.right(),
-        "item count follows pane filter group: {info:?} {filter_group:?}"
+        cx.debug_bounds("status-row-info").is_none(),
+        "no redundant item-count label beside filter placeholder"
     );
     assert!(cx.debug_bounds("status-row-selection").is_none());
 }
@@ -133,7 +133,9 @@ fn one_selected_item_adds_its_dates(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    cx.simulate_resize(size(px(1200.), px(650.)));
+    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
+    // truncates in the narrower window.
+    cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     select(cx, &view, &["dated.txt"]);
     let text = row_text(cx).unwrap_or_default();
@@ -167,12 +169,15 @@ fn a_narrow_row_cuts_the_selection_not_the_count(cx: &mut TestAppContext) {
         0,
     );
     dated.created = Some(stamp);
+    let hidden = Entry::new(".secret", EntryKind::File, 3, None, 0x2);
     let fs = FakeFs::new();
-    fs.insert_dir(DIR, vec![dated, file("plain.txt", 7)]);
+    fs.insert_dir(DIR, vec![dated, file("plain.txt", 7), hidden]);
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    cx.simulate_resize(size(px(1200.), px(650.)));
+    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
+    // truncates in the narrower window.
+    cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     select(cx, &view, &["a file with a rather long name.txt"]);
     let count_wide = bounds(cx, "status-row-info");
@@ -184,7 +189,7 @@ fn a_narrow_row_cuts_the_selection_not_the_count(cx: &mut TestAppContext) {
     let row = bounds(cx, "status-row");
     assert!(
         (count.size.width - count_wide.size.width).abs() <= px(0.5),
-        "the count whole: {count:?}, wide {count_wide:?}"
+        "non-duplicate info stays whole: {count:?}, wide {count_wide:?}"
     );
     assert!(
         selection.size.width < selection_wide.size.width && selection.right() <= row.right(),
@@ -234,7 +239,9 @@ fn the_row_offers_to_calculate_the_selected_folders(cx: &mut TestAppContext) {
             .update(cx, |s, cx| s.update(|st| st.folder_sizes = false, cx));
     });
     wait_until(cx, &view, "load", loaded(DIR));
-    cx.simulate_resize(size(px(1200.), px(650.)));
+    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
+    // truncates in the narrower window.
+    cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     // Files only: nothing is left out, nothing offered.
     select(cx, &view, &["a.txt"]);
@@ -529,13 +536,20 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    cx.simulate_resize(size(px(1200.), px(650.)));
+    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
+    // truncates in the narrower window.
+    cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     let reads = fs.read_dir_calls();
     assert_eq!(row_text(cx).as_deref(), Some("3 items"));
 
-    let count = bounds(cx, "status-row-info").center();
-    cx.simulate_click(count, Modifiers::none());
+    // Toggle folder size via the status row menu (or status-row-info once shown).
+    let row_pos = bounds(cx, "status-row").center();
+    cx.simulate_mouse_down(row_pos, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row_pos, MouseButton::Right, Modifiers::none());
+    settle(cx);
+    cx.simulate_keystrokes("down down enter");
+    settle(cx);
     let files = t!("info.size_files", size = format_size(42));
     let text = wait_row(cx, "the files' size", |t| t.contains(&*files));
     assert!(text.starts_with("3 items"), "{text:?}");
@@ -549,14 +563,18 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
         "the subfolders were walked on the click, not before"
     );
 
-    // Another click hides it again.
+    // Clicking the shown folder-size info hides it again.
     let count = bounds(cx, "status-row-info").center();
     cx.simulate_click(count, Modifiers::none());
     wait_row(cx, "hidden", |t| t == "3 items");
 
-    // Shown again, then leaving the folder takes it off.
-    let count = bounds(cx, "status-row-info").center();
-    cx.simulate_click(count, Modifiers::none());
+    // Shown again via status row menu, then leaving the folder takes it off.
+    let row_pos = bounds(cx, "status-row").center();
+    cx.simulate_mouse_down(row_pos, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row_pos, MouseButton::Right, Modifiers::none());
+    settle(cx);
+    cx.simulate_keystrokes("down down enter");
+    settle(cx);
     wait_row(cx, "shown again", |t| t.contains(&*total));
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
@@ -573,11 +591,17 @@ fn a_folder_without_subfolders_shows_only_its_files(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    cx.simulate_resize(size(px(1200.), px(650.)));
+    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
+    // truncates in the narrower window.
+    cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     let reads = fs.read_dir_calls();
-    let count = bounds(cx, "status-row-info").center();
-    cx.simulate_click(count, Modifiers::none());
+    let row_pos = bounds(cx, "status-row").center();
+    cx.simulate_mouse_down(row_pos, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row_pos, MouseButton::Right, Modifiers::none());
+    settle(cx);
+    cx.simulate_keystrokes("down down enter");
+    settle(cx);
     let files = t!("info.size_files", size = format_size(42));
     let text = wait_row(cx, "the files' size", |t| t.contains(&*files));
     assert_eq!(text, format!("2 items · {files}"));

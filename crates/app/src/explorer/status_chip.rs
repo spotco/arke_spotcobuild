@@ -153,8 +153,21 @@ impl Explorer {
         if !self.search.mode && self.failed.is_some() {
             return None;
         }
-        let (info, selection) = texts.unwrap_or_default();
+        let (_, selection) = texts.unwrap_or_default();
         let pane_filter = self.render_pane_filter(window, cx);
+        // When the bottom-left filter box is shown in folder mode, its placeholder already shows
+        // the item count, so omit the duplicate `"N items"` label while keeping non-duplicate
+        // info (scanning status, hidden count, cached state, folder total size, etc.).
+        let info = if pane_filter.is_some() {
+            let mut parts = self.info_parts_without_item_count(cx);
+            parts.extend(self.status_total_parts());
+            parts.join(" · ")
+        } else {
+            let mut parts = self.info_parts(cx);
+            parts.extend(self.status_total_parts());
+            parts.join(" · ")
+        };
+        let compact = self.footer_compact();
         let ultra_compact = self.footer_ultra_compact();
         let corner = self.render_tag_corner(window, cx);
         let controls = self.render_footer_controls(window, cx);
@@ -179,19 +192,21 @@ impl Explorer {
                 .h(theme::s_24())
                 .flex()
                 .items_center()
-                .gap(if ultra_compact {
+                .gap(if compact || ultra_compact {
                     theme::s_4()
                 } else {
                     theme::s_8()
                 })
-                // Where the Name column starts (the list's inset and the row's padding), tightening
-                // in ultra-narrow panes so trailing footer controls never clip off-screen.
+                // Align with the list's left inset (and tighten further in ultra-narrow panes so
+                // trailing footer controls never clip off-screen).
                 .pl(if ultra_compact {
-                    theme::s_8()
+                    theme::s_4()
                 } else {
-                    theme::list_inset() + super::layout::row_pad_l()
+                    theme::list_inset()
                 })
-                .pr(if has_trailing {
+                .pr(if ultra_compact {
+                    theme::s_4()
+                } else if has_trailing {
                     theme::s_8()
                 } else {
                     theme::s_16()

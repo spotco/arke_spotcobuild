@@ -78,6 +78,10 @@ pub const MAX_SORT_KEYS: usize = 3;
 
 /// How to order a listing; ties always fall back to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "flat Copy sort descriptor combining direction and folder-placement flags"
+)]
 pub struct SortSpec {
     /// Primary sort column.
     pub column: SortColumn,
@@ -89,8 +93,10 @@ pub struct SortSpec {
     pub mixed: bool,
     /// Folders kept apart lead in both directions (#499). Off (default), they behave as in File
     /// Explorer: first when ascending, last when descending (by Type they lead either way).
-    /// Ignored when `mixed`.
+    /// Ignored when `mixed` or `files_first`.
     pub always_first: bool,
+    /// Files kept apart lead in both directions (folders trail). Ignored when `mixed`.
+    pub files_first: bool,
     /// Secondary and tertiary keys, compared in order when the ones before tie. Filled from the
     /// front: a `None` is never followed by a key. A fixed array keeps the spec `Copy` and the
     /// comparison free of allocation.
@@ -324,6 +330,7 @@ impl SortSpec {
             ascending,
             mixed,
             always_first: false,
+            files_first: false,
             then: [None; MAX_SORT_KEYS - 1],
             sections: None,
             group: None,
@@ -335,6 +342,13 @@ impl SortSpec {
     #[must_use]
     pub const fn with_always_first(mut self, always_first: bool) -> Self {
         self.always_first = always_first;
+        self
+    }
+
+    /// The same spec with files leading in both directions (`true`); see [`Self::files_first`].
+    #[must_use]
+    pub const fn with_files_first(mut self, files_first: bool) -> Self {
+        self.files_first = files_first;
         self
     }
 
@@ -394,7 +408,9 @@ impl SortSpec {
         } else {
             column.starts_ascending()
         };
-        Self::by(column, ascending, self.mixed).with_always_first(self.always_first)
+        Self::by(column, ascending, self.mixed)
+            .with_always_first(self.always_first)
+            .with_files_first(self.files_first)
     }
 
     /// Shift+click on a column header: a column already in the sort flips its direction; a new one
@@ -428,12 +444,16 @@ impl SortSpec {
         !self.mixed
     }
 
-    /// Whether the folder block comes before the files: always with [`Self::always_first`];
-    /// otherwise, like File Explorer, when ascending (and by Type, either way). Only the primary
-    /// key counts; Shift+click keys never move folders.
+    /// Whether the folder block comes before the files: never with [`Self::files_first`]; always
+    /// with [`Self::always_first`]; otherwise, like File Explorer, when ascending (and by Type,
+    /// either way). Only the primary key counts; Shift+click keys never move folders.
     #[must_use]
     pub const fn folders_lead(&self) -> bool {
-        self.always_first || self.ascending || matches!(self.column, SortColumn::Type)
+        if self.files_first {
+            false
+        } else {
+            self.always_first || self.ascending || matches!(self.column, SortColumn::Type)
+        }
     }
 
     /// Full comparison: folders as a block first (unless mixed with files; last when descending
@@ -2492,6 +2512,8 @@ mod tests {
             SortSpec::by(SortColumn::Size, false, false),
             SortSpec::by(SortColumn::Type, true, false),
             SortSpec::by(SortColumn::Modified, false, false).with_always_first(true),
+            SortSpec::by(SortColumn::Name, true, false).with_files_first(true),
+            SortSpec::by(SortColumn::Modified, false, false).with_files_first(true),
             SortSpec {
                 sections: Some(days),
                 ..SortSpec::by(SortColumn::Modified, false, false)
@@ -2532,5 +2554,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn files_first_puts_files_before_folders_in_both_directions() {
+        let entries = vec![
+            Entry::new("a-dir", EntryKind::Dir, 0, None, 0),
+            Entry::new("z-file.txt", EntryKind::File, 10, None, 0),
+            Entry::new("b-file.txt", EntryKind::File, 20, None, 0),
+            Entry::new("m-dir", EntryKind::Dir, 0, None, 0),
+        ];
+        let asc = SortSpec::by(SortColumn::Name, true, false).with_files_first(true);
+        assert!(!asc.folders_lead());
+        let mut sorted = entries.clone();
+        asc.sort(&mut sorted);
+        let names: Vec<_> = sorted.iter().map(|e| e.name.as_ref()).collect();
+        assert_eq!(names, ["b-file.txt", "z-file.txt", "a-dir", "m-dir"]);
+
+        let desc = asc.toggled(SortColumn::Name);
+        assert!(desc.files_first && !desc.ascending && !desc.folders_lead());
+        let mut sorted_desc = entries;
+        desc.sort(&mut sorted_desc);
+        let names_desc: Vec<_> = sorted_desc.iter().map(|e| e.name.as_ref()).collect();
+        assert_eq!(names_desc, ["z-file.txt", "b-file.txt", "m-dir", "a-dir"]);
+
+        let by_type = SortSpec::by(SortColumn::Type, true, false).with_files_first(true);
+        assert!(!by_type.folders_lead());
     }
 }

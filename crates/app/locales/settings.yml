@@ -4559,6 +4559,24 @@ settings.folders_always_first:
   uk: Завжди першими
   sk: Vždy na začiatku
   cs: Vždy první
+settings.folders_files_first:
+  en: "Files first"
+  zh-TW: "檔案優先"
+  zh-CN: "文件优先"
+  de: Dateien zuerst
+  es: Archivos primero
+  pt-BR: Arquivos primeiro
+  ja: ファイル優先
+  ru: "Сначала файлы"
+  fr: "Fichiers d’abord"
+  ko: "파일 먼저"
+  th: "ไฟล์ก่อน"
+  vi: Tệp trước
+  it: Prima i file
+  pl: Najpierw pliki
+  uk: Спочатку файли
+  sk: Najprv súbory
+  cs: Nejprve soubory
 settings.folders_mixed:
   en: "Mixed with files"
   zh-TW: "和檔案一起排"

@@ -269,7 +269,9 @@ actions!(
         FocusPathBar,
         FocusFilter,
         FocusPaneFilter,
+        ApplyPaneFilter,
         ToggleSubfolders,
+        CycleFolderSortOrder,
         FocusSearch,
         /// Ctrl+K: the search box, searching the whole computer.
         FocusComputerSearch,
@@ -392,6 +394,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("down", SelectNext, Some("PaneFilter")),
+        KeyBinding::new("shift-enter", ApplyPaneFilter, Some("PaneFilter")),
         KeyBinding::new("alt-up", GoUp, root),
         KeyBinding::new("alt-left", GoBack, root),
         KeyBinding::new("alt-right", GoForward, root),

@@ -358,6 +358,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::ToggleSubfolders
     ),
     command!(
+        "cycle_folder_order",
+        EXPLORER,
+        [],
+        crate::explorer::CycleFolderSortOrder
+    ),
+    command!(
         "focus_search",
         EXPLORER_PAGES,
         ["ctrl-shift-f"],

@@ -511,10 +511,10 @@ pub fn r_paper() -> Pixels {
 // --- The file list's insets (#448) ---
 
 /// Space between the paper's left edge (the sidebar or the split divider) and the list's rows,
-/// their highlight and the column header: about File Explorer's (15 px at standard spacing), so a
-/// marquee started beside the sidebar starts in empty space rather than on a file.
+/// their highlight and the column header: tight enough to match the path bar's small spacing
+/// while still leaving a thin empty strip beside the rows to start a marquee.
 pub fn list_inset() -> Pixels {
-    by_room(12., 16., 20.)
+    by_room(6., 8., 10.)
 }
 
 /// How far a list row's highlight (selection, hover, cursor ring, drop target) stays inside the

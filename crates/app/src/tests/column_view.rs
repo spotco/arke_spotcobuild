@@ -309,9 +309,9 @@ fn a_fitted_column_shows_its_names_whole(cx: &mut TestAppContext) {
     );
     let at = preview_edge(&view, cx);
     double_click(cx, at);
-    // The row's chrome: the list's left inset (#448) plus 112 px of right padding, gutter, row
+    // The row's chrome: the list's left inset (#448) plus 106 px of right padding, gutter, row
     // padding, icon and folder arrow.
-    let want = (crate::theme::list_inset() + px(112.) + text_w(name) + px(4.)).ceil();
+    let want = (crate::theme::list_inset() + px(106.) + text_w(name) + px(4.)).ceil();
     assert!(want > px(160.), "{want:?}");
     assert_eq!(
         crate::prefs::view_column_width(ViewColumn::Current),

@@ -14,9 +14,9 @@ use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px};
 /// Each density with the rows' left inset from the paper's edge and the highlight's inset at
 /// the top and bottom of its row.
 const DENSITIES: [(Density, f32, f32); 3] = [
-    (Density::Standard, 16., 2.),
-    (Density::Compact, 12., 1.),
-    (Density::Comfortable, 20., 2.),
+    (Density::Standard, 8., 2.),
+    (Density::Compact, 6., 1.),
+    (Density::Comfortable, 10., 2.),
 ];
 
 fn set_density(cx: &mut VisualTestContext, density: Density) {
@@ -114,7 +114,9 @@ fn the_left_inset_is_empty_space(cx: &mut TestAppContext) {
         let list = view.update(cx, |v, _| v.list_bounds_for_test());
         let row0 = drawn(cx, "row-0");
         let row = row0.size.height;
-        let beside = |r: f32| point(row0.left() - px(inset / 2.), row0.top() + row * (r + 0.5));
+        // Clear of the 4 px sidebar resize splitter on the paper's left edge.
+        let beside = |r: f32| point(row0.left() - px(1.5), row0.top() + row * (r + 0.5));
+        let _ = inset;
         assert!(
             beside(0.).x > list.left(),
             "{density:?}: inside the list {list:?}"

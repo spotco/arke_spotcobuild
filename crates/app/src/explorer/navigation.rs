@@ -340,7 +340,9 @@ impl Explorer {
             // Filter and search belong to the old folder, and so does a folder comparison. The
             // shelf's list gives way too, to a move the tab can't refuse.
             self.search.shelf = None;
-            self.clear_pane_filter(cx);
+            if !self.footer.keep_filter_on_nav {
+                self.clear_pane_filter(cx);
+            }
             self.set_subfolders_mode(false, cx);
             if !keeps_search {
                 self.reset_filter(cx);

@@ -50,7 +50,7 @@ pub(super) fn preview_drag_max() -> gpui::Pixels {
 }
 /// Details row padding: left and right (the last column keeps this much air before its divider).
 pub(super) fn row_pad_l() -> Pixels {
-    theme::s_12()
+    theme::s_6()
 }
 pub(super) fn row_pad_r() -> Pixels {
     theme::s_16()
@@ -70,7 +70,11 @@ pub(super) fn list_gutter() -> Pixels {
 /// what it was before the inset (#448): the inset took the place of 8 px once counted as a left
 /// margin the paper doesn't have.
 pub(super) fn row_chrome() -> Pixels {
-    paper_margin() + theme::list_inset() + theme::scaled_px(8. + 24. + 12. + 16. + 16. + 12.)
+    paper_margin()
+        + theme::list_inset()
+        + row_pad_l()
+        + row_pad_r()
+        + theme::scaled_px(8. + 24. + 16. + 12.)
 }
 /// What a pane's box loses before its rows: [`paper_margin()`], the list's left inset and right
 /// padding, and [`list_gutter()`].
@@ -1162,14 +1166,14 @@ mod tests {
             "{f:?}"
         );
         // Dragging stops where the preview would go below its minimum.
-        let i = columns(1400., Some(300.));
+        let i = columns(1400., Some(260.));
         assert_eq!(current_room(&i), px(1400. - 4. - 240.) - preview_min());
         // The parent may take room until the current column is down to its own width.
         assert_eq!(
             parent_room(&i),
             crate::theme::scaled_px(1400.)
                 - paper_margin()
-                - crate::theme::scaled_px(300.)
+                - crate::theme::scaled_px(260.)
                 - preview_min()
         );
         assert_eq!(

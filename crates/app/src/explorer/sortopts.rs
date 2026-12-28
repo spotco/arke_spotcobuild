@@ -63,9 +63,10 @@ use crate::theme;
 const SUBMENU_W: (f32, f32) = (190., 400.);
 
 /// Where folders can go, in the order Settings lists them.
-const FOLDER_ORDERS: [FolderOrder; 3] = [
+const FOLDER_ORDERS: [FolderOrder; 4] = [
     FolderOrder::First,
     FolderOrder::AlwaysFirst,
+    FolderOrder::FilesFirst,
     FolderOrder::Mixed,
 ];
 
@@ -74,6 +75,7 @@ fn folder_order_label(order: FolderOrder) -> Cow<'static, str> {
     match order {
         FolderOrder::First => t!("settings.folders_first"),
         FolderOrder::AlwaysFirst => t!("settings.folders_always_first"),
+        FolderOrder::FilesFirst => t!("settings.folders_files_first"),
         FolderOrder::Mixed => t!("settings.folders_mixed"),
     }
 }
@@ -83,12 +85,13 @@ fn folder_order_short(order: FolderOrder) -> Cow<'static, str> {
     match order {
         FolderOrder::First => t!("sort.folders_follow"),
         FolderOrder::AlwaysFirst => t!("settings.folders_always_first"),
+        FolderOrder::FilesFirst => t!("sort.folders_files_first"),
         FolderOrder::Mixed => t!("sort.folders_mixed"),
     }
 }
 
 /// Where folders can go, with their names as Settings gives them.
-pub(super) fn folder_orders() -> [(FolderOrder, Cow<'static, str>); 3] {
+pub(super) fn folder_orders() -> [(FolderOrder, Cow<'static, str>); 4] {
     FOLDER_ORDERS.map(|order| (order, folder_order_label(order)))
 }
 
@@ -97,6 +100,7 @@ const fn folder_order_key(order: FolderOrder) -> &'static str {
     match order {
         FolderOrder::First => "first",
         FolderOrder::AlwaysFirst => "always-first",
+        FolderOrder::FilesFirst => "files-first",
         FolderOrder::Mixed => "mixed",
     }
 }

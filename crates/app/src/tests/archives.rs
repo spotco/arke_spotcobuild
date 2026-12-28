@@ -1399,7 +1399,12 @@ fn the_status_row_counts_what_is_in_an_archive(cx: &mut TestAppContext) {
         world.archives.set_facts(root, facts_of(root));
         go(&view, cx, root);
         cx.update(|window, _| window.refresh());
-        click_drawn(cx, "status-row-info");
+        let row_pos = cx.debug_bounds("status-row").expect("status-row").center();
+        cx.simulate_mouse_down(row_pos, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(row_pos, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
         let deadline = Instant::now() + Duration::from_secs(20);
         while !status(cx).is_some_and(|text| text.contains(&total)) {
             assert!(Instant::now() < deadline, "no size: {:?}", status(cx));

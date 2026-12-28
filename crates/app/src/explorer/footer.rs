@@ -34,13 +34,14 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{
-    Explorer, FocusPaneFilter, IconSize, ToggleSubfolders, ViewColumns, ViewDetails, ViewIcons,
-    ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode, ViewPhotos,
-    same_folder,
+    ApplyPaneFilter, CycleFolderSortOrder, Explorer, FocusPaneFilter, IconSize, ToggleSubfolders,
+    ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall,
+    ViewList, ViewMode, ViewPhotos, same_folder,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize, MenuRow};
+use crate::components::{Button, ButtonVariant, MenuRow};
+use crate::settings::FolderOrder;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
 
@@ -55,7 +56,7 @@ fn pane_filter_w() -> Pixels {
 
 /// Narrower width of the bottom-left pane filter input in narrow or split panes.
 fn pane_filter_compact_w() -> Pixels {
-    theme::width_for_text(108.)
+    theme::width_for_text(96.)
 }
 
 /// Minimal width of the bottom-left pane filter input when active/focused in ultra-narrow panes.
@@ -228,6 +229,11 @@ struct CategoryCache {
 pub(crate) struct PaneFooter {
     pub(crate) filter_input: Entity<TextInput>,
     pub(crate) filter_text: String,
+    /// Last filter text explicitly applied to the folder (`Shift+Enter` / Apply button), so
+    /// reverting edits while focused restores it rather than clearing the applied filter.
+    pub(crate) applied_filter: String,
+    /// When `true`, navigating to another folder retains `filter_text` instead of resetting it.
+    pub(crate) keep_filter_on_nav: bool,
     placeholder_for: Option<(String, Option<usize>)>,
     pub(crate) subfolders_on: bool,
     pub(super) subfolders_service: SubfolderService,
@@ -254,6 +260,8 @@ impl PaneFooter {
         Self {
             filter_input,
             filter_text: String::new(),
+            applied_filter: String::new(),
+            keep_filter_on_nav: false,
             placeholder_for: None,
             subfolders_on: false,
             subfolders_service,
@@ -565,11 +573,13 @@ impl Explorer {
     /// Clears the bottom-left pane filter input and recomputes visible entries.
     pub(crate) fn clear_pane_filter(&mut self, cx: &mut Context<Self>) {
         let had = !self.footer.filter_text.is_empty()
+            || !self.footer.applied_filter.is_empty()
             || !self.footer.filter_input.read(cx).text().is_empty();
         if !had {
             return;
         }
         self.footer.filter_text.clear();
+        self.footer.applied_filter.clear();
         self.footer
             .filter_input
             .update(cx, |input, cx| input.set_text("", cx));
@@ -577,6 +587,99 @@ impl Explorer {
         self.ensure_filtered(cx);
         self.after_visibility_changed(None, false, cx);
         cx.notify();
+    }
+
+    /// Toggles whether navigating to another folder keeps or resets the bottom-left pane filter.
+    pub(crate) fn toggle_keep_filter_on_nav(&mut self, cx: &mut Context<Self>) {
+        self.footer.keep_filter_on_nav = !self.footer.keep_filter_on_nav;
+        cx.notify();
+    }
+
+    /// Commits the current pane filter to the folder and returns focus to the file list while
+    /// keeping the filter active (`Shift+Enter` or Apply button).
+    pub(crate) fn apply_pane_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.footer
+            .applied_filter
+            .clone_from(&self.footer.filter_text);
+        window.focus(&self.list_focus, cx);
+        cx.notify();
+    }
+
+    /// Action handler for `ApplyPaneFilter` (`Shift+Enter` inside `PaneFilter`).
+    pub(super) fn apply_pane_filter_action(
+        &mut self,
+        _: &ApplyPaneFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_pane_filter(window, cx);
+    }
+
+    /// Opens/activates the selected/cursor item (or first visible match) from the pane filter bar.
+    pub(crate) fn activate_pane_filter_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.similar_focused() {
+            self.toggle_similar(cx);
+            return;
+        }
+        let ix = self.cursor.unwrap_or(0);
+        if ix < self.list_len() {
+            let shortcut = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+            if self
+                .path_at(ix)
+                .is_some_and(|(path, is_dir)| is_dir || shortcut(&path))
+            {
+                window.focus(&self.list_focus, cx);
+            }
+            self.open_index(ix, cx);
+        }
+    }
+
+    /// Reverts uncommitted edits in the pane filter back to the last applied filter (or clears it
+    /// if none was applied) and returns keyboard focus to the file list.
+    pub(crate) fn revert_pane_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.footer.applied_filter.is_empty()
+            || self.footer.applied_filter == self.footer.filter_text
+        {
+            self.clear_pane_filter(cx);
+        } else {
+            let applied = self.footer.applied_filter.clone();
+            self.footer.filter_text.clone_from(&applied);
+            self.footer
+                .filter_input
+                .update(cx, |input, cx| input.set_text(applied, cx));
+            self.similar.unfocus();
+            self.ensure_filtered(cx);
+            self.after_visibility_changed(Some(window), false, cx);
+        }
+        window.focus(&self.list_focus, cx);
+        cx.notify();
+    }
+
+    /// Action handler for `CycleFolderSortOrder`.
+    pub(super) fn cycle_folder_sort_order_action(
+        &mut self,
+        _: &CycleFolderSortOrder,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search.mode || self.failed.is_some() {
+            return;
+        }
+        self.cycle_folder_sort_order(cx);
+    }
+
+    /// Cycles folder placement for this pane: Folders first -> Files first -> Mixed -> Folders first.
+    pub(crate) fn cycle_folder_sort_order(&mut self, cx: &mut Context<Self>) {
+        let next = match self.folder_order() {
+            FolderOrder::First | FolderOrder::AlwaysFirst => FolderOrder::FilesFirst,
+            FolderOrder::FilesFirst => FolderOrder::Mixed,
+            FolderOrder::Mixed => FolderOrder::AlwaysFirst,
+        };
+        self.pick_folder_order(next, cx);
     }
 
     /// Handles edits, Enter, and Escape from the bottom-left pane filter input.
@@ -600,30 +703,13 @@ impl Explorer {
                 }
             }
             InputEvent::Confirm => {
-                if self.similar_focused() {
-                    self.toggle_similar(cx);
-                    return;
-                }
-                let ix = self.cursor.unwrap_or(0);
-                if ix < self.list_len() {
-                    let shortcut =
-                        |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-                    if self
-                        .path_at(ix)
-                        .is_some_and(|(path, is_dir)| is_dir || shortcut(&path))
-                    {
-                        window.focus(&self.list_focus, cx);
-                    }
-                    self.open_index(ix, cx);
-                }
+                self.activate_pane_filter_selection(window, cx);
             }
             InputEvent::Cancel => {
                 if self.close_footer_view_menu(Some(window), cx) {
                     return;
                 }
-                self.clear_pane_filter(cx);
-                window.focus(&self.list_focus, cx);
-                cx.notify();
+                self.revert_pane_filter(window, cx);
             }
         }
     }
@@ -657,6 +743,11 @@ impl Explorer {
             .filter_input
             .update(cx, |input, cx| input.set_placeholder(text, cx));
         self.footer.placeholder_for = Some((locale.to_owned(), count));
+    }
+
+    /// Whether the pane paper is narrow enough to tighten footer gaps and hide the view label.
+    pub(super) fn footer_compact(&self) -> bool {
+        self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w()
     }
 
     /// Whether the pane paper is ultra-narrow (e.g., narrow window with sidebar open) and the
@@ -706,31 +797,12 @@ impl Explorer {
         };
         let (fill, line) = crate::components::search_field(focused, active);
 
-        let clear = (active && !collapsed).then(|| {
-            IconButton::new(
-                "pane-filter-clear",
-                Icon::Close,
-                t!("footer.clear_filter").into_owned(),
-            )
-            .size(IconButtonSize::Small)
-            .into_div()
-            .debug_selector(|| "pane-filter-clear".to_owned())
-            .tooltip(crate::workspace::tooltip(
-                t!("footer.clear_filter").into_owned(),
-            ))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.clear_pane_filter(cx);
-                window.focus(&this.list_focus, cx);
-            }))
-        });
-
         let filter_box = div()
             .id("pane-filter-box")
             .debug_selector(|| "pane-filter-box".to_owned())
             .key_context("PaneFilter")
             .on_action(cx.listener(Self::filter_to_list))
+            .on_action(cx.listener(Self::apply_pane_filter_action))
             .w(box_w)
             .h(theme::s_20())
             .when(collapsed, gpui::Styled::justify_center)
@@ -783,10 +855,112 @@ impl Explorer {
                         .overflow_hidden()
                         .child(self.footer.filter_input.clone()),
                 )
-            })
-            .children(clear);
+            });
 
         let subfolders_item = self.render_subfolders_item(cx);
+        let show_filter_actions = active && !collapsed;
+        let show_edit_actions = show_filter_actions && focused && !ultra_compact;
+
+        let pin_item = (show_filter_actions && !ultra_compact).then(|| {
+            let pinned = self.footer.keep_filter_on_nav;
+            let tip = if pinned {
+                t!("footer.filter_retain")
+            } else {
+                t!("footer.filter_reset")
+            }
+            .into_owned();
+            let weak = cx.entity().downgrade();
+            Self::render_filter_action_item(
+                "footer-filter-pin",
+                if pinned { Icon::Pin } else { Icon::PinOff },
+                pinned,
+                Some(pinned),
+                tip,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_keep_filter_on_nav(cx);
+                }),
+                move |_, cx| {
+                    let _ = weak.update(cx, Self::toggle_keep_filter_on_nav);
+                },
+            )
+        });
+
+        let apply_item = show_edit_actions.then(|| {
+            let tip = t!("footer.filter_apply").into_owned();
+            let weak = cx.entity().downgrade();
+            Self::render_filter_action_item(
+                "footer-filter-apply",
+                Icon::Check,
+                false,
+                None,
+                tip,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.apply_pane_filter(window, cx);
+                }),
+                move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.apply_pane_filter(window, cx));
+                },
+            )
+        });
+
+        let activate_item = show_edit_actions.then(|| {
+            let tip = t!("footer.filter_activate").into_owned();
+            let weak = cx.entity().downgrade();
+            Self::render_filter_action_item(
+                "footer-filter-activate",
+                Icon::Return,
+                false,
+                None,
+                tip,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.activate_pane_filter_selection(window, cx);
+                }),
+                move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.activate_pane_filter_selection(window, cx);
+                    });
+                },
+            )
+        });
+
+        let clear_item = show_filter_actions.then(|| {
+            let tip = if focused {
+                t!("footer.filter_revert")
+            } else {
+                t!("footer.clear_filter")
+            }
+            .into_owned();
+            let weak = cx.entity().downgrade();
+            Self::render_filter_action_item(
+                "pane-filter-clear",
+                Icon::Close,
+                false,
+                None,
+                tip,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if focused {
+                        this.revert_pane_filter(window, cx);
+                    } else {
+                        this.clear_pane_filter(cx);
+                        window.focus(&this.list_focus, cx);
+                    }
+                }),
+                move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if focused {
+                            this.revert_pane_filter(window, cx);
+                        } else {
+                            this.clear_pane_filter(cx);
+                            window.focus(&this.list_focus, cx);
+                        }
+                    });
+                },
+            )
+        });
 
         Some(
             div()
@@ -798,8 +972,63 @@ impl Explorer {
                 .gap(theme::s_2())
                 .child(filter_box)
                 .child(subfolders_item)
+                .children(pin_item)
+                .children(apply_item)
+                .children(activate_item)
+                .children(clear_item)
                 .into_any_element(),
         )
+    }
+
+    /// Renders a compact icon-only action control in the bottom-left pane filter action bar.
+    fn render_filter_action_item(
+        id: &'static str,
+        icon: Icon,
+        accent: bool,
+        toggled: Option<bool>,
+        tip: String,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let mut el = div()
+            .id(id)
+            .debug_selector(|| id.to_owned())
+            .a11y(gpui::Role::Button, tip.clone())
+            .a11y_on_click(on_a11y_click)
+            .h(theme::s_20())
+            .w(theme::s_20())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .when(accent, |d| {
+                d.bg(theme::signal())
+                    .hover(|s| s.bg(theme::accent_hover()))
+                    .active(|s| s.bg(theme::accent_pressed()))
+            })
+            .when(!accent, |d| {
+                d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
+            })
+            .tooltip(crate::workspace::tooltip(tip))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(on_click)
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(theme::icon_sm())
+                    .flex_none()
+                    .text_color(if accent {
+                        theme::on_signal()
+                    } else {
+                        theme::text_muted()
+                    }),
+            );
+        if let Some(state) = toggled {
+            el = el.aria_toggled(crate::a11y::toggled(state));
+        }
+        el.into_any_element()
     }
 
     /// Renders the Toggle Subfolders control beside the bottom-left pane filter box.
@@ -814,6 +1043,7 @@ impl Explorer {
             crate::commands::with_key(t!("cmd.toggle_subfolders"), "toggle_subfolders", cx);
         let sub_tip = format!("{state_tip}\n{cmd_tip}");
         let key_hint = crate::commands::key_now("toggle_subfolders", cx);
+        let ultra_compact = self.footer_ultra_compact();
         let weak = cx.entity().downgrade();
         div()
             .id("footer-toggle-subfolders")
@@ -828,7 +1058,11 @@ impl Explorer {
                 let _ = weak.update(cx, Self::toggle_subfolders);
             })
             .h(theme::s_20())
-            .w(theme::s_24())
+            .w(if ultra_compact {
+                theme::s_20()
+            } else {
+                theme::s_24()
+            })
             .flex_none()
             .flex()
             .items_center()
@@ -896,6 +1130,17 @@ impl Explorer {
             return None;
         }
         let entries = self.base_view()?;
+        let folders = entries.iter().filter(|e| e.is_dir_like()).count();
+        Some((folders, entries.len() - folders))
+    }
+
+    /// Total unfiltered `(folder_count, file_count)` in the current folder source listing (root
+    /// directory or flattened subfolders) before applying text/facet or category filters.
+    pub(crate) fn category_totals(&self) -> Option<(usize, usize)> {
+        if self.search.mode || self.failed.is_some() || self.show_loading {
+            return None;
+        }
+        let entries = self.source_entries()?;
         let folders = entries.iter().filter(|e| e.is_dir_like()).count();
         Some((folders, entries.len() - folders))
     }
@@ -1171,8 +1416,12 @@ impl Explorer {
             return None;
         }
         let counts = self.category_counts();
+        let totals = (!self.search.mode && self.is_filtering())
+            .then(|| self.category_totals())
+            .flatten();
         let compact =
             self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w();
+        let folder_order_item = (!self.search.mode).then(|| self.render_folder_order_item(cx));
         let view_trigger =
             (!self.search.mode).then(|| self.render_view_trigger(compact, window, cx));
         if counts.is_none() && view_trigger.is_none() {
@@ -1181,7 +1430,12 @@ impl Explorer {
 
         let folders_item = counts.map(|(folders, _)| {
             let active = self.footer.show_folders;
-            let count_text = format_count(folders);
+            let count_text = match totals {
+                Some((total_folders, _)) => {
+                    format!("{}/{}", format_count(folders), format_count(total_folders))
+                }
+                None => format_count(folders),
+            };
             let tip = if active {
                 t!("footer.folders_shown", count = count_text)
             } else {
@@ -1191,7 +1445,11 @@ impl Explorer {
             let weak = cx.entity().downgrade();
             Self::render_category_item(
                 "footer-toggle-folders",
-                Icon::Folder,
+                if active {
+                    Icon::FolderFilled
+                } else {
+                    Icon::FolderOutline
+                },
                 count_text,
                 active,
                 tip,
@@ -1204,7 +1462,12 @@ impl Explorer {
 
         let files_item = counts.map(|(_, files)| {
             let active = self.footer.show_files;
-            let count_text = format_count(files);
+            let count_text = match totals {
+                Some((_, total_files)) => {
+                    format!("{}/{}", format_count(files), format_count(total_files))
+                }
+                None => format_count(files),
+            };
             let tip = if active {
                 t!("footer.files_shown", count = count_text)
             } else {
@@ -1214,7 +1477,11 @@ impl Explorer {
             let weak = cx.entity().downgrade();
             Self::render_category_item(
                 "footer-toggle-files",
-                Icon::PageLine,
+                if active {
+                    Icon::FileFilled
+                } else {
+                    Icon::FileOutline
+                },
                 count_text,
                 active,
                 tip,
@@ -1235,9 +1502,66 @@ impl Explorer {
                 .gap(theme::s_2())
                 .children(folders_item)
                 .children(files_item)
+                .children(folder_order_item)
                 .children(view_trigger)
                 .into_any_element(),
         )
+    }
+
+    /// Renders the 3-way folder sort order cycle control (Folders first / Files first / Mixed)
+    /// between the folder/file counts and the view-mode trigger.
+    fn render_folder_order_item(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (icon, state_tip) = match self.folder_order() {
+            FolderOrder::First | FolderOrder::AlwaysFirst => {
+                (Icon::FoldersFirst, t!("footer.sort_folders_first"))
+            }
+            FolderOrder::FilesFirst => (Icon::FilesFirst, t!("footer.sort_files_first")),
+            FolderOrder::Mixed => (Icon::FoldersMixed, t!("footer.sort_folders_mixed")),
+        };
+        let cmd_tip =
+            crate::commands::with_key(t!("cmd.cycle_folder_order"), "cycle_folder_order", cx);
+        let tip = format!("{state_tip}\n{cmd_tip}");
+        let key_hint = crate::commands::key_now("cycle_folder_order", cx);
+        let ultra_compact = self.footer_ultra_compact();
+        let weak = cx.entity().downgrade();
+        div()
+            .id("footer-folder-order")
+            .debug_selector(|| "footer-folder-order".to_owned())
+            .a11y(gpui::Role::Button, tip.clone())
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
+            .a11y_on_click(move |_, cx| {
+                let _ = weak.update(cx, Self::cycle_folder_sort_order);
+            })
+            .h(theme::s_20())
+            .w(if ultra_compact {
+                theme::s_20()
+            } else {
+                theme::s_24()
+            })
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .bg(theme::wash())
+            .hover(|s| s.bg(theme::wash_strong()))
+            .tooltip(crate::workspace::tooltip(tip))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.cycle_folder_sort_order(cx);
+            }))
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(theme::icon_sm())
+                    .flex_none()
+                    .text_color(theme::text_muted()),
+            )
+            .into_any_element()
     }
 
     fn render_category_item(

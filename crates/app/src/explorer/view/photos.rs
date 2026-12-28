@@ -639,7 +639,7 @@ impl Explorer {
             .flex()
             .items_center()
             .gap(theme::s_8())
-            .pl(theme::list_inset() - theme::s_8())
+            .pl((theme::list_inset() - theme::s_8()).max(px(0.)))
             .pr(theme::list_inset())
             // Presses here aren't on the wall: no marquee, the selection stays.
             .on_mouse_down(
@@ -942,7 +942,7 @@ fn photo_sort_hint_bar(cx: &mut Context<Explorer>) -> AnyElement {
         .flex_none()
         .flex()
         .items_center()
-        .pl(theme::list_inset() - theme::s_8())
+        .pl((theme::list_inset() - theme::s_8()).max(px(0.)))
         .pr(theme::list_inset())
         .child(button)
         .into_any_element()

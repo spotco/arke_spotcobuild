@@ -325,15 +325,19 @@ fn footer_controls_fit_cleanly_in_narrow_window(cx: &mut TestAppContext) {
     let row = bounds(cx, "status-row");
     let list = bounds(cx, "file-list");
     let controls = bounds(cx, "pane-footer-controls");
-    let info = bounds(cx, "status-row-info");
+    let filter = bounds(cx, "pane-filter-group");
     assert!(list.bottom() <= row.top() + px(0.5), "never covers rows");
     assert!(
         row.size.height <= crate::theme::s_24() + px(1.),
         "status row stays thin: {row:?}"
     );
     assert!(
-        controls.right() <= row.right() + px(1.) && controls.left() >= info.right() - px(1.),
-        "controls fit inside row clear of item count: info={info:?}, controls={controls:?}, row={row:?}"
+        cx.debug_bounds("footer-folder-order").is_some(),
+        "folder sort order cycle control is drawn"
+    );
+    assert!(
+        controls.right() <= row.right() + px(1.) && controls.left() >= filter.right() - px(1.),
+        "controls fit inside row clear of pane filter: filter={filter:?}, controls={controls:?}, row={row:?}"
     );
 }
 

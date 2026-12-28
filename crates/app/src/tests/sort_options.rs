@@ -220,6 +220,7 @@ fn the_background_menu_sorts_the_list(cx: &mut TestAppContext) {
                 "—".to_owned(),
                 t!("settings.folders_first").into_owned(),
                 t!("settings.folders_always_first").into_owned(),
+                t!("settings.folders_files_first").into_owned(),
                 t!("settings.folders_mixed").into_owned(),
                 "—".to_owned(),
                 format!("{} ›", t!("menu.group_by")),

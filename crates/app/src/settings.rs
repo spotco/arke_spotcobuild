@@ -947,6 +947,8 @@ pub(crate) enum FolderOrder {
     First,
     /// Always first: on top in both directions (#499).
     AlwaysFirst,
+    /// Files first, then folders, in both directions.
+    FilesFirst,
     /// Mixed with files.
     Mixed,
 }
@@ -956,6 +958,7 @@ impl FolderOrder {
     pub(crate) const fn apply(self, mut spec: SortSpec) -> SortSpec {
         spec.mixed = matches!(self, Self::Mixed);
         spec.always_first = matches!(self, Self::AlwaysFirst);
+        spec.files_first = matches!(self, Self::FilesFirst);
         spec
     }
 
@@ -963,6 +966,8 @@ impl FolderOrder {
     pub(crate) const fn of(spec: &SortSpec) -> Self {
         if spec.mixed {
             Self::Mixed
+        } else if spec.files_first {
+            Self::FilesFirst
         } else if spec.always_first {
             Self::AlwaysFirst
         } else {
@@ -1705,12 +1710,11 @@ const NET_PLACES_REMOVED_MAX: usize = 100;
 impl Settings {
     /// Default sort from settings.
     pub(crate) fn default_sort(&self) -> SortSpec {
-        SortSpec::by(
+        self.folders.apply(SortSpec::by(
             self.sort_by.column(),
             !self.sort_descending,
-            self.folders == FolderOrder::Mixed,
-        )
-        .with_always_first(self.folders == FolderOrder::AlwaysFirst)
+            false,
+        ))
     }
 
     /// The grouping of a folder that has none of its own (#1748, #1749). Off, the column is
@@ -3518,6 +3522,11 @@ mod tests {
             }
             .folders_lead()
         );
+        let files_first = load(br#"{"folders": "files_first"}"#);
+        assert_eq!(files_first.folders, FolderOrder::FilesFirst);
+        let spec = files_first.default_sort();
+        assert!(!spec.mixed && !spec.always_first && spec.files_first);
+        assert!(!spec.folders_lead());
         let mixed = load(br#"{"folders": "mixed"}"#);
         assert!(mixed.default_sort().mixed);
         assert_eq!(

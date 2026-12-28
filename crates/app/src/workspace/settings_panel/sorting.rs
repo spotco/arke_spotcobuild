@@ -234,14 +234,16 @@ pub(super) fn sort_direction(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
-/// The "Folders" dropdown's options (#499): before files (File Explorer), always first, mixed.
-pub(super) fn folder_order_options() -> [(FolderOrder, Cow<'static, str>); 3] {
+/// The "Folders" dropdown's options (#499): before files (File Explorer), always first, files
+/// first, mixed.
+pub(super) fn folder_order_options() -> [(FolderOrder, Cow<'static, str>); 4] {
     [
         (FolderOrder::First, t!("settings.folders_first")),
         (
             FolderOrder::AlwaysFirst,
             t!("settings.folders_always_first"),
         ),
+        (FolderOrder::FilesFirst, t!("settings.folders_files_first")),
         (FolderOrder::Mixed, t!("settings.folders_mixed")),
     ]
 }
@@ -718,6 +720,7 @@ mod folder_order_tests {
             [
                 FolderOrder::First,
                 FolderOrder::AlwaysFirst,
+                FolderOrder::FilesFirst,
                 FolderOrder::Mixed
             ]
         );
@@ -725,7 +728,7 @@ mod folder_order_tests {
         assert!(labels.iter().all(|l| !l.is_empty()));
         labels.sort();
         labels.dedup();
-        assert_eq!(labels.len(), 3, "three different labels");
+        assert_eq!(labels.len(), 4, "four different labels");
     }
 }
 

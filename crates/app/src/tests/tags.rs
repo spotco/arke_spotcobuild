@@ -737,7 +737,7 @@ fn the_status_rows_menu_turns_tags_off_and_on(cx: &mut TestAppContext) {
     put(cx, work, &["a.txt"]);
     let press = |cx: &mut VisualTestContext| {
         let row = cx.debug_bounds("status-row").expect("the status row");
-        let at = point(row.left() + px(40.), row.center().y);
+        let at = row.center();
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
@@ -745,7 +745,10 @@ fn the_status_rows_menu_turns_tags_off_and_on(cx: &mut TestAppContext) {
     press(cx);
     assert_eq!(
         menu_labels(&view, cx),
-        Some(vec![t!("tag.turn_off").into_owned()])
+        Some(vec![
+            t!("tag.turn_off").into_owned(),
+            t!("info.size_show").into_owned()
+        ])
     );
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
@@ -756,7 +759,10 @@ fn the_status_rows_menu_turns_tags_off_and_on(cx: &mut TestAppContext) {
     press(cx);
     assert_eq!(
         menu_labels(&view, cx),
-        Some(vec![t!("tag.turn_on").into_owned()])
+        Some(vec![
+            t!("tag.turn_on").into_owned(),
+            t!("info.size_show").into_owned()
+        ])
     );
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();

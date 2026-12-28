@@ -512,17 +512,27 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let row = if crate::tags::on(cx) {
+        let mut rows = Vec::with_capacity(2);
+        let tags_row = if crate::tags::on(cx) {
             let label = lab("tags_off", t!("tag.turn_off"));
             item(label, None, MenuCommand::TurnTags(false))
         } else {
             let label = lab("tags_on", t!("tag.turn_on"));
             item(label, None, MenuCommand::TurnTags(true))
         };
+        rows.push(tags_row);
+        if self.status_total_available() {
+            let size_label = if self.status_total_shown() {
+                lab("size_hide", t!("info.size_hide"))
+            } else {
+                lab("size_show", t!("info.size_show"))
+            };
+            rows.push(item(size_label, None, MenuCommand::ToggleStatusTotal));
+        }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.release_shell_menu();
-        let menu = ContextMenu::new(position, vec![row], focus, Vec::new(), Some(&**cx));
+        let menu = ContextMenu::new(position, rows, focus, Vec::new(), Some(&**cx));
         self.show_menu(menu, window, cx);
     }
 

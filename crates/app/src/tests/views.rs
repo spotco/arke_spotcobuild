@@ -1802,7 +1802,7 @@ fn the_icon_grid_has_equal_margins_and_clicks_still_hit_tiles(cx: &mut TestAppCo
             let inset = (tile_w - start_tile.size.width) / 2.;
             if gap < (tile_w / 4.).floor() {
                 assert!(
-                    right <= crate::theme::list_inset() + inset + px(cols as f32),
+                    right <= crate::theme::list_inset().max(px(12.)) + inset + px(cols as f32),
                     "{width} px, {keys}: {cols} columns, gap {gap:?}, right margin {right:?}, \
                      tile {tile_w:?}, picture {:?}",
                     start_tile.size.width
@@ -1835,9 +1835,10 @@ fn the_icon_grid_has_equal_margins_and_clicks_still_hit_tiles(cx: &mut TestAppCo
 #[test]
 fn the_icon_grid_spreads_its_spare_room_between_columns() {
     use crate::explorer::grid_columns;
-    assert_eq!(crate::theme::list_inset(), px(16.), "standard spacing");
-    // The ARM measurement: 8 large tiles in 1030 px. Before, 39 px went to each side.
-    assert_eq!(grid_columns(px(1030.), px(116.)), (8, px(16.), px(10.)));
+    assert_eq!(crate::theme::list_inset(), px(8.), "standard spacing");
+    // The ARM measurement: 8 large tiles in 1030 px. Spare room goes between columns, keeping the
+    // scrollbar gutter on each side.
+    assert_eq!(grid_columns(px(1030.), px(116.)), (8, px(12.), px(11.)));
     // Just room for 4: still 4 columns (the inset never costs one), on the scrollbar's width.
     assert_eq!(grid_columns(px(24. + 4. * 116. + 1.), px(116.)).0, 4);
     // Exactly full: no gap, the scrollbar's width each side.
@@ -1845,11 +1846,10 @@ fn the_icon_grid_spreads_its_spare_room_between_columns() {
         grid_columns(px(24. + 3. * 100.), px(100.)),
         (3, px(12.), px(0.))
     );
-    // Two columns nearly a third wide over: the inset, a quarter tile between them, the rest to
-    // the sides.
+    // Two columns nearly a third wide over: a quarter tile between them, the rest to the sides.
     assert_eq!(
         grid_columns(px(24. + 298.), px(100.)),
-        (2, px(16. + 32.), px(25.))
+        (2, px(12. + 36.), px(25.))
     );
     // One column: centered.
     assert_eq!(

@@ -3419,6 +3419,24 @@ cmd.toggle_subfolders:
   uk: Перемкнути вкладені папки
   sk: Prepnúť podpriečinky
   cs: Přepnout podsložky
+cmd.cycle_folder_order:
+  en: Cycle folders sort order
+  zh-TW: 切換資料夾排序方式
+  zh-CN: 切换文件夹排序方式
+  de: Ordner-Sortierreihenfolge wechseln
+  es: Alternar orden de carpetas
+  pt-BR: Alternar ordem das pastas
+  ja: フォルダーの並び順を切り替え
+  ru: "Переключить порядок папок"
+  fr: "Changer l’ordre des dossiers"
+  ko: "폴더 정렬 순서 전환"
+  th: "สลับลำดับการเรียงโฟลเดอร์"
+  vi: Đổi thứ tự sắp xếp thư mục
+  it: Cambia ordine delle cartelle
+  pl: Przełącz kolejność folderów
+  uk: Перемкнути порядок папок
+  sk: Prepnúť poradie priečinkov
+  cs: Přepnout pořadí složek
 cmd.focus_search:
   en: Search subfolders
   zh-TW: 搜尋子資料夾

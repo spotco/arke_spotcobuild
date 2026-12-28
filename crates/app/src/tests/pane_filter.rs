@@ -530,3 +530,188 @@ fn visibility_invariant_and_system_interactions_stay_consistent(cx: &mut TestApp
     assert!(!view.read_with(cx, |v, _| v.pane_filter_active()));
     assert_eq!(visible_names(cx, &view).len(), 5);
 }
+
+/// Bottom-right folder/file counts show `<matched>/<total>` when filtering is active, and
+/// `footer-folder-order` cycles Folders first -> Files first -> Mixed -> Folders first.
+#[gpui::test]
+fn filtered_ratio_counts_and_folder_sort_order_cycle_work_in_footer(cx: &mut TestAppContext) {
+    use crate::explorer::CycleFolderSortOrder;
+    use crate::settings::FolderOrder;
+
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    screen::connect(cx);
+
+    let a11y_label_containing = |cx: &mut VisualTestContext, needle: &str| -> Option<String> {
+        screen::Screen::read(cx)
+            .in_order()
+            .into_iter()
+            .find(|n| n.label().contains(needle))
+            .map(|n| n.label().to_owned())
+    };
+
+    // Unfiltered: plain counts `2` folders, `3` files.
+    assert!(a11y_label_containing(cx, "Showing 2 folders").is_some());
+    assert!(a11y_label_containing(cx, "Showing 3 files").is_some());
+
+    // Apply pane filter "alpha": ratios show `1/2` folders and `1/3` files.
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert!(
+        a11y_label_containing(cx, "Showing 1/2 folders").is_some(),
+        "folder count shows matched/total ratio when filtered"
+    );
+    assert!(
+        a11y_label_containing(cx, "Showing 1/3 files").is_some(),
+        "file count shows matched/total ratio when filtered"
+    );
+
+    // Turning folder toggle OFF while filtered keeps the `1/2` ratio intact.
+    click_sel(cx, "footer-toggle-folders");
+    assert!(a11y_label_containing(cx, "Hiding 1/2 folders").is_some());
+    assert!(a11y_label_containing(cx, "Showing 1/3 files").is_some());
+    click_sel(cx, "footer-toggle-folders");
+
+    // Clear filter -> back to plain counts.
+    click_sel(cx, "pane-filter-clear");
+    assert!(a11y_label_containing(cx, "Showing 2 folders").is_some());
+    assert!(a11y_label_containing(cx, "Showing 3 files").is_some());
+
+    // Folder sort order cycle button sits between files toggle and view-mode trigger.
+    let files_btn = bounds(cx, "footer-toggle-files");
+    let order_btn = bounds(cx, "footer-folder-order");
+    let view_btn = bounds(cx, "footer-view-mode");
+    assert!(order_btn.left() >= files_btn.right() - px(1.));
+    assert!(order_btn.right() <= view_btn.left() + px(1.));
+
+    // Initial: Folders first (`alpha_dir`, `log`, `alpha.txt`, `beta.txt`, `gamma.rs`).
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha_dir", "log", "alpha.txt", "beta.txt", "gamma.rs"]
+    );
+    assert!(a11y_label_containing(cx, "Folders first, then files.").is_some());
+
+    // Click 1 -> Files first (`alpha.txt`, `beta.txt`, `gamma.rs`, `alpha_dir`, `log`).
+    click_sel(cx, "footer-folder-order");
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::FilesFirst
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha.txt", "beta.txt", "gamma.rs", "alpha_dir", "log"]
+    );
+    assert!(a11y_label_containing(cx, "Files first, then folders.").is_some());
+
+    // Click 2 -> Mixed (`alpha.txt`, `alpha_dir`, `beta.txt`, `gamma.rs`, `log`).
+    click_sel(cx, "footer-folder-order");
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::Mixed
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha.txt", "alpha_dir", "beta.txt", "gamma.rs", "log"]
+    );
+    assert!(a11y_label_containing(cx, "Files and folders mixed.").is_some());
+
+    // Command action cycles back to Folders first (AlwaysFirst).
+    cx.dispatch_action(CycleFolderSortOrder);
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::AlwaysFirst
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha_dir", "log", "alpha.txt", "beta.txt", "gamma.rs"]
+    );
+}
+
+/// Bottom-left filter action bar buttons:
+/// - Pin (`footer-filter-pin`) toggles resetting vs retaining the filter across folder navigation.
+/// - Apply (`footer-filter-apply` / `Shift+Enter`) commits the filter and returns focus to the
+///   list; editing again + Escape/Revert restores the applied filter; clicking Remove while
+///   unfocused clears it completely.
+/// - Activate (`footer-filter-activate`) opens the selected/cursor item (e.g. navigates into a
+///   matched folder).
+#[gpui::test]
+fn filter_bar_pin_apply_revert_and_activate_buttons_match_parity(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    let list_focus = view.read_with(cx, gpui::Focusable::focus_handle);
+
+    // Initially empty: only filter box + Toggle Subfolders are shown; action buttons are hidden.
+    assert!(cx.debug_bounds("footer-filter-pin").is_none());
+    assert!(cx.debug_bounds("footer-filter-apply").is_none());
+    assert!(cx.debug_bounds("footer-filter-activate").is_none());
+    assert!(cx.debug_bounds("pane-filter-clear").is_none());
+
+    // Focus filter and type "alpha": all 4 filter action buttons appear.
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-filter-pin").is_some());
+    assert!(cx.debug_bounds("footer-filter-apply").is_some());
+    assert!(cx.debug_bounds("footer-filter-activate").is_some());
+    assert!(cx.debug_bounds("pane-filter-clear").is_some());
+
+    // Click Apply (`✓`): filter stays active ("alpha"), focus moves to list, edit-only buttons
+    // (`✓` and `↵`) hide while pin and remove (`×`) stay visible.
+    click_sel(cx, "footer-filter-apply");
+    assert!(cx.update(|window, _| list_focus.is_focused(window)));
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+    assert!(cx.debug_bounds("footer-filter-apply").is_none());
+    assert!(cx.debug_bounds("footer-filter-activate").is_none());
+    assert!(cx.debug_bounds("footer-filter-pin").is_some());
+    assert!(cx.debug_bounds("pane-filter-clear").is_some());
+
+    // Focus filter again, edit to "alpha.txt", then click Revert (`×` while focused) -> reverts
+    // back to the applied filter "alpha" and returns focus to the list.
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input(".txt");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha.txt"]);
+    click_sel(cx, "pane-filter-clear");
+    assert!(cx.update(|window, _| list_focus.is_focused(window)));
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+
+    // Click Remove (`×` while unfocused) -> clears the applied filter completely.
+    click_sel(cx, "pane-filter-clear");
+    assert_eq!(visible_names(cx, &view).len(), 5);
+    assert!(cx.debug_bounds("footer-filter-pin").is_none());
+
+    // Pin ON (`footer-filter-pin`): filter "only" is retained when navigating to `OTHER`.
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("only");
+    settle(cx);
+    click_sel(cx, "footer-filter-pin");
+    assert!(view.read_with(cx, |v, _| v.footer.keep_filter_on_nav));
+
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "navigated with retained filter", loaded(OTHER));
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.footer.filter_text.clone()),
+        "only"
+    );
+    assert_eq!(visible_names(cx, &view), ["only_dir", "only_file.txt"]);
+
+    // Turn pin OFF, filter to "only_dir", and click Activate (`↵`) -> opens `only_dir` and resets
+    // the filter on folder change!
+    click_sel(cx, "footer-filter-pin");
+    assert!(!view.read_with(cx, |v, _| v.footer.keep_filter_on_nav));
+    click_sel(cx, "pane-filter-clear");
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("only_dir");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["only_dir"]);
+    click_sel(cx, "footer-filter-activate");
+    let target = Path::new(OTHER).join("only_dir");
+    let target_str = target.to_string_lossy().into_owned();
+    wait_until(cx, &view, "activated matched folder", loaded(&target_str));
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["inside_other.txt"]);
+    assert!(!view.read_with(cx, |v, _| v.pane_filter_active()));
+}

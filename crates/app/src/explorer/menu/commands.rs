@@ -437,6 +437,7 @@ impl Explorer {
             C::Custom(key) => self.run_custom(key, &targets, cx),
             // Disabled rows like "Loading..."; never executed.
             C::TurnTags(on) => self.turn_tags(on, cx),
+            C::ToggleStatusTotal => self.toggle_status_total(cx),
             C::DropCancel
             | C::MoreOptions
             | C::PinPending(_)

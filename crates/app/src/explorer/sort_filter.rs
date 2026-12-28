@@ -94,6 +94,7 @@ pub(super) fn sectioned_sort(
         // Their group goes first, as when the list is grouped by another column than the sort's.
         spec.mixed = false;
         spec.always_first = true;
+        spec.files_first = false;
     }
     if let Some(column) = grouping.by.filter(|c| *c != sort.column) {
         spec.group = Some(GroupKey {

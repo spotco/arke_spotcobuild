@@ -334,6 +334,7 @@ pub(crate) enum MenuCommand {
     MakeTag,
     /// The status row's menu: tags on or off.
     TurnTags(bool),
+    ToggleStatusTotal,
     /// Split view, from the pane row's "⋯": synchronized browsing on or off.
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
