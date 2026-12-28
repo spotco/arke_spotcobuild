@@ -2188,3 +2188,126 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
     settle(cx);
     assert!(!theme::sidebar_collapsed());
 }
+
+/// Regression (Critical #1): "Paste" from the pane hamburger menu must paste into the current
+/// folder (matching Ctrl+V), NOT silently paste into a selected subfolder.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn hamburger_paste_pastes_into_current_folder_not_selected_subfolder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\src", vec![file("clip.txt", 4)]);
+    fs.insert_dir(r"C:\work", vec![dir("sub"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\work\sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.clipboard.lock() = Some((
+        crate::shell::ClipboardFiles {
+            paths: vec![PathBuf::from(r"C:\src\clip.txt")],
+            cut: false,
+        },
+        1,
+    ));
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    settle(cx);
+
+    // Select subfolder `sub` (row 0), open hamburger menu, and invoke Paste.
+    let row0 = bounds(cx, "row-0").center();
+    cx.simulate_click(row0, Modifiers::none());
+    settle(cx);
+    let menu_btn = bounds(cx, "pane-menu").center();
+    cx.simulate_click(menu_btn, Modifiers::none());
+    settle(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.run_menu_command(crate::explorer::MenuCommand::Paste, window, cx);
+    });
+    wait_shell("paste op recorded", || !shell.ops().is_empty());
+
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\src\clip.txt")],
+            dest: PathBuf::from(r"C:\work"),
+        }],
+        "hamburger Paste must target current folder C:\\work, not selected subfolder C:\\work\\sub"
+    );
+}
+
+/// Regression (Critical #2): clicking the hamburger menu button on an inactive split pane must
+/// activate that pane so Workspace active pane and keyboard focus stay in sync.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn hamburger_click_on_inactive_split_pane_activates_pane(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\left", vec![file("l.txt", 1)]);
+    fs.insert_dir(r"C:\right", vec![file("r.txt", 1)]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), r"C:\left");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load left", loaded(r"C:\left"));
+    cx.simulate_resize(size(px(1400.), px(700.)));
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\right"), NavKind::New, cx);
+    });
+    wait_until(cx, &right, "load right", loaded(r"C:\right"));
+
+    // Focus the left pane so the right pane is inactive.
+    let left_pt = gpui::point(px(350.), px(350.));
+    cx.simulate_click(left_pt, Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_view().entity_id()),
+        left.entity_id(),
+        "left pane starts active"
+    );
+
+    // Click the right pane's hamburger button (`debug_bounds("pane-menu")` returns the last-drawn
+    // pane, i.e. the right pane).
+    let right_menu = bounds(cx, "pane-menu").center();
+    cx.simulate_click(right_menu, Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_view().entity_id()),
+        right.entity_id(),
+        "clicking right pane hamburger button activates the right pane"
+    );
+}
+
+/// Regression (Major): opening the pane hamburger menu from the keyboard (`toggle_pane_menu`)
+/// highlights the first selectable row and returns focus to the toolbar on Escape.
+#[gpui::test]
+fn keyboard_hamburger_menu_highlights_first_row_and_returns_focus_on_escape(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, cx) = open_deep(cx, 1200.);
+    screen::connect(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.toggle_pane_menu(gpui::point(px(900.), px(60.)), window, cx);
+    });
+    settle(cx);
+
+    // First selectable item is immediately focused for keyboard / screen-reader users.
+    let focused_role = screen::Screen::read(cx)
+        .focused()
+        .map(|n| n.role().to_owned());
+    assert_eq!(
+        focused_role.as_deref(),
+        Some("MenuItem"),
+        "keyboard-opened hamburger menu highlights first selectable item"
+    );
+
+    // Pressing Escape returns focus to the toolbar rather than dropping to the file list.
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    let in_list = cx.update(|window, cx| {
+        use gpui::Focusable as _;
+        view.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(
+        !in_list,
+        "Escape from keyboard-opened hamburger menu returns focus to toolbar, not file list"
+    );
+}

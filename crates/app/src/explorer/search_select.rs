@@ -523,6 +523,48 @@ impl Explorer {
         self.search.cursor = Some(ix);
     }
 
+    /// Invariant: hiding hits via a filter removes hidden hits from the search selection without
+    /// auto-selecting an unrelated visible hit (unlike deleting a hit in [`Self::sync_search_pick`]).
+    pub(super) fn drop_hidden_search_selection(&mut self) {
+        if !self.search_pick.picked {
+            if self.search.cursor.is_none() {
+                // Implicitly-selected hit was hidden: mark explicit empty selection so nothing
+                // else becomes implicitly selected.
+                self.search_pick.picked = true;
+                self.search_pick.selection.clear();
+                self.search_pick.selection.set_cursor_name(None);
+            }
+            return;
+        }
+        let Some(keys) = self.search_keys() else {
+            self.search_pick.selection.clear();
+            self.search_pick.selection.set_cursor_name(None);
+            self.search.cursor = None;
+            return;
+        };
+        self.search_pick.selection.retain_existing(&keys);
+        if self.search_pick.selection.is_empty() {
+            self.search_pick.selection.set_cursor_name(None);
+            self.search.cursor = None;
+            return;
+        }
+        if let Some(ix) = self
+            .search_pick
+            .selection
+            .cursor_index(&keys, self.search.cursor)
+        {
+            self.search.cursor = Some(ix);
+        } else if let Some(last) = keys.len().checked_sub(1) {
+            let ix = self.search.cursor.unwrap_or(0).min(last);
+            self.search_pick
+                .selection
+                .set_cursor_name(Some(Arc::clone(&keys[ix].name)));
+            self.search.cursor = Some(ix);
+        } else {
+            self.search.cursor = None;
+        }
+    }
+
     /// A marquee starts on empty space: without Ctrl the selection is cleared. Returns the
     /// selection it starts from (kept with Ctrl).
     pub(super) fn search_marquee_base(&mut self, additive: bool) -> Vec<Arc<str>> {

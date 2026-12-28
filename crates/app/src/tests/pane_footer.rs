@@ -949,3 +949,196 @@ fn live_pc_search_uses_unfiltered_hits_when_category_filtered(cx: &mut TestAppCo
         "similar folder preserved across live PC update: {hits:?}"
     );
 }
+
+/// Regression (Critical #4): toggling a footer category while inline rename is open on an item
+/// of that category must cancel the rename, restore focus to the file list, and never dispatch a
+/// rename on the hidden item.
+#[gpui::test]
+fn toggling_category_cancels_inline_rename_on_hidden_item(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![dir("alpha_dir"), file("alpha.txt", 10)]);
+    fs.insert_dir(Path::new(DIR).join("alpha_dir"), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    *shell.disk.lock() = Some(Arc::clone(&fs));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // Select `alpha_dir` (row 0) and start F2 inline rename.
+    let row0 = bounds(cx, "row-0").center();
+    cx.simulate_click(row0, Modifiers::none());
+    cx.simulate_keystrokes("f2 ctrl-a");
+    cx.simulate_input("renamed_hidden");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.renaming.is_some()));
+
+    // Hide folders via footer toggle: rename must cancel immediately and focus return to list.
+    click_sel(cx, "footer-toggle-folders");
+    assert!(
+        view.read_with(cx, |v, _| v.renaming.is_none()),
+        "hiding renamed folder cancels inline rename"
+    );
+    assert!(
+        cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window)),
+        "focus returns to the file list"
+    );
+
+    // Pressing Enter must NOT dispatch a rename on the hidden folder.
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(
+        shell.ops().is_empty(),
+        "no rename op dispatched for hidden folder: {:?}",
+        shell.ops()
+    );
+}
+
+/// Regression (Critical #5): file arrivals / reveals / new-folder creation while a category is
+/// hidden must enforce the visibility invariant (hidden items are never selected and never stay
+/// armed to hijack focus for delayed inline rename when the category is restored later).
+#[gpui::test]
+fn file_ops_under_active_category_filter_never_select_or_arm_rename_for_hidden_items(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![dir("alpha_dir"), file("alpha.txt", 10)]);
+    fs.insert_dir(Path::new(DIR).join("alpha_dir"), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    *shell.disk.lock() = Some(Arc::clone(&fs));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // Hide folders.
+    click_sel(cx, "footer-toggle-folders");
+    assert_eq!(visible_names(cx, &view), ["alpha.txt"]);
+
+    // 1) `select_arrived` on a hidden folder must not leave it in `self.selection`.
+    view.update(cx, |v, cx| {
+        v.select_arrived(vec![Arc::<str>::from("alpha_dir")], cx);
+    });
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.selection.is_empty()),
+        "hidden arrived folder must not be selected"
+    );
+
+    // 2) Creating a new folder (Ctrl+Shift+N) while folders are hidden must not select it or
+    // leave `rename_when_appears` armed to fire when folders are toggled back ON later.
+    cx.simulate_keystrokes("ctrl-shift-n");
+    wait_until(cx, &view, "new folder on model", |v| {
+        v.model.as_ref().is_some_and(|m| m.entries.len() == 3)
+    });
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.selection.is_empty()),
+        "hidden new folder must not remain selected"
+    );
+
+    // Restoring folders later must NOT suddenly hijack focus with inline rename or ghost selection.
+    click_sel(cx, "footer-toggle-folders");
+    assert!(
+        view.read_with(cx, |v, _| v.renaming.is_none()),
+        "restoring folders must not trigger delayed inline rename"
+    );
+    assert!(
+        view.read_with(cx, |v, _| v.selection.is_empty()),
+        "restoring folders must not reveal ghost selection"
+    );
+}
+
+/// Regression (Critical #6): hiding a selected category in Search mode must unselect the hidden
+/// hits without silently auto-selecting an unrelated visible hit.
+#[gpui::test]
+fn hiding_selected_category_in_search_does_not_auto_select_unrelated_hit(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![dir("alpha_sub"), file("alpha_root.txt", 12)]);
+    fs.insert_dir(Path::new(DIR).join("alpha_sub"), vec![]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "search hits", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && r.hits.len() == 2)
+    });
+    settle(cx);
+
+    // Find which row is the folder `alpha_sub` and click to select it explicitly.
+    let dir_row = view.read_with(cx, |v, _| {
+        v.search
+            .results
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .position(|h| h.entry.is_dir_like())
+            .expect("folder hit")
+    });
+    let sel = if dir_row == 0 { "row-0" } else { "row-1" };
+    let at = bounds(cx, sel).center();
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.selected_hits().len()), 1);
+
+    // Hide folders: `alpha_sub` leaves the selection, and `alpha_root.txt` must NOT be selected.
+    click_sel(cx, "footer-toggle-folders");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.selected_hits().len()),
+        0,
+        "hiding the selected folder must not silently select alpha_root.txt"
+    );
+}
+
+/// Regression (Major): Escape in the filter box while the footer view-mode flyout is open closes
+/// the flyout without wiping the user's filter text; entering search mode also closes the flyout.
+#[gpui::test]
+fn footer_view_menu_escape_in_filter_box_keeps_query_and_search_closes_flyout(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    cx.dispatch_action(FocusFilter);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "filtered", |v| {
+        v.view().is_some_and(|e| e.len() == 2)
+    });
+    settle(cx);
+
+    // Open footer view-mode flyout via mouse while filter box keeps focus.
+    click_sel(cx, "footer-view-mode");
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+
+    // First Escape closes the flyout and preserves "alpha".
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-view-menu").is_none());
+    assert_eq!(
+        view.read_with(cx, |v, _| v.query.clone()),
+        "alpha",
+        "Escape dismissed flyout without clearing filter query"
+    );
+
+    // Opening flyout then switching into search mode closes `view_menu_open` cleanly.
+    click_sel(cx, "footer-view-mode");
+    assert!(view.read_with(cx, |v, _| v.footer.view_menu_open));
+    view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
+    settle(cx);
+    assert!(
+        !view.read_with(cx, |v, _| v.footer.view_menu_open),
+        "entering search mode closes footer view flyout"
+    );
+}

@@ -2709,7 +2709,7 @@ fn parse_noting(bytes: &[u8], path: &Path) -> Option<(Settings, Vec<String>)> {
 /// Schema version of the settings file, written in it as `version`. A file without one is version
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
-const SETTINGS_VERSION: u32 = 4;
+const SETTINGS_VERSION: u32 = 5;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -2718,6 +2718,7 @@ const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] = [
     Settings::migrate_to_2,
     Settings::migrate_to_3,
     Settings::migrate_to_4,
+    Settings::migrate_to_5,
 ];
 
 /// Reads a settings file's contents (without a BOM): the fields, leniently, then the migrations
@@ -2869,6 +2870,19 @@ impl Settings {
     /// keeps the number, so it doesn't switch them on again when the file comes back to this one.
     fn migrate_to_4(&mut self, _bytes: &[u8]) {
         self.network_thumbnails = true;
+    }
+
+    /// Version 4 to 5: the minimal top bar & pane hamburger menu are now the default. Older
+    /// settings files (version <= 4) unconditionally serialized empty `"pane_bar_hidden": []` /
+    /// `"nav_hidden": []` arrays when uncustomized, so reset empty lists once to `None` so
+    /// existing users inherit the current top-bar defaults instead of a hybrid legacy bar.
+    fn migrate_to_5(&mut self, _bytes: &[u8]) {
+        if self.pane_bar_hidden.as_deref() == Some(&[][..]) {
+            self.pane_bar_hidden = None;
+        }
+        if self.nav_hidden.as_deref() == Some(&[][..]) {
+            self.nav_hidden = None;
+        }
     }
 
     /// "Open folders from other apps in a tab" (`open_external_in_tab`, before 0.7) became single
@@ -3788,6 +3802,31 @@ mod tests {
             odd.pane_bar_hidden.as_deref(),
             Some(&["cut".to_owned()][..])
         );
+    }
+
+    /// Regression (Critical #3): upgrading from a pre-fork version 4 `settings.json` (which
+    /// unconditionally wrote `"pane_bar_hidden": []` and `"nav_hidden": []`) resets both to
+    /// `None` so existing users get the minimal top-bar defaults; version 5+ preserves `Some([])`.
+    #[test]
+    fn upstream_v4_empty_top_bar_hidden_migrates_to_minimal_defaults() {
+        let read =
+            |json: &str| parse_settings(json.as_bytes(), Path::new("settings.json")).unwrap();
+        let v4 = read(
+            r#"{"version": 4, "pane_bar_hidden": [], "nav_hidden": [], "nav_sidebar_top": [], "nav_pane_bar": []}"#,
+        );
+        assert_eq!(v4.version, SETTINGS_VERSION);
+        assert!(
+            v4.pane_bar_hidden.is_none(),
+            "v4 empty pane_bar_hidden reverts to current minimal default"
+        );
+        assert!(
+            v4.nav_hidden.is_none(),
+            "v4 empty nav_hidden reverts to current minimal default"
+        );
+
+        let v5 = read(r#"{"version": 5, "pane_bar_hidden": [], "nav_hidden": []}"#);
+        assert_eq!(v5.pane_bar_hidden.as_deref(), Some(&[][..]));
+        assert_eq!(v5.nav_hidden.as_deref(), Some(&[][..]));
     }
 
     /// Hidden sidebar sections are kept, once each; a name from a later version is skipped.

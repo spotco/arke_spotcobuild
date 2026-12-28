@@ -243,11 +243,12 @@ impl Explorer {
         self.track_progress_toasts(cx);
         self.sync_error_keys(window, cx);
         self.sync_failed_keys(window, cx);
+        self.restore_orphaned_focus(window, cx);
         self.measured.screen = (window.viewport_size(), window.scale_factor());
         let window_w = window.viewport_size().width;
         // A split tab's shared preview takes its room first; the panes share the rest.
         self.measured.paper_width =
-            (window_w - theme::sidebar_width() - self.pane.reserve) * self.pane.share;
+            ((window_w - theme::sidebar_width() - self.pane.reserve) * self.pane.share).max(px(0.));
         self.measured.bar_width = self.measured.paper_width
             + if self.pane.trailing {
                 self.pane.reserve

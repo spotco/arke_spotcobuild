@@ -221,7 +221,7 @@ impl Explorer {
         if self.context_menu.pane_menu_closed_serial.take().is_some() {
             return;
         }
-        self.open_pane_menu(position, window, cx);
+        self.open_pane_menu_with(position, true, window, cx);
     }
 
     /// Opens the pane bar's compact hamburger menu at `position`, exposing every action
@@ -231,6 +231,16 @@ impl Explorer {
     pub(crate) fn open_pane_menu(
         &mut self,
         position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_pane_menu_with(position, false, window, cx);
+    }
+
+    fn open_pane_menu_with(
+        &mut self,
+        position: Point<Pixels>,
+        by_key: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -249,6 +259,12 @@ impl Explorer {
         self.release_shell_menu();
         let mut menu = ContextMenu::new(position, entries, focus, targets, Some(&**cx));
         menu.pane_menu = true;
+        if by_key {
+            menu.back = Some(self.toolbar.focus.clone());
+            menu.highlighted = menu.entries.iter().position(MenuEntry::selectable);
+            menu.keyboard = true;
+            menu.cues = Cues::opened(true, menu.cues.shown());
+        }
         menu.control_rect = self
             .context_menu
             .pane_menu_bounds

@@ -199,9 +199,12 @@ pub(crate) struct PaneFooter {
     cache: RefCell<Option<CategoryCache>>,
     pub(crate) view_menu_open: bool,
     view_menu_closing: Option<crate::motion::Leaving<()>>,
-    view_menu_focus: FocusHandle,
+    pub(super) view_menu_focus: FocusHandle,
     view_menu_at: usize,
     view_menu_keyboard: bool,
+    /// Detached focus handle from a hidden rename input closed without a `Window`; restored to
+    /// `list_focus` on the next render if it still holds window focus.
+    pub(super) dropped_focus: Option<FocusHandle>,
 }
 
 impl PaneFooter {
@@ -215,6 +218,7 @@ impl PaneFooter {
             view_menu_focus: cx.focus_handle(),
             view_menu_at: 0,
             view_menu_keyboard: false,
+            dropped_focus: None,
         }
     }
 
@@ -379,29 +383,40 @@ impl Explorer {
     fn after_category_toggle(&mut self, cx: &mut Context<Self>) {
         if self.search.mode {
             self.apply_search_category_filter();
-        } else {
-            self.drop_filtered_out();
-            self.resolve_cursor();
         }
+        self.after_visibility_changed(None, cx);
         cx.notify();
     }
 
     /// Re-derives visible `search.results` from `search.unfiltered` using the current category
-    /// toggles without re-running the search walk.
+    /// toggles without re-running the search walk. Preserves the cursor on its hit if still
+    /// visible, and never auto-selects an unrelated visible hit when a selected hit is hidden.
     pub(super) fn apply_search_category_filter(&mut self) {
         let Some(unfiltered) = self.search.unfiltered.clone() else {
             return;
         };
+        let prev_cursor_rel = self
+            .search_hit(self.search.cursor)
+            .map(|h| Arc::clone(&h.rel));
         let filtered =
             filter_search_results(unfiltered, self.footer.show_folders, self.footer.show_files);
-        let len = filtered.hits.len();
-        self.search.cursor = self
-            .search
-            .cursor
-            .filter(|_| len > 0)
-            .map(|ix| ix.min(len.saturating_sub(1)));
+        self.search.cursor =
+            prev_cursor_rel.and_then(|rel| filtered.hits.iter().position(|h| h.rel == rel));
         self.search.results = Some(filtered);
-        self.sync_search_pick();
+        self.drop_hidden_search_selection();
+    }
+
+    /// Restores keyboard focus to `list_focus` if a closed footer flyout or cancelled hidden
+    /// rename left focus stranded on an unmounted `FocusHandle`.
+    pub(super) fn restore_orphaned_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.footer.view_menu_open && self.footer.view_menu_focus.is_focused(window) {
+            window.focus(&self.list_focus, cx);
+        }
+        if let Some(dropped) = self.footer.dropped_focus.take()
+            && dropped.is_focused(window)
+        {
+            window.focus(&self.list_focus, cx);
+        }
     }
 
     /// Closes the footer upward view-mode flyout; returns whether it was open.
@@ -541,12 +556,16 @@ impl Explorer {
             .size(theme::icon_empty())
             .text_color(theme::text_subtle())
             .into_any_element();
-        let restore = Button::new("footer-restore-all", t!("footer.show_all"))
-            .variant(ButtonVariant::Standard)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.restore_categories(cx);
-            }))
-            .into_any_element();
+        let restore = Self::own_press(
+            Button::new("footer-restore-all", t!("footer.show_all"))
+                .variant(ButtonVariant::Standard)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.restore_categories(cx);
+                }))
+                .into_div(),
+            cx,
+        )
+        .into_any_element();
         Self::empty_state_with(
             icon,
             t!("footer.hidden_title").into_owned(),

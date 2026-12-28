@@ -97,7 +97,7 @@ impl SelectionLayout {
 
     /// Every button is in "⋯": only "⋯" is drawn.
     pub(super) const fn folded(&self) -> bool {
-        self.hidden >= self.buttons
+        self.buttons > 0 && self.hidden >= self.buttons
     }
 }
 
@@ -1030,5 +1030,25 @@ mod tests {
                 prop_assert!(!parts.fits(&roomier, share, room), "{:?} fits", roomier);
             }
         }
+    }
+
+    /// Regression (Major): an empty `SelectionParts` (default minimal pane bar with all inline
+    /// selection buttons hidden) must report 0 width rather than charging a phantom `self.more`.
+    #[test]
+    fn empty_selection_parts_charges_zero_width() {
+        let sel = SelectionParts {
+            buttons: Vec::new(),
+            labels: 0.,
+            more: 26.,
+            gap: 4.,
+        };
+        let layout = SelectionLayout {
+            labels: false,
+            hidden: 0,
+            buttons: 0,
+            tools: false,
+        };
+        assert!(!layout.folded());
+        assert_eq!(sel.width(&layout), 0.);
     }
 }

@@ -1910,7 +1910,7 @@ fn crumb_piece(
                         path: target.clone(),
                         activate: e.modifiers().shift,
                     });
-                } else if is_last {
+                } else if is_last && !this.search.mode {
                     // Clicking the current folder enters edit/select path mode (#366).
                     this.start_edit_path(window, cx);
                 } else {

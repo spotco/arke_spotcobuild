@@ -508,6 +508,7 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.activate_on_press(cx);
                     cx.stop_propagation();
                     this.pane_menu_mouse_down(window, cx);
                 }),
@@ -832,8 +833,9 @@ impl Explorer {
         let fixed = toggle
             * f32::from(u8::from(bar.shows(Item::Preview)) + u8::from(bar.shows(Item::Split)));
         // The view options button: padding, the view's icon, a gap and the chevron (0 when hidden).
+        let view_btn = theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm();
         let view = if bar.shows(Item::View) {
-            theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm()
+            view_btn
         } else {
             px(0.)
         };
@@ -853,11 +855,11 @@ impl Explorer {
                 }) + fixed,
             ),
             view: f32::from(view + fixed),
-            // As wide as the view options button, and a gap.
+            // As wide as the view options button, and a gap (independent of whether View is shown).
             sort: if self.search.mode || !bar.shows(Item::Sort) {
                 0.
             } else {
-                f32::from(view + theme::s_4())
+                f32::from(view_btn + theme::s_4())
             },
             toggles: f32::from(toggles),
             more: f32::from(theme::h_ctl_sm() + theme::s_4()),

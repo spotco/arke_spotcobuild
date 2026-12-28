@@ -67,8 +67,8 @@ impl Layout {
             // Not measured yet: about what it will be, so the picture doesn't change its size.
             let window = window.viewport_size();
             self.size = size(
-                window.width - theme::sidebar_width() - theme::paper_gap(),
-                window.height - theme::h_bar() - theme::paper_gap(),
+                (window.width - theme::sidebar_width() - theme::paper_gap()).max(px(0.)),
+                (window.height - theme::h_bar() - theme::paper_gap()).max(px(0.)),
             );
         }
         let narrow = self.size.width < theme::width_for_text(BESIDE_MIN);

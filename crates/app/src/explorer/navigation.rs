@@ -1029,6 +1029,7 @@ impl Explorer {
         self.selection = Selection::default();
         self.selection.select_names(names);
         self.selection.set_cursor_name(Some(first));
+        self.drop_filtered_out();
         self.cursor = None;
         self.scroll_to_cursor = Some(ScrollStrategy::Center);
         // The folder is already listed, so nothing else will place the cursor: do it now, which

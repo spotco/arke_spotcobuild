@@ -832,6 +832,7 @@ impl Explorer {
         self.stop_filling_tags();
         self.tree_clear();
         self.filter.result = None;
+        self.close_footer_view_menu(None, cx);
         self.error = None;
         self.failed = Some(FailedNav {
             path: path.to_path_buf(),
@@ -929,6 +930,8 @@ impl Explorer {
         self.tree_apply_restore(cx);
         self.ensure_sorted(cx);
         self.ensure_filtered(cx);
+        self.drop_filtered_out();
+        self.cancel_hidden_rename(None, cx);
         self.try_reselect_after_delete();
         self.resolve_cursor();
         cx.notify();

@@ -1092,7 +1092,8 @@ impl Sidebar {
                     )
                     .into_any_element(),
                 };
-                self.rail_folder(("rail-tile", ix), glyph, &label, path, (here, true), cx)
+                let id = gpui::SharedString::from(format!("rail-tile-{ix}:{}", path.display()));
+                self.rail_folder(id, glyph, &label, path, (here, true), cx)
             })
             .collect()
     }
@@ -1164,8 +1165,9 @@ impl Sidebar {
                 .key(format!("rail-zip:{}", path.display()))
         });
         let tip = rail_path_tip(label, &path);
+        let id = gpui::SharedString::from(format!("rail-pin-{ix}:{}", path.display()));
         rail_button(
-            ("rail-pin", ix),
+            id,
             own.map_or_else(
                 || path_icon(&path, theme::icon()),
                 |icon| file_icon(icon, theme::icon()),
@@ -1260,7 +1262,8 @@ impl Sidebar {
                 })
                 .child(glyph)
                 .into_any_element();
-            out.push(self.rail_folder(("rail-pin", ix), glyph, &label, path, (here, true), cx));
+            let id = gpui::SharedString::from(format!("rail-pin-{ix}:{}", path.display()));
+            out.push(self.rail_folder(id, glyph, &label, path, (here, true), cx));
         }
         out
     }
@@ -1328,7 +1331,8 @@ impl Sidebar {
                     })
                     .child(glyph)
                     .into_any_element();
-                self.rail_folder(("rail-drive", ix), glyph, &label, path, (here, false), cx)
+                let id = gpui::SharedString::from(format!("rail-drive-{ix}:{}", path.display()));
+                self.rail_folder(id, glyph, &label, path, (here, false), cx)
             })
             .collect()
     }

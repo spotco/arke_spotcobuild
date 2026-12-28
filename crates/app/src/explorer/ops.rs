@@ -844,6 +844,25 @@ impl Awaited {
     pub(super) fn rename_archive(&mut self, name: Arc<str>) {
         self.rename_after_compress = Some(name);
     }
+
+    /// Disarms delayed renames for items that already exist on disk while hidden by an active
+    /// filter so toggling the filter off later never hijacks focus.
+    pub(super) fn disarm_hidden_renames(&mut self, arrived_hidden: impl Fn(&Arc<str>) -> bool) {
+        if self
+            .rename_when_appears
+            .as_ref()
+            .is_some_and(|(name, _)| arrived_hidden(name))
+        {
+            self.rename_when_appears = None;
+        }
+        if self
+            .rename_after_compress
+            .as_ref()
+            .is_some_and(arrived_hidden)
+        {
+            self.rename_after_compress = None;
+        }
+    }
 }
 
 /// Short "done" notice with Undo for the one operation whose slip needs an immediate way back:
@@ -4499,6 +4518,7 @@ impl Explorer {
     pub(crate) fn select_arrived(&mut self, names: Vec<Arc<str>>, cx: &mut Context<Self>) {
         self.selection = Selection::default();
         self.selection.select_names(names);
+        self.drop_filtered_out();
         self.scroll_to_cursor = Some(ScrollStrategy::Nearest);
         self.resolve_cursor();
         cx.notify();
@@ -4837,6 +4857,7 @@ impl Explorer {
                     self.awaited.reselect = Some(deleted);
                     self.try_reselect_after_delete();
                 }
+                self.drop_filtered_out();
                 self.resolve_cursor();
             }
             Ok(OpOutcome::Done) => {}

@@ -132,8 +132,8 @@ fn utc_wall_clock(time: SystemTime) -> Option<crate::shell::WallClock> {
     let of_day = secs.rem_euclid(86_400);
     Some(crate::shell::WallClock {
         year,
-        month,
-        day,
+        month: u32::try_from(month).ok()?,
+        day: u32::try_from(day).ok()?,
         hour: u32::try_from(of_day / 3600).ok()?,
         minute: u32::try_from(of_day % 3600 / 60).ok()?,
     })

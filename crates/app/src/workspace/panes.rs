@@ -332,8 +332,12 @@ impl Workspace {
     /// The left pane's share of the width: the divider's place, but with room for both panes in
     /// a window that got narrower since.
     pub(super) fn drawn_ratio(&self) -> f32 {
+        let width = self.panes_width_hint();
+        if width <= px(0.) {
+            return 0.5;
+        }
         let ratio = self.pair().map_or(0.5, |pair| pair.ratio);
-        let least = (super::sides::side_min() / self.panes_width_hint()).clamp(0., 0.5);
+        let least = (super::sides::side_min() / width).clamp(0., 0.5);
         ratio.clamp(least, 1. - least)
     }
 
@@ -343,7 +347,7 @@ impl Workspace {
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        (self.panes_width_hint() - reserve) * self.drawn_ratio()
+        (self.panes_width_hint() - reserve).max(px(0.)) * self.drawn_ratio()
     }
 
     /// Tells the panes that came to the front since the last frame, and the ones now behind
@@ -616,6 +620,6 @@ impl Workspace {
 
     /// Content area width (right of the sidebar), from the last painted viewport width.
     pub(super) fn panes_width_hint(&self) -> gpui::Pixels {
-        self.last_viewport_width - theme::sidebar_width()
+        (self.last_viewport_width - theme::sidebar_width()).max(px(0.))
     }
 }

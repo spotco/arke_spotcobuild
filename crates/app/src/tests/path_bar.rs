@@ -1153,3 +1153,44 @@ fn hovering_path_bar_crumbs_shows_destination_path_tooltip(cx: &mut TestAppConte
     assert_eq!(hover_tip(cx, current_pt), [current_tip]);
     clear_hover(cx);
 }
+
+/// Regression (Major): clicking the current folder crumb while Search Results are shown returns
+/// to that folder (leaving search mode) rather than entering path-edit mode.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn clicking_current_crumb_in_search_mode_exits_search_instead_of_editing(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![dir("sub")]);
+    fs.insert_dir(r"C:\work\sub", vec![file("needle.txt", 10)]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), r"C:\work\sub");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\work\sub"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(700.)));
+    settle_path_bar(cx);
+
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("needle");
+    wait_until(cx, &view, "search hits", |v| {
+        v.search.mode && v.search.results.as_ref().is_some_and(|r| !r.searching)
+    });
+    settle_path_bar(cx);
+
+    let chev = crate::explorer::crumb_chevron_w();
+    let current_b = cx.debug_bounds("crumb-2").expect("current crumb drawn");
+    let current_pt = gpui::point(
+        current_b.left() + chev + (current_b.size.width - chev) / 2.,
+        current_b.center().y,
+    );
+    cx.simulate_click(current_pt, gpui::Modifiers::none());
+    settle_path_bar(cx);
+
+    assert!(
+        !editing_path(cx),
+        "clicking current crumb in search mode must not enter path edit"
+    );
+    assert!(
+        !view.read_with(cx, |v, _| v.search.mode),
+        "clicking current crumb in search mode returns to the folder"
+    );
+}

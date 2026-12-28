@@ -431,16 +431,88 @@ impl Explorer {
         }));
     }
 
-    /// A new filter result is on screen: items it hides leave the selection (and the cursor), so
-    /// the selection bar, the preview and every action (delete, cut, drag, ...) only ever see
-    /// visible items. They don't come back when the filter is cleared.
-    pub(super) fn drop_filtered_out(&mut self) {
-        if !self.is_filtering() && !self.category_filtering() {
+    /// Whether any visibility filter is currently hiding items from the folder listing (text/facet
+    /// filter, footer category toggles, or future folder filters).
+    pub(crate) fn has_list_filter(&self) -> bool {
+        self.is_filtering() || self.category_filtering()
+    }
+
+    /// Whether `name` (entry name in folder mode, or `rel` in search mode) is currently visible.
+    pub(crate) fn is_entry_visible_now(&self, name: &str) -> bool {
+        if self.search.mode {
+            self.search
+                .results
+                .as_ref()
+                .is_some_and(|r| r.hits.iter().any(|h| &*h.rel == name))
+        } else {
+            self.view()
+                .is_some_and(|v| v.iter().any(|e| &*e.name == name))
+        }
+    }
+
+    /// Cancels an in-progress inline rename if the item being renamed is no longer visible under
+    /// the active filters. Returns keyboard focus to the file list if the rename box held focus.
+    pub(super) fn cancel_hidden_rename(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let hidden = self
+            .renaming
+            .as_ref()
+            .filter(|r| r.level.is_none())
+            .is_some_and(|r| !self.is_entry_visible_now(&r.name));
+        if !hidden {
             return;
         }
-        if let Some(view) = self.view() {
-            self.selection.retain_visible(&view);
-            self.press.on_release = None;
+        if let Some(renaming) = self.renaming.take() {
+            let focus = renaming.input.read(cx).focus_handle(cx);
+            if let Some(window) = window {
+                if focus.is_focused(window) {
+                    window.focus(&self.list_focus, cx);
+                }
+            } else {
+                self.footer.dropped_focus = Some(focus);
+            }
+        }
+    }
+
+    /// Enforces the shared visibility invariant whenever a filter hides or shows items:
+    /// hidden items are never selected, never actively renamed, and never stay armed for delayed
+    /// rename. Single hook for text/facet filters, footer category toggles, and future filters.
+    pub(super) fn after_visibility_changed(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.similar.unfocus();
+        if self.search.mode {
+            self.drop_hidden_search_selection();
+        } else {
+            self.drop_filtered_out();
+            self.resolve_cursor();
+        }
+        self.cancel_hidden_rename(window, cx);
+    }
+
+    /// A filter is active or the folder's content changed under a filter: hidden items leave the
+    /// selection (and any delayed rename armed for an item that arrived hidden is disarmed), so
+    /// the status bar, preview, and every action (delete, cut, drag, ...) only ever see visible
+    /// items. They don't come back selected when the filter is cleared.
+    pub(super) fn drop_filtered_out(&mut self) {
+        if !self.has_list_filter() {
+            return;
+        }
+        let Some(view) = self.view() else {
+            return;
+        };
+        self.selection.retain_visible(&view);
+        self.press.on_release = None;
+        if let Some(model) = self.model.as_ref() {
+            self.awaited.disarm_hidden_renames(|name| {
+                model.entries.iter().any(|e| &e.name == name)
+                    && !view.iter().any(|e| &e.name == name)
+            });
         }
     }
 
@@ -497,6 +569,9 @@ impl Explorer {
                 }
             }
             InputEvent::Cancel => {
+                if self.close_footer_view_menu(Some(window), cx) {
+                    return;
+                }
                 // The search box in the path box (tabs in the title bar): Esc empties it first and
                 // keeps it, as a query keeps it there; Esc in the empty box brings the path back.
                 if self.display.search_in_path && self.search_held() {

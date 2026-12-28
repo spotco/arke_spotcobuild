@@ -591,6 +591,7 @@ impl Explorer {
                 }
                 if dest.parent() == self.current_path() {
                     self.selection.select_name(Arc::from(name.as_str()));
+                    self.drop_filtered_out();
                     self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
                     self.resolve_cursor();
                     // Named in the render, where focus can be checked once it is listed (#409).
@@ -707,6 +708,7 @@ impl Explorer {
                 if let Some(folder) = folder.filter(|_| !inside) {
                     // Selected as soon as the new folder shows up in the list.
                     self.selection.select_name(Arc::from(folder.as_str()));
+                    self.drop_filtered_out();
                     self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
                     self.resolve_cursor();
                 }

@@ -171,11 +171,14 @@ impl Explorer {
             C::SelectAllText => {
                 self.preview.update(cx, PreviewPane::select_all_text);
             }
-            // From a folder's menu: into that folder; from the background's: into this one.
-            C::Paste | C::PasteInto => match targets.first() {
-                Some((folder, true)) => self.paste_into(folder.clone(), cx),
-                _ => self.paste_files(&PasteFiles, window, cx),
-            },
+            // Paste (background menu / pane hamburger menu / Ctrl+V) always pastes into the
+            // current folder; PasteInto (a folder's own context menu) pastes into that folder.
+            C::Paste => self.paste_files(&PasteFiles, window, cx),
+            C::PasteInto => {
+                if let Some((folder, true)) = targets.first() {
+                    self.paste_into(folder.clone(), cx);
+                }
+            }
             C::PasteShortcut => self.paste_shortcut(&PasteShortcut, window, cx),
             C::Rename => self.rename_file(&RenameFile, window, cx),
             C::Delete => self.delete_files(&DeleteFiles, window, cx),
@@ -416,9 +419,11 @@ impl Explorer {
                 });
             }
             C::EditLayout => {
+                window.focus(&self.list_focus, cx);
                 window.dispatch_action(Box::new(crate::layout::EditLayout), cx);
             }
             C::ToggleSidebar => {
+                window.focus(&self.list_focus, cx);
                 window.dispatch_action(Box::new(crate::workspace::ToggleSidebar), cx);
             }
             C::SetBackground => {
