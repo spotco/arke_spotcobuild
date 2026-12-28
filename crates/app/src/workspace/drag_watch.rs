@@ -161,6 +161,7 @@ impl Workspace {
                 .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
             self.tab_drag.tab = None;
             self.tab_drag.tabs_origin = None;
+            self.tab_drag.clear_dock();
             self.close_tab_ghost(cx);
             self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
             pindrop::clear(cx);
@@ -173,6 +174,7 @@ impl Workspace {
     /// tabs, Home's favorite cards, the menu's rows, the layout editor's pieces; the favorites go
     /// back as the drag ends without a drop).
     pub(super) fn cancel_reorders(&mut self, cx: &mut Context<Self>) {
+        self.tab_drag.clear_dock();
         self.restore_tabs_origin(cx);
         self.cancel_home_card_drags(cx);
         self.cancel_layout_drag(cx);

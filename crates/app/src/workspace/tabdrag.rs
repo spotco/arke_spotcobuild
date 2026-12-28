@@ -54,19 +54,25 @@ pub(super) fn next_tab_id() -> u64 {
 /// Drag state of the tabs.
 #[derive(Default)]
 pub(super) struct TabDrag {
-    /// Tab being dragged; dropping on the right half of the content area splits, like Arc.
+    /// Tab being dragged; dropping on the dock overlay splits or merges panes.
     pub(super) tab: Option<usize>,
     /// The tabs' drag to reorder, by tab id: the dragged tab's place stays empty, the others
     /// slide. Shared with the sidebar, which draws the tabs in its list (`TabsSnapshot`).
     pub(super) tabs: std::rc::Rc<Reorder<u64>>,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
-    moved: bool,
+    pub(super) moved: bool,
     /// The tabs as they were when a tab drag started: the drag reorders them live, and Esc puts
     /// them back. Dropped when the drag ends.
     pub(super) tabs_origin: Option<TabsOrigin>,
     /// The tab the last single click on a tab landed on (`Workspace::tab_clicked`): a double
     /// click closes a tab only when both of its clicks are on it (#471).
     pub(super) clicked: Option<u64>,
+    /// Whether the pointer is currently over the pane content area during an eligible tab drag.
+    pub(super) dock_overlay_active: bool,
+    /// Leaf currently under the pointer during a tab drag in `DockTree` mode.
+    pub(super) dock_hovered_leaf: Option<super::dock::DockLeafId>,
+    /// Active drag-to-dock landing target under the pointer.
+    pub(super) dock_target: Option<super::dock_overlay::DockDropTarget>,
 }
 
 /// Where the tabs were when a tab drag started.
@@ -77,6 +83,8 @@ pub(super) struct TabsOrigin {
     active: Option<u64>,
     /// The tabs the window's two sides showed.
     shown: Option<[u64; 2]>,
+    /// Recursive dock layout as it was when the drag started.
+    dock: Option<super::dock::DockTree>,
 }
 
 /// What a drag can change of a tab, as it was when the drag started.
@@ -182,6 +190,17 @@ impl TabDrag {
     pub(super) fn frame(&mut self) {
         self.moved = false;
         self.tabs.frame(self.tab.is_some());
+    }
+
+    /// Clears all drag-to-dock overlay hover state; returns `true` if any field changed.
+    pub(super) const fn clear_dock(&mut self) -> bool {
+        let changed = self.dock_overlay_active
+            || self.dock_hovered_leaf.is_some()
+            || self.dock_target.is_some();
+        self.dock_overlay_active = false;
+        self.dock_hovered_leaf = None;
+        self.dock_target = None;
+        changed
     }
 }
 
@@ -407,6 +426,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // The tab may already have moved during the drag; use its current index.
+        self.tab_drag.clear_dock();
         let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
         let Some(id) = self.tabs.get(from).map(|t| t.id) else {
             return;
@@ -438,6 +458,7 @@ impl Workspace {
                 .collect(),
             active: self.tabs.get(self.active).map(|t| t.id),
             shown: self.sides.as_ref().map(|s| s.shown),
+            dock: self.dock.clone(),
         });
     }
 
@@ -469,6 +490,10 @@ impl Workspace {
         }
         if let (Some(sides), Some(shown)) = (&mut self.sides, origin.shown) {
             sides.shown = shown;
+        }
+        if let Some(dock) = origin.dock {
+            self.dock = Some(dock);
+            self.sync_active_from_dock();
         }
         // They slide back from where they are drawn.
         self.tab_drag.tabs.moving();
@@ -526,6 +551,7 @@ impl Workspace {
     /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
     fn drop_tab_to_pin(&mut self, dragged: &DraggedTab, cx: &mut Context<Self>) {
         // The tab may already have moved during the drag; use its current index.
+        self.tab_drag.clear_dock();
         let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
         if self.tabs.get(from).is_some_and(|t| !t.pinned) {
             self.toggle_pin(from, cx);

@@ -33,6 +33,7 @@ use crate::theme::{self, UiFont as _};
 mod arrange;
 mod dialogs;
 pub(crate) mod dock;
+mod dock_overlay;
 mod drag_watch;
 mod edit_layout;
 mod events;

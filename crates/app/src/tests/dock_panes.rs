@@ -694,3 +694,578 @@ fn narrow_window_2x2_grid_clamps_without_crashing(cx: &mut TestAppContext) {
         }
     }
 }
+
+// --- Slice 3B: Drag-to-dock overlay, compass, outer edges, center merge, reorder, tear-off ---
+
+fn move_drag(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    settle(cx);
+}
+
+fn begin_drag(cx: &mut VisualTestContext, selector: String) {
+    let at = bounds_of(cx, selector).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    move_drag(cx, at + point(px(12.), px(1.)));
+    cx.update(|_, cx| assert!(cx.has_active_drag(), "tab drag should be active"));
+}
+
+fn drop_drag(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    move_drag(cx, at);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+}
+
+fn open_more_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, dirs: &[&str]) {
+    for dir in dirs {
+        ws.update_in(cx, |ws, window, cx| {
+            let at = ws.tab_views().count();
+            ws.open_tab(p(dir), at, true, window, cx);
+        });
+        wait_active(ws, cx, dir);
+    }
+}
+
+fn workspaces_open(cx: &VisualTestContext) -> Vec<gpui::WindowHandle<Workspace>> {
+    cx.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<Workspace>())
+        .collect()
+}
+
+fn assert_dock_invariants(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |ws, cx| {
+        let total_tabs = ws.tab_views().count();
+        assert!(total_tabs >= 1, "workspace must keep at least 1 tab");
+        if let Some(dock) = ws.dock() {
+            let leaves = dock.leaves();
+            assert!(leaves.len() >= 2, "dock tree must hold >= 2 leaves");
+            assert!(
+                leaves.contains(&dock.active_leaf),
+                "active_leaf {:?} missing from {leaves:?}",
+                dock.active_leaf
+            );
+            let mut seen = std::collections::HashSet::new();
+            for leaf in &leaves {
+                let tabs = dock.leaf_tabs(*leaf).expect("leaf tabs");
+                assert!(!tabs.is_empty(), "empty leaf {leaf:?}");
+                let active = dock.active_tab_of(*leaf).expect("leaf active tab");
+                assert!(tabs.contains(&active), "leaf active tab not in tabs");
+                for &id in tabs {
+                    assert!(seen.insert(id), "duplicate tab id {id} in dock tree");
+                }
+            }
+            assert_eq!(
+                seen.len(),
+                total_tabs,
+                "dock tree tab count must equal workspace tab count"
+            );
+            assert_eq!(ws.pane_views().len(), leaves.len());
+            // Active view should match the active leaf's active folder.
+            assert!(ws.active_view().read(cx).display_path().is_some());
+        }
+    });
+}
+
+/// Dragging tabs onto the overlay builds a 2-pane split, 3-pane L-shape, and 4-pane 2x2 grid
+/// across Left, Right, Top, and Bottom zones, showing and hiding the compass & landing preview.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c", r"C:\d"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    open_more_tabs(&ws, cx, &dirs[1..]);
+
+    // 1) Single-pane -> 2-pane via overlay Right edge drag.
+    let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
+    begin_drag(cx, "tab-1".to_owned());
+    let right_pt = point(area.right() - px(60.), area.center().y);
+    move_drag(cx, right_pt);
+    assert!(cx.debug_bounds("split-drop-zone").is_some());
+    assert!(cx.debug_bounds("dock-compass").is_some());
+    assert!(cx.debug_bounds("dock-landing-preview").is_some());
+    drop_drag(cx, right_pt);
+
+    assert!(cx.debug_bounds("dock-landing-preview").is_none());
+    assert!(cx.debug_bounds("dock-compass").is_none());
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_dock_invariants(&ws, cx);
+    let leaves_2 = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    let (left_leaf, right_leaf) = (leaves_2[0], leaves_2[1]);
+    assert_eq!(pane_folders(&ws, cx), [r"C:\d", r"C:\b"]);
+
+    // 2) 2-pane -> 3-pane L-shape: drag `C:\c` (from left leaf) onto left leaf's Bottom compass.
+    let c_tab_id = ws.update(cx, |ws, _| {
+        ws.dock().unwrap().leaf_tabs(left_leaf).unwrap()[1]
+    });
+    let left_bounds = bounds_of(cx, format!("dock-leaf-{}", left_leaf.0));
+    begin_drag(cx, format!("dock-tab-{c_tab_id}"));
+    move_drag(cx, left_bounds.center());
+    assert!(cx.debug_bounds("dock-compass").is_some());
+    let bottom_cell = bounds_of(cx, "dock-compass-bottom".to_owned());
+    move_drag(cx, bottom_cell.center());
+    assert!(cx.debug_bounds("dock-landing-preview").is_some());
+    drop_drag(cx, bottom_cell.center());
+
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_dock_invariants(&ws, cx);
+
+    // 3) 3-pane -> 4-pane 2x2 grid: drag `C:\a` (from left leaf) onto right leaf's Top compass.
+    let a_tab_id = ws.update(cx, |ws, _| {
+        ws.dock().unwrap().leaf_tabs(left_leaf).unwrap()[0]
+    });
+    let right_bounds = bounds_of(cx, format!("dock-leaf-{}", right_leaf.0));
+    begin_drag(cx, format!("dock-tab-{a_tab_id}"));
+    move_drag(cx, right_bounds.center());
+    let top_cell = bounds_of(cx, "dock-compass-top".to_owned());
+    move_drag(cx, top_cell.center());
+    assert!(cx.debug_bounds("dock-landing-preview").is_some());
+    drop_drag(cx, top_cell.center());
+
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_dock_invariants(&ws, cx);
+    let leaves_4 = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    // Verify top-right is above bottom-right and all 4 folders are shown.
+    let tr_b = bounds_of(cx, format!("dock-leaf-{}", leaves_4[2].0));
+    let br_b = bounds_of(cx, format!("dock-leaf-{}", leaves_4[3].0));
+    assert!(tr_b.bottom() <= br_b.top() + px(2.));
+    assert_eq!(pane_folders(&ws, cx), [r"C:\d", r"C:\c", r"C:\a", r"C:\b"]);
+
+    // 4) Also verify Left compass split: drag `C:\b` onto top-left leaf's Left compass cell.
+    let b_tab_id = ws.update(cx, |ws, _| {
+        ws.dock().unwrap().leaf_tabs(leaves_4[3]).unwrap()[0]
+    });
+    let tl_bounds = bounds_of(cx, format!("dock-leaf-{}", leaves_4[0].0));
+    begin_drag(cx, format!("dock-tab-{b_tab_id}"));
+    move_drag(cx, tl_bounds.center());
+    let left_cell = bounds_of(cx, "dock-compass-left".to_owned());
+    drop_drag(cx, left_cell.center());
+
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_dock_invariants(&ws, cx);
+    let new_leaves = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    assert_eq!(pane_folders(&ws, cx)[0], r"C:\b");
+    let leftmost = bounds_of(cx, format!("dock-leaf-{}", new_leaves[0].0));
+    let next_right = bounds_of(cx, format!("dock-leaf-{}", new_leaves[1].0));
+    assert!(leftmost.right() <= next_right.left() + px(2.));
+}
+
+/// Dragging a tab onto another pane's Center compass merges it into that pane's tab strip and
+/// collapses the vacated pane; pressing Esc during a drag hides the overlay and preserves layout.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn center_merge_collapses_pane_and_esc_cancels_overlay(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+
+    let (l1, l2, l3) = ws.update_in(cx, |ws, window, cx| {
+        let l1 = ws.promote_to_dock(cx);
+        let l2 = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+            .expect("l2");
+        let l3 = ws
+            .split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\c")), window, cx)
+            .expect("l3");
+        (l1, l2, l3)
+    });
+    wait_active(&ws, cx, r"C:\c");
+
+    // First verify Esc cancel: drag l3's tab over l1's center, press Esc -> overlay vanishes,
+    // layout stays at 3 leaves.
+    let tab_c = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l3).unwrap()[0]);
+    let b1 = bounds_of(cx, format!("dock-leaf-{}", l1.0));
+    begin_drag(cx, format!("dock-tab-{tab_c}"));
+    move_drag(cx, b1.center());
+    assert!(cx.debug_bounds("dock-compass").is_some());
+    assert!(cx.debug_bounds("dock-landing-preview").is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.simulate_mouse_up(b1.center(), MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("dock-compass").is_none());
+    assert!(cx.debug_bounds("dock-landing-preview").is_none());
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+
+    // Now drag l3's sole tab to l1's Center compass cell and drop -> merges into l1, collapses l3.
+    begin_drag(cx, format!("dock-tab-{tab_c}"));
+    move_drag(cx, b1.center());
+    let center_cell = bounds_of(cx, "dock-compass-center".to_owned());
+    drop_drag(cx, center_cell.center());
+
+    assert!(cx.debug_bounds("dock-landing-preview").is_none());
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l1).unwrap().len()),
+        2
+    );
+    assert!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf(l3).is_none()));
+    assert_eq!(pane_folders(&ws, cx), [r"C:\c", r"C:\b"]);
+    assert_eq!(active_folder(&ws, cx), r"C:\c");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().unwrap().leaves()),
+        vec![l1, l2]
+    );
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Outer-edge docking wraps a 2-pane vertical split with a full-height right pane, and then wraps
+/// the whole tree with a full-width bottom pane.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn outer_edge_docking_wraps_existing_tree_full_height_and_full_width(cx: &mut TestAppContext) {
+    let dirs = [r"C:\top", r"C:\bot", r"C:\side", r"C:\foot"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+
+    // Build vertical 2-pane split [top / bot] plus an extra tab `side` inside `top`.
+    let (top_leaf, bot_leaf, side_tab) = ws.update_in(cx, |ws, window, cx| {
+        let top_leaf = ws.promote_to_dock(cx);
+        let bot_leaf = ws
+            .split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\bot")), window, cx)
+            .expect("bot");
+        let side_tab = ws.new_tab_in_leaf(top_leaf, window, cx);
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\side"), NavKind::New, cx));
+        (top_leaf, bot_leaf, side_tab)
+    });
+    wait_active(&ws, cx, r"C:\side");
+
+    // Drag `side_tab` onto the outer-right paddle -> wraps [top / bot] on the full right edge.
+    let top_b = bounds_of(cx, format!("dock-leaf-{}", top_leaf.0));
+    begin_drag(cx, format!("dock-tab-{side_tab}"));
+    move_drag(cx, top_b.center());
+    let outer_right = bounds_of(cx, "dock-outer-right".to_owned());
+    move_drag(cx, outer_right.center());
+    let preview = bounds_of(cx, "dock-landing-preview".to_owned());
+    let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
+    assert!(
+        preview.size.height > area.size.height - px(24.),
+        "outer-right preview spans full height: {preview:?} vs {area:?}"
+    );
+    drop_drag(cx, outer_right.center());
+
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_dock_invariants(&ws, cx);
+    let side_leaf = ws.update(cx, |ws, _| ws.dock().unwrap().active_leaf);
+    let top_after = bounds_of(cx, format!("dock-leaf-{}", top_leaf.0));
+    let bot_after = bounds_of(cx, format!("dock-leaf-{}", bot_leaf.0));
+    let side_after = bounds_of(cx, format!("dock-leaf-{}", side_leaf.0));
+    assert!(
+        side_after.size.height > top_after.size.height + px(50.)
+            && side_after.size.height > bot_after.size.height + px(50.),
+        "outer-right pane spans full height: {side_after:?}"
+    );
+
+    // Add `foot` to `side_leaf` and dock it onto outer-bottom -> full-width bottom pane.
+    let foot_tab = ws.update_in(cx, |ws, window, cx| {
+        let t = ws.new_tab_in_leaf(side_leaf, window, cx);
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\foot"), NavKind::New, cx));
+        t
+    });
+    wait_active(&ws, cx, r"C:\foot");
+
+    begin_drag(cx, format!("dock-tab-{foot_tab}"));
+    move_drag(cx, side_after.center());
+    let outer_bottom = bounds_of(cx, "dock-outer-bottom".to_owned());
+    drop_drag(cx, outer_bottom.center());
+
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_dock_invariants(&ws, cx);
+    let foot_leaf = ws.update(cx, |ws, _| ws.dock().unwrap().active_leaf);
+    let foot_after = bounds_of(cx, format!("dock-leaf-{}", foot_leaf.0));
+    let top_final = bounds_of(cx, format!("dock-leaf-{}", top_leaf.0));
+    assert!(
+        foot_after.size.width > top_final.size.width + px(50.),
+        "outer-bottom pane spans full width: {foot_after:?} vs {top_final:?}"
+    );
+}
+
+/// Dragging within a docked pane's tab strip reorders its tabs cleanly, and dragging onto another
+/// docked pane's tab strip moves the tab there (collapsing the source pane if vacated).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c", r"C:\d"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+
+    let (left, right, tab_a, tab_b, tab_c, tab_d) = ws.update_in(cx, |ws, window, cx| {
+        let left = ws.promote_to_dock(cx);
+        let tab_a = ws.dock().unwrap().leaf_tabs(left).unwrap()[0];
+        let right = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\d")), window, cx)
+            .expect("right");
+        let tab_d = ws.dock().unwrap().leaf_tabs(right).unwrap()[0];
+        let tab_b = ws.new_tab_in_leaf(left, window, cx);
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\b"), NavKind::New, cx));
+        let tab_c = ws.new_tab_in_leaf(left, window, cx);
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\c"), NavKind::New, cx));
+        (left, right, tab_a, tab_b, tab_c, tab_d)
+    });
+    wait_active(&ws, cx, r"C:\c");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![tab_a, tab_b, tab_c]
+    );
+
+    // 1) Reorder within left leaf's tab strip: drag tab_a past tab_c's right half.
+    let c_bounds = bounds_of(cx, format!("dock-tab-{tab_c}"));
+    begin_drag(cx, format!("dock-tab-{tab_a}"));
+    let after_c = point(c_bounds.right() - px(4.), c_bounds.center().y);
+    drop_drag(cx, after_c);
+
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![tab_b, tab_c, tab_a]
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // 2) Move tab_a from left leaf onto right leaf's tab strip.
+    let strip_r = bounds_of(cx, format!("dock-tab-strip-{}", right.0));
+    begin_drag(cx, format!("dock-tab-{tab_a}"));
+    let drop_r = point(strip_r.left() + px(120.), strip_r.center().y);
+    move_drag(cx, drop_r);
+    assert!(
+        cx.debug_bounds("dock-landing-preview").is_none(),
+        "hovering a docked tab strip must not show the dock overlay"
+    );
+    drop_drag(cx, drop_r);
+
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![tab_b, tab_c]
+    );
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(right)
+            .unwrap()
+            .to_vec()),
+        vec![tab_d, tab_a]
+    );
+    assert_eq!(active_folder(&ws, cx), r"C:\a");
+    assert_dock_invariants(&ws, cx);
+
+    // 3) Drag both tabs out of right leaf onto left leaf's strip -> collapses right leaf to single-pane.
+    let strip_l = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    begin_drag(cx, format!("dock-tab-{tab_a}"));
+    drop_drag(cx, point(strip_l.right() - px(32.), strip_l.center().y));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+
+    let strip_l = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    begin_drag(cx, format!("dock-tab-{tab_d}"));
+    drop_drag(cx, point(strip_l.right() - px(32.), strip_l.center().y));
+    assert!(
+        ws.update(cx, |ws, _| ws.dock().is_none()),
+        "moving the last tab out of the second pane collapses back to single-pane mode"
+    );
+    assert_eq!(active_folder(&ws, cx), r"C:\d");
+}
+
+/// Tearing off a tab from a docked pane outside the window opens a new window and cleanly
+/// collapses the vacated source pane (and returns to single-pane when only 1 leaf remains).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn tear_off_from_docked_pane_opens_new_window_and_collapses_leaf(cx: &mut TestAppContext) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+
+    let (_l1, l2, l3) = ws.update_in(cx, |ws, window, cx| {
+        let l1 = ws.promote_to_dock(cx);
+        let l2 = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+            .expect("l2");
+        let l3 = ws
+            .split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\c")), window, cx)
+            .expect("l3");
+        (l1, l2, l3)
+    });
+    wait_active(&ws, cx, r"C:\c");
+
+    // Drag l3's sole tab outside the window -> TabGhost shows, dock overlay hides.
+    let tab_c = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l3).unwrap()[0]);
+    begin_drag(cx, format!("dock-tab-{tab_c}"));
+    let outside = point(px(-40.), px(300.));
+    move_drag(cx, outside);
+    assert!(
+        ws.update(cx, |ws, _| ws.tab_ghost_shown_for_test())
+            .is_some(),
+        "TabGhost should show outside window"
+    );
+    assert!(cx.debug_bounds("dock-landing-preview").is_none());
+    assert!(cx.debug_bounds("dock-compass").is_none());
+    drop_drag(cx, outside);
+
+    let windows = workspaces_open(cx);
+    assert_eq!(windows.len(), 2, "torn-off tab opened a new window");
+    let torn_path = cx.update(|_, cx| {
+        windows[1]
+            .read(cx)
+            .unwrap()
+            .active_view()
+            .read(cx)
+            .display_path()
+            .map(Path::to_path_buf)
+    });
+    assert_eq!(torn_path, Some(p(r"C:\c")));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
+    assert_dock_invariants(&ws, cx);
+
+    // Tear off l2's sole tab -> 3rd window opens and source collapses cleanly to single-pane mode.
+    let tab_b = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l2).unwrap()[0]);
+    begin_drag(cx, format!("dock-tab-{tab_b}"));
+    drop_drag(cx, outside);
+
+    assert_eq!(workspaces_open(cx).len(), 3);
+    assert!(
+        ws.update(cx, |ws, _| ws.dock().is_none()),
+        "source window collapses back to single-pane mode"
+    );
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a"]);
+}
+
+/// Stress test: repeated drag -> split -> merge -> rearrange -> Esc cancel -> close ->
+/// Ctrl+Shift+T reopen across 5 tabs/panes preserves all DockTree invariants with zero leaks.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
+    let dirs = [r"C:\f1", r"C:\f2", r"C:\f3", r"C:\f4", r"C:\f5"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    open_more_tabs(&ws, cx, &dirs[1..]);
+
+    // Round 1: split right from single pane.
+    let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
+    begin_drag(cx, "tab-1".to_owned());
+    drop_drag(cx, point(area.right() - px(40.), area.center().y));
+    assert_dock_invariants(&ws, cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+
+    // Round 2: split left leaf vertically, then outer-bottom, then split right horizontally -> 5 panes.
+    for (zone_sel, outer) in [
+        ("dock-compass-bottom", false),
+        ("dock-outer-bottom", true),
+        ("dock-compass-left", false),
+    ] {
+        let (src_tab, target_leaf) = ws.update(cx, |ws, _| {
+            let dock = ws.dock().unwrap();
+            let leaves = dock.leaves();
+            let multi = leaves
+                .iter()
+                .copied()
+                .find(|&l| dock.leaf_tabs(l).unwrap().len() >= 2)
+                .expect("leaf with >= 2 tabs");
+            let tab = dock.leaf_tabs(multi).unwrap()[0];
+            let target = leaves
+                .iter()
+                .copied()
+                .find(|&l| l != multi)
+                .unwrap_or(multi);
+            (tab, target)
+        });
+        let target_b = bounds_of(cx, format!("dock-leaf-{}", target_leaf.0));
+        begin_drag(cx, format!("dock-tab-{src_tab}"));
+        move_drag(cx, target_b.center());
+        let drop_pt = bounds_of(cx, zone_sel.to_owned()).center();
+        drop_drag(cx, drop_pt);
+        let _ = outer;
+        assert_dock_invariants(&ws, cx);
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 5);
+
+    // Round 3: center-merge two leaves back into leaf 0, then Esc-cancel a drag.
+    for _ in 0..2 {
+        let (src_tab, dst_leaf) = ws.update(cx, |ws, _| {
+            let dock = ws.dock().unwrap();
+            let leaves = dock.leaves();
+            let dst = leaves[0];
+            let src = *leaves.last().unwrap();
+            (dock.leaf_tabs(src).unwrap()[0], dst)
+        });
+        let dst_b = bounds_of(cx, format!("dock-leaf-{}", dst_leaf.0));
+        begin_drag(cx, format!("dock-tab-{src_tab}"));
+        move_drag(cx, dst_b.center());
+        let center = bounds_of(cx, "dock-compass-center".to_owned()).center();
+        drop_drag(cx, center);
+        assert_dock_invariants(&ws, cx);
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+
+    // Reorder inside leaf 0's tab strip (now holds 3 tabs).
+    let (l0, first_tab, last_tab) = ws.update(cx, |ws, _| {
+        let dock = ws.dock().unwrap();
+        let l0 = dock.leaves()[0];
+        let tabs = dock.leaf_tabs(l0).unwrap();
+        (l0, tabs[0], *tabs.last().unwrap())
+    });
+    let last_b = bounds_of(cx, format!("dock-tab-{last_tab}"));
+    begin_drag(cx, format!("dock-tab-{first_tab}"));
+    drop_drag(cx, point(last_b.right() - px(4.), last_b.center().y));
+    assert_dock_invariants(&ws, cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| *ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(l0)
+            .unwrap()
+            .last()
+            .unwrap()),
+        first_tab
+    );
+
+    // Close 4 of 5 tabs via Ctrl+W -> collapses back to single-pane with 1 tab.
+    for _ in 0..4 {
+        cx.simulate_keystrokes("ctrl-w");
+        settle(cx);
+        assert_dock_invariants(&ws, cx);
+    }
+    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+
+    // Reopen 2 closed tabs via Ctrl+Shift+T and dock again cleanly!
+    for _ in 0..2 {
+        cx.simulate_keystrokes("ctrl-shift-t");
+        settle(cx);
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 3);
+
+    let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
+    begin_drag(cx, "tab-2".to_owned());
+    drop_drag(cx, point(area.center().x, area.bottom() - px(40.)));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_dock_invariants(&ws, cx);
+}

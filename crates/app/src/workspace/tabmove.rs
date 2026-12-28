@@ -198,6 +198,11 @@ impl Workspace {
                             || e.position.y >= size.height;
                         let _ = mover.update(cx, |ws, cx| {
                             ws.tab_ghost_moved(outside, e.position, window, cx);
+                            if outside {
+                                ws.clear_dock_drag_hover(cx);
+                            } else {
+                                ws.update_dock_drag_hover(e.position, cx);
+                            }
                         });
                     });
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
@@ -215,6 +220,11 @@ impl Workspace {
                             || e.position.x >= size.width
                             || e.position.y >= size.height;
                         if !outside && !shell.covered_at_cursor(Explorer::owner_from(window)) {
+                            let _ = workspace.update(cx, |ws, cx| {
+                                if ws.tab_drag.tab.is_some() && ws.tab_drag.dock_target.is_some() {
+                                    ws.finish_dock_drop(None, window, cx);
+                                }
+                            });
                             return;
                         }
                         let screen = window.bounds().origin + e.position;
@@ -239,6 +249,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.close_tab_ghost(cx);
+        self.tab_drag.clear_dock();
         let Some(from) = self.tab_drag.tab.take() else {
             return;
         };

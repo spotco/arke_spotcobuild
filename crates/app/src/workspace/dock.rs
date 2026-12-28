@@ -91,18 +91,10 @@ pub(crate) enum DockZone {
     /// Merge into the target leaf's tab strip.
     Center,
     /// Split horizontally with the incoming tab on the left.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "constructed by Slice 3B drag-to-dock overlay")
-    )]
     Left,
     /// Split horizontally with the incoming tab on the right.
     Right,
     /// Split vertically with the incoming tab on top.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "constructed by Slice 3B drag-to-dock overlay")
-    )]
     Top,
     /// Split vertically with the incoming tab on the bottom.
     Bottom,
@@ -618,13 +610,6 @@ impl DockTree {
     }
 
     /// Number of leaf panes in this tree.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "queried by tests and Slice 3B drag-to-dock overlay"
-        )
-    )]
     pub(crate) fn leaf_count(&self) -> usize {
         self.root.leaf_count()
     }
@@ -883,13 +868,7 @@ impl DockTree {
     }
 
     /// Stored ratio of `split_id`, if present.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "queried by tests and Slice 3B drag-to-dock overlay"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) fn split_ratio(&self, split_id: DockSplitId) -> Option<f32> {
         self.root.split_info(split_id).map(|(_, ratio)| ratio)
     }
@@ -1003,46 +982,96 @@ fn build_node_from_session(
     }
 }
 
-/// Painted window-coordinate bounds of the pane area, every docked leaf, and every split
-/// container. Updated each frame during prepaint and queried by splitters and drag-to-dock
-/// overlays.
+/// Painted window-coordinate bounds of the pane area, every docked leaf, every per-pane tab strip,
+/// and every split container. Updated each frame during prepaint and queried by splitters and
+/// drag-to-dock overlays.
 #[derive(Default)]
 pub(crate) struct DockBoundsCache {
     /// Outer bounds of the entire pane area (populated in both single-pane and docked modes).
     pub(crate) area: Option<Bounds<Pixels>>,
     /// Rendered bounds of each docked leaf (its per-pane tab strip + pane body).
     pub(crate) leaves: HashMap<DockLeafId, Bounds<Pixels>>,
+    /// Rendered bounds of each docked leaf's tab strip.
+    pub(crate) strips: HashMap<DockLeafId, Bounds<Pixels>>,
+    /// Rendered bounds of each docked tab item inside its leaf's tab strip.
+    pub(crate) strip_tabs: HashMap<u64, Bounds<Pixels>>,
     /// Rendered bounds of each split container (spanning both children and its divider).
     pub(crate) splits: HashMap<DockSplitId, Bounds<Pixels>>,
-    /// Split bounds from the previous frame, retained across [`Self::begin_frame`] so
-    /// rendering can clamp ratios against each split's last measured size.
+    /// Previous-frame snapshots retained across [`Self::begin_frame`] so render-time readers
+    /// (ratio clamping and drag-to-dock overlays) read the last painted geometry before prepaint.
+    prev_area: Option<Bounds<Pixels>>,
+    prev_leaves: HashMap<DockLeafId, Bounds<Pixels>>,
+    prev_strips: HashMap<DockLeafId, Bounds<Pixels>>,
+    prev_strip_tabs: HashMap<u64, Bounds<Pixels>>,
     prev_splits: HashMap<DockSplitId, Bounds<Pixels>>,
 }
 
 impl DockBoundsCache {
-    /// Prepares the cache for a new render frame, preserving `prev_splits` for ratio clamping.
+    /// Prepares the cache for a new render frame, preserving previous-frame bounds until prepaint.
     pub(crate) fn begin_frame(&mut self) {
+        self.prev_area = self.area.take();
+        self.prev_leaves = std::mem::take(&mut self.leaves);
+        self.prev_strips = std::mem::take(&mut self.strips);
+        self.prev_strip_tabs = std::mem::take(&mut self.strip_tabs);
         self.prev_splits = std::mem::take(&mut self.splits);
-        self.leaves.clear();
-        self.area = None;
+    }
+
+    const fn use_prev(&self) -> bool {
+        self.area.is_none()
     }
 
     /// Outer bounds of the pane area from the last painted frame.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) const fn area(&self) -> Option<Bounds<Pixels>> {
-        self.area
+        match self.area {
+            Some(bounds) => Some(bounds),
+            None => self.prev_area,
+        }
+    }
+
+    fn current_leaves(&self) -> &HashMap<DockLeafId, Bounds<Pixels>> {
+        if self.use_prev() {
+            &self.prev_leaves
+        } else {
+            &self.leaves
+        }
+    }
+
+    fn current_strips(&self) -> &HashMap<DockLeafId, Bounds<Pixels>> {
+        if self.use_prev() {
+            &self.prev_strips
+        } else {
+            &self.strips
+        }
+    }
+
+    fn current_strip_tabs(&self) -> &HashMap<u64, Bounds<Pixels>> {
+        if self.use_prev() {
+            &self.prev_strip_tabs
+        } else {
+            &self.strip_tabs
+        }
     }
 
     /// Rendered bounds of `leaf_id` from the last painted frame.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) fn leaf_bounds(&self, leaf_id: DockLeafId) -> Option<Bounds<Pixels>> {
-        self.leaves.get(&leaf_id).copied()
+        self.current_leaves().get(&leaf_id).copied()
+    }
+
+    /// Rendered content bounds of `leaf_id` (below its per-pane tab strip when present).
+    pub(crate) fn leaf_content_bounds(&self, leaf_id: DockLeafId) -> Option<Bounds<Pixels>> {
+        let leaf = self.leaf_bounds(leaf_id)?;
+        let Some(strip) = self.current_strips().get(&leaf_id).copied() else {
+            return Some(leaf);
+        };
+        let top = strip.bottom().min(leaf.bottom());
+        let height = (leaf.bottom() - top).max(px(0.));
+        if height <= px(0.) {
+            return Some(leaf);
+        }
+        Some(Bounds::new(
+            gpui::point(leaf.left(), top),
+            gpui::size(leaf.size.width, height),
+        ))
     }
 
     /// Rendered bounds of `split_id` from the last painted frame (or previous frame during render).
@@ -1054,24 +1083,40 @@ impl DockBoundsCache {
     }
 
     /// Finds the docked leaf whose painted bounds contain `pos`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) fn leaf_at(&self, pos: Point<Pixels>) -> Option<(DockLeafId, Bounds<Pixels>)> {
-        self.leaves
+        self.current_leaves()
             .iter()
             .find(|(_, bounds)| bounds.contains(&pos))
             .map(|(&id, &bounds)| (id, bounds))
     }
 
+    /// Finds the docked leaf tab strip whose painted bounds contain `pos`.
+    pub(crate) fn strip_at(&self, pos: Point<Pixels>) -> Option<(DockLeafId, Bounds<Pixels>)> {
+        self.current_strips()
+            .iter()
+            .find(|(_, bounds)| bounds.contains(&pos))
+            .map(|(&id, &bounds)| (id, bounds))
+    }
+
+    /// Finds the docked tab item whose painted bounds contain `pos`.
+    pub(crate) fn strip_tab_at(&self, pos: Point<Pixels>) -> Option<(u64, Bounds<Pixels>)> {
+        self.current_strip_tabs()
+            .iter()
+            .find(|(_, bounds)| bounds.contains(&pos))
+            .map(|(&id, &bounds)| (id, bounds))
+    }
+
+    /// Rendered bounds of docked tab `tab_id` inside its leaf's tab strip.
+    pub(crate) fn strip_tab_bounds(&self, tab_id: u64) -> Option<Bounds<Pixels>> {
+        self.current_strip_tabs().get(&tab_id).copied()
+    }
+
     /// Iterates all painted docked leaves and their bounds.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
+    #[cfg(test)]
     pub(crate) fn iter_leaves(&self) -> impl Iterator<Item = (DockLeafId, Bounds<Pixels>)> + '_ {
-        self.leaves.iter().map(|(&id, &bounds)| (id, bounds))
+        self.current_leaves()
+            .iter()
+            .map(|(&id, &bounds)| (id, bounds))
     }
 }
 
@@ -1096,19 +1141,11 @@ pub(super) fn record_dock_bounds(
 
 impl Workspace {
     /// Current recursive dock tree, if the window is in docked multi-pane mode.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) const fn dock(&self) -> Option<&DockTree> {
         self.dock.as_ref()
     }
 
     /// Shared cache of the outer pane area, docked leaf bounds, and split container bounds.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) fn dock_bounds(&self) -> Rc<RefCell<DockBoundsCache>> {
         Rc::clone(&self.dock_bounds)
     }
@@ -1227,10 +1264,6 @@ impl Workspace {
     }
 
     /// Docks `tab_id` onto `target_leaf` in `zone`, promoting legacy layouts if needed.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) fn dock_tab_onto_leaf(
         &mut self,
         tab_id: u64,
@@ -1253,10 +1286,6 @@ impl Workspace {
 
     /// Docks `tab_id` onto the outer edge of the pane area (wrapping the whole root tree).
     /// Promotes from single-pane or legacy 2-pane mode automatically when needed.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by Slice 3B drag-to-dock overlay")
-    )]
     pub(crate) fn dock_tab_onto_root(
         &mut self,
         tab_id: u64,
@@ -1869,6 +1898,7 @@ impl Workspace {
             .id(("dock-tab-strip", leaf_id.0 as usize))
             .debug_selector(move || format!("dock-tab-strip-{}", leaf_id.0))
             .a11y(gpui::Role::TabList, t!("sidebar.tabs").into_owned())
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -1889,17 +1919,29 @@ impl Workspace {
             } else {
                 theme::clear()
             })
+            .child(record_dock_bounds(
+                &self.dock_bounds,
+                move |cache, bounds| {
+                    cache.strips.insert(leaf_id, bounds);
+                },
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     this.activate_dock_leaf(leaf_id, window, cx);
                 }),
             )
-            .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal_line()))
+            .drag_over::<DraggedTab>(|s, _, _, _| {
+                s.border_color(theme::signal_line())
+                    .bg(theme::signal_wash())
+            })
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                this.tab_drag.clear_dock();
                 let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                this.tab_drag.tabs_origin = None;
                 if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
-                    this.move_tab_to_dock_leaf(tab_id, leaf_id, None, window, cx);
+                    let at = this.dock_strip_drop_index(leaf_id, tab_id, window.mouse_position());
+                    this.move_tab_to_dock_leaf(tab_id, leaf_id, Some(at), window, cx);
                 }
             }))
             .child(
@@ -1914,6 +1956,91 @@ impl Workspace {
             )
             .child(add)
             .into_any_element()
+    }
+
+    /// Computes the target insertion index inside `leaf_id`'s tab strip for `moving_tab_id`
+    /// dropped at `at` (counting other tabs whose horizontal midline is to the left of `at.x`).
+    fn dock_strip_drop_index(
+        &self,
+        leaf_id: DockLeafId,
+        moving_tab_id: u64,
+        at: Point<Pixels>,
+    ) -> usize {
+        let Some(tab_ids) = self.dock.as_ref().and_then(|d| d.leaf_tabs(leaf_id)) else {
+            return 0;
+        };
+        let cache = self.dock_bounds.borrow();
+        let mut slot = 0usize;
+        for &tab_id in tab_ids {
+            if tab_id == moving_tab_id {
+                continue;
+            }
+            if let Some(bounds) = cache.strip_tab_bounds(tab_id) {
+                if at.x > bounds.center().x {
+                    slot += 1;
+                }
+            } else {
+                slot += 1;
+            }
+        }
+        slot
+    }
+
+    /// Live-reorders a dragged tab inside its own docked leaf tab strip once the pointer crosses
+    /// another tab's midline.
+    fn on_dock_tab_drag_move(
+        &mut self,
+        leaf_id: DockLeafId,
+        over_tab_id: u64,
+        e: &gpui::DragMoveEvent<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tab_drag.moved {
+            return;
+        }
+        let Some(from_ix) = self.tab_drag.tab else {
+            return;
+        };
+        let Some(from_tab_id) = self.tabs.get(from_ix).map(|t| t.id) else {
+            return;
+        };
+        if from_tab_id == over_tab_id {
+            return;
+        }
+        let p = e.event.position;
+        let b = e.bounds;
+        if p.y < b.top() || p.y > b.bottom() {
+            return;
+        }
+        let Some(dock) = &mut self.dock else {
+            return;
+        };
+        if dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
+            return;
+        }
+        let Some(tabs) = dock.leaf_tabs(leaf_id) else {
+            return;
+        };
+        let (Some(from_pos), Some(over_pos)) = (
+            tabs.iter().position(|&t| t == from_tab_id),
+            tabs.iter().position(|&t| t == over_tab_id),
+        ) else {
+            return;
+        };
+        if !super::tabdrag::crosses(
+            from_pos,
+            over_pos,
+            p.x.into(),
+            b.left().into(),
+            b.size.width.into(),
+        ) {
+            return;
+        }
+        if dock.move_tab_to_leaf(from_tab_id, leaf_id, Some(over_pos)) {
+            self.tab_drag.moved = true;
+            self.sync_active_from_dock();
+            cx.notify();
+        }
     }
 
     fn dock_tab_meta(
@@ -1978,6 +2105,7 @@ impl Workspace {
             .debug_selector(move || format!("dock-tab-{id}"))
             .a11y(gpui::Role::Tab, title.clone())
             .aria_selected(is_leaf_active)
+            .relative()
             .flex()
             .items_center()
             .gap(theme::s_4())
@@ -1989,6 +2117,17 @@ impl Workspace {
             .rounded(theme::r_4())
             .cursor_pointer()
             .text_size(theme::fs_12())
+            .child(record_dock_bounds(
+                &self.dock_bounds,
+                move |cache, bounds| {
+                    cache.strip_tabs.insert(id, bounds);
+                },
+            ))
+            .on_drag_move(
+                cx.listener(move |this, e: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                    this.on_dock_tab_drag_move(leaf_id, id, e, cx);
+                }),
+            )
             .when(is_leaf_active && is_active_leaf, |d| {
                 d.bg(theme::paper())
                     .border_1()

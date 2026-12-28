@@ -873,10 +873,10 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "the menu order page's menu, its row of icons and its box of hidden entries: rows reordered",
     ),
     (
-        "workspace/panes.rs",
+        "workspace/dock_overlay.rs",
         1,
         0,
-        "a tab on the half of the window that splits",
+        "a tab on the drag-to-dock overlay (compass, edges, outer paddles)",
     ),
     ("workspace/pindrop.rs", 1, 0, "a tab on the favorites"),
     (

@@ -11,10 +11,9 @@ use std::time::Instant;
 use gpui::{
     AnyElement, Context, Entity, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::sides::Spot;
-use super::{DraggedTab, Tab, Workspace};
+use super::{Tab, Workspace};
 use crate::explorer::{Explorer, PaneInfo};
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -580,81 +579,6 @@ impl Workspace {
         } else {
             pane
         }
-    }
-
-    /// While dragging a tab over the content area, the right half is a drop zone for split view
-    /// (Arc's split gesture). With the tabs on top and the window split, the side the tab isn't
-    /// on is. None where the split would show nothing of it: in a window too narrow for two
-    /// folders, or with a page that takes the whole width.
-    pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.dock.is_some() {
-            return None;
-        }
-        let from = self.tab_drag.tab?;
-        let into = self.active;
-        let on_top = Self::horizontal_tabs(cx);
-        if self.too_narrow()
-            || self.tabs.get(from).is_none_or(Tab::is_split)
-            || !self.can_be_beside(from)
-        {
-            return None;
-        }
-        if on_top {
-            // The last tab of the window has nothing to go beside.
-            if self.tabs.len() < 2 {
-                return None;
-            }
-        } else if from == into || self.tabs[into].is_split() {
-            return None;
-        }
-        let room = self.panes_width_hint() - theme::paper_gap();
-        let to_right = self.sides.is_none() || !self.is_right(from);
-        let width = if self.sides.is_none() {
-            room / 2.
-        } else if to_right {
-            room * (1. - self.drawn_ratio())
-        } else {
-            room * self.drawn_ratio() - theme::paper_gap()
-        };
-        let title = self.tabs[from].view().read(cx).tab_title();
-        Some(
-            div()
-                .id("split-drop-zone")
-                .debug_selector(|| "split-drop-zone".into())
-                .absolute()
-                .top(Self::top_rows_height(cx))
-                .bottom(theme::paper_gap())
-                .map(|zone| {
-                    if to_right {
-                        zone.right(theme::paper_gap())
-                    } else {
-                        zone.left(theme::sidebar_width())
-                    }
-                })
-                .w(width)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_paper())
-                .border_2()
-                .border_color(theme::signal_line())
-                .bg(theme::signal_wash())
-                .text_color(theme::text())
-                .font_weight(theme::FW_STRONG)
-                .child(t!("split.drop_here", name = title).to_string())
-                .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
-                .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                    // The tab may already have moved during the drag; use its current index.
-                    let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                    if on_top {
-                        this.move_to_side(from, to_right, None, cx);
-                        this.focus_active(window, cx);
-                    } else {
-                        this.merge_tabs(from, into, window, cx);
-                    }
-                }))
-                .into_any_element(),
-        )
     }
 
     /// Content area width (right of the sidebar), from the last painted viewport width.
