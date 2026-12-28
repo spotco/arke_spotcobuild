@@ -111,6 +111,12 @@ impl Explorer {
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+            || self
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
         {
             Some(TypingIn::Search)
         } else {
@@ -132,11 +138,13 @@ impl Explorer {
         if self.path_bar.editing {
             self.stop_edit_path(window, cx);
         }
+        self.close_search_popup(cx);
         if self
             .filter_input
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+            || self.panel.focus.is_focused(window)
         {
             window.focus(&self.list_focus, cx);
             cx.notify();

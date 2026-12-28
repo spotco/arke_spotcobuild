@@ -28,6 +28,15 @@ pub fn format_size(bytes: u64) -> String {
     )
 }
 
+/// Compact file size without a space before the unit (e.g. `5.5KB`, `6.2MB`, `12B`). Base
+/// follows the setting (default 1024).
+pub fn format_size_compact(bytes: u64) -> String {
+    format_size_compact_base(
+        bytes,
+        DECIMAL_SIZES.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
 /// The Size column shows every size in KB, as File Explorer does (#1049). Process-wide.
 static KB_COLUMN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -67,10 +76,19 @@ fn format_kb(bytes: u64, step: u64) -> String {
 
 /// File size in base 1000 if `decimal`, otherwise 1024.
 pub fn format_size_base(bytes: u64, decimal: bool) -> String {
+    format_size_with_sep(bytes, decimal, " ")
+}
+
+/// Compact file size without a space before the unit (`5.5KB`, `6.2MB`, `12B`).
+pub fn format_size_compact_base(bytes: u64, decimal: bool) -> String {
+    format_size_with_sep(bytes, decimal, "")
+}
+
+fn format_size_with_sep(bytes: u64, decimal: bool, gap: &str) -> String {
     const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
     let step = if decimal { 1000.0 } else { 1024.0 };
     if (bytes as f64) < step {
-        return format!("{bytes} B");
+        return format!("{bytes}{gap}B");
     }
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -79,9 +97,9 @@ pub fn format_size_base(bytes: u64, decimal: bool) -> String {
         unit += 1;
     }
     if value < 10.0 {
-        format!("{value:.1} {}", UNITS[unit])
+        format!("{value:.1}{gap}{}", UNITS[unit])
     } else {
-        format!("{value:.0} {}", UNITS[unit])
+        format!("{value:.0}{gap}{}", UNITS[unit])
     }
 }
 

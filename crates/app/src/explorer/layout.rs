@@ -631,78 +631,18 @@ pub(super) fn fit_crumbs(
     (plan_crumbs(full, cap16, min, avail + spare, more), true)
 }
 
-/// Narrowest search box that still shows its text field. Below it, an empty search box that isn't
-/// in use shows only its magnifier.
-pub(super) fn search_min() -> Pixels {
-    crate::theme::scaled_px(120.)
-}
-
-/// What the search box in the title row is doing, which decides its width.
+/// What the search popup is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SearchBox {
-    /// Not focused; `text`: it holds a query (or a search runs).
+    /// Closed; `text`: it holds a query (or a search runs).
     Idle { text: bool },
-    /// Focused: grows with its text.
+    /// Open and active.
     Typing,
-}
-
-/// Width of the search box in `room` (the title row between its buttons). `rest`: its usual
-/// width. While typing it grows with `content` (what it needs to show the text, its icon, clear
-/// button and scope chip) into the rest of `room`. Zero `room` (not measured yet): the usual
-/// width.
-pub(super) fn search_width(
-    room: Pixels,
-    state: SearchBox,
-    rest: Pixels,
-    content: Pixels,
-) -> Pixels {
-    if room <= px(0.) {
-        return rest;
-    }
-    let fitted = match state {
-        SearchBox::Typing => content.max(rest).min(room),
-        SearchBox::Idle { .. } => rest.min(room),
-    };
-    if fitted >= search_min() {
-        return fitted;
-    }
-    match state {
-        // In use: keep the field as long as there's room for it.
-        SearchBox::Typing | SearchBox::Idle { text: true } => search_min().min(room),
-        SearchBox::Idle { text: false } => theme::h_ctl(),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn search_box_width_per_state() {
-        let rest = px(400.);
-        let idle = SearchBox::Idle { text: false };
-        let with_text = SearchBox::Idle { text: true };
-        let typing = SearchBox::Typing;
-        let w = |room: f32, state: SearchBox, content: f32| {
-            search_width(px(room), state, rest, px(content))
-        };
-        // A roomy row: the usual width, idle with or without text.
-        assert_eq!(w(900., idle, 0.), rest);
-        assert_eq!(w(900., with_text, 1200.), rest);
-        // Typing grows with the text from the usual width into the room there is.
-        assert_eq!(w(900., typing, 0.), rest);
-        assert_eq!(w(900., typing, 300.), rest);
-        assert_eq!(w(900., typing, 600.), px(600.));
-        assert_eq!(w(900., typing, 1200.), px(900.));
-        // A narrow row: the box takes what there is.
-        assert_eq!(w(260., idle, 0.), px(260.));
-        // Narrower still: an unused box folds to its magnifier, one in use keeps its minimum.
-        assert_eq!(w(100., idle, 0.), theme::h_ctl());
-        assert_eq!(w(100., with_text, 0.), px(100.));
-        assert_eq!(w(100., typing, 900.), px(100.));
-        // Not measured yet.
-        assert_eq!(w(0., idle, 0.), rest);
-    }
 
     fn input(bar: f32) -> FitInput {
         FitInput {

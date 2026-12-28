@@ -26,7 +26,7 @@
 //!   more than the pile shows, in a thin row of its own ([`Explorer::corner_beside`]). It never
 //!   covers a file.
 
-use arke_core::format::{format_count, format_size};
+use arke_core::format::{format_count, format_size_compact};
 use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Window, div,
     prelude::*,
@@ -37,9 +37,36 @@ use super::Explorer;
 use crate::a11y::A11yExt as _;
 use crate::theme;
 
+/// Formats selected file/folder counts and optional total size as e.g.
+/// `"6 files, 5.5KB"`, `"6 folders, 6.2MB"`, or `"6 files, 5 folders, 6.7MB"`.
+fn format_selection_summary(
+    files: usize,
+    folders: usize,
+    size: Option<u64>,
+    calculating: bool,
+) -> Option<String> {
+    if files == 0 && folders == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(4);
+    if files > 0 {
+        parts.push(tn!("props.n_files", files).into_owned());
+    }
+    if folders > 0 {
+        parts.push(tn!("props.n_folders", folders).into_owned());
+    }
+    if let Some(bytes) = size {
+        parts.push(format_size_compact(bytes));
+    }
+    if calculating {
+        parts.push(t!("props.calculating").into_owned());
+    }
+    Some(parts.join(", "))
+}
+
 impl Explorer {
     /// What the row says: the folder's or the search's info ("6 items"), and with a selection
-    /// "1 selected · 12 B". `None` where no list is shown for it to count (a folder that failed to
+    /// "1 file, 12B". `None` where no list is shown for it to count (a folder that failed to
     /// open, an empty disc).
     fn status_texts(&self, cx: &App) -> Option<(String, Option<String>)> {
         let blank_disc = !self.search.mode
@@ -56,60 +83,45 @@ impl Explorer {
         (!info.is_empty() || selection.is_some()).then_some((info, selection))
     }
 
-    /// "3 selected · 1.2 MB": the size as far as the selection's totals know it (folders count
-    /// once their size is known). In search results only the count, once something is selected
-    /// (until then the hit under the cursor only stands in for a selection).
+    /// Selected items summary next to the pane filter: `"6 files, 5.5KB"`, `"6 folders, 6.2MB"`,
+    /// or `"6 files, 5 folders, 6.7MB"`; `None` when nothing is selected.
     fn chip_selection_text(&self) -> Option<String> {
-        let count = if self.search.mode {
-            if !self.search_pick.picked {
+        if self.search.mode {
+            if !self.search_pick.picked || self.search_pick.selection.is_empty() {
                 return None;
             }
-            self.search_selected_count()
-        } else {
-            self.selection.len()
-        };
+            let results = self.search.results.as_ref()?;
+            let mut files = 0usize;
+            let mut folders = 0usize;
+            let mut size = 0u64;
+            for hit in results
+                .hits
+                .iter()
+                .filter(|hit| self.search_pick.selection.contains(&hit.rel))
+            {
+                if hit.entry.is_dir_like() {
+                    folders += 1;
+                } else {
+                    files += 1;
+                    size += hit.entry.size;
+                }
+            }
+            let known_size = (files > 0).then_some(size);
+            return format_selection_summary(files, folders, known_size, false);
+        }
+        let count = self.selection.len();
         if count == 0 {
             return None;
         }
-        let mut text = t!("sel.count", count = format_count(count)).into_owned();
-        if let Some(size) = self.selected_size().filter(|_| !self.search.mode) {
-            text.push_str(" · ");
-            text.push_str(&format_size(size));
-            // Folders whose size the list doesn't work out here: how many the total leaves out
-            // ("Calculate size" follows, `asked_sizes.rs`).
-            if let Some(totals) = self.selection_totals()
-                && totals.unsized_dirs > 0
-            {
-                text.push_str(&tn!("sel.left_out", totals.unsized_dirs));
-            }
+        if let Some(totals) = self.selection_totals() {
+            return format_selection_summary(
+                totals.files,
+                totals.dirs,
+                totals.size,
+                totals.asked_dirs_computing > 0,
+            );
         }
-        if !self.search.mode
-            && self
-                .selection_totals()
-                .is_some_and(|t| t.asked_dirs_computing > 0)
-        {
-            text.push_str(" · ");
-            text.push_str(&t!("props.calculating"));
-        }
-        // One file or folder: when it was changed and made, as File Explorer's details line has
-        // them. Dates come from the totals already taken, formatted once a minute at most.
-        if count == 1
-            && !self.search.mode
-            && let Some(totals) = self.selection_totals()
-        {
-            let full = crate::prefs::full_dates();
-            if let Some((_, modified)) = totals.modified {
-                let date = self.modified_date_text(Some(modified));
-                text.push_str(" · ");
-                text.push_str(&t!("sel.modified", date = date.to_string()));
-            }
-            if let Some(created) = totals.created {
-                let date = self.date_text(Some(created), full);
-                text.push_str(" · ");
-                text.push_str(&t!("sel.created", date = date.to_string()));
-            }
-        }
-        Some(text)
+        Some(t!("sel.count", count = format_count(count)).into_owned())
     }
 
     /// The status row along the bottom of the paper, under the list. Always drawn while the
@@ -155,13 +167,10 @@ impl Explorer {
         }
         let (_, selection) = texts.unwrap_or_default();
         let pane_filter = self.render_pane_filter(window, cx);
-        // When the bottom-left filter box is shown in folder mode, its placeholder already shows
-        // the item count, so omit the duplicate `"N items"` label while keeping non-duplicate
-        // info (scanning status, hidden count, cached state, folder total size, etc.).
+        // Next to the bottom-left pane filter, only show info about selected items (empty if none
+        // selected). In search mode (where the pane filter is absent), keep search match info.
         let info = if pane_filter.is_some() {
-            let mut parts = self.info_parts_without_item_count(cx);
-            parts.extend(self.status_total_parts());
-            parts.join(" · ")
+            String::new()
         } else {
             let mut parts = self.info_parts(cx);
             parts.extend(self.status_total_parts());

@@ -1008,7 +1008,7 @@ fn date_modified_always_shows_absolute_local_time_and_fits_column(cx: &mut TestA
         "missing timestamp should stay empty: {missing_row:?}"
     );
 
-    // Selection/status summary uses the same absolute modified date for single selection.
+    // Selection status summary reports the compact file count and size without relative dates.
     view.update(cx, |v, cx| {
         v.selection.clear();
         v.selection.select_name(Arc::from("yesterday.txt"));
@@ -1019,7 +1019,7 @@ fn date_modified_always_shows_absolute_local_time_and_fits_column(cx: &mut TestA
         .read_with(cx, crate::explorer::Explorer::status_line)
         .expect("status line");
     assert!(
-        status.contains("Modified 12/26/2026 7:44 PM"),
+        status.contains("1 file, 20B"),
         "single-selection status summary: {status:?}"
     );
     assert!(

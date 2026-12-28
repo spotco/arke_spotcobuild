@@ -966,15 +966,14 @@ impl Explorer {
         (full, cap16, min, more)
     }
 
-    /// The tag after the breadcrumbs, and whether it is a filter's. While search results show in
-    /// place of the folder it says so (#562), with the place searched. A filtered pane beside the
-    /// active one says its query: the search box shows the active pane's, and this keeps a
-    /// filtered pane standing out at a glance (#216); a click brings it back to the box.
+    /// The tag after the breadcrumbs, and whether it is clickable/clearable. While popup search
+    /// results or a popup filter query are active, it says so right in the path bar (a click
+    /// reopens the `Alt+Shift+F` search popup, and × clears it).
     fn path_tag(&self) -> Option<(String, bool)> {
         if let Some(place) = self.search_place() {
-            return Some((t!("search.results_in", place = place).into_owned(), false));
+            return Some((t!("search.results_in", place = place).into_owned(), true));
         }
-        let filtered = self.pane.split && !self.pane.active && !self.query.trim().is_empty();
+        let filtered = !self.query.trim().is_empty();
         filtered.then(|| (self.query.clone(), true))
     }
 
@@ -999,15 +998,10 @@ impl Explorer {
     }
 
     /// The path bar's room outside its breadcrumbs: the bar's line and padding, the recent
-    /// locations button (`v`), the blank area for clicking to edit, and with the search in the
-    /// path box (tabs in the title bar) its magnifier. Neither outer › chevron is drawn (#366).
-    fn path_chrome(&self) -> Pixels {
-        let magnifier = if self.display.search_in_path {
-            theme::h_ctl_xs()
-        } else {
-            Pixels::ZERO
-        };
-        px(2.) + theme::s_4() * 2. + theme::s_20() + path_blank_min() + magnifier
+    /// locations button (`v`), and the blank area for clicking to edit. Neither outer › chevron is
+    /// drawn (#366).
+    fn path_chrome() -> Pixels {
+        px(2.) + theme::s_4() * 2. + theme::s_20() + path_blank_min()
     }
 
     /// Segments to draw (index, name/path, and optional max width cap; `None` entry is the
@@ -1104,7 +1098,7 @@ impl Explorer {
         // The slot is the bar's share of the pane row and what the rest left over, the same in
         // every folder (`Explorer::row_layout`, #528): parents truncate before collapsing into "…"
         // (#366). Search results shown here take the room of their tag too (#562).
-        let avail = slot - self.path_chrome() - self.search_tag_width(window);
+        let avail = slot - Self::path_chrome() - self.search_tag_width(window);
         let (full, cap16, min, more) = Self::crumb_widths(crumbs, window);
         super::layout::fit_crumbs(
             &full,
@@ -1117,24 +1111,14 @@ impl Explorer {
     }
 
     /// The path bar's slot in the pane row: the bar fills it. `compact`: the slot is narrow, so it
-    /// shows only the current folder. `search`: tabs in the title bar, the slot shows the search
-    /// box instead, at the same width (`explorer/top_bar.rs`), so nothing in the row moves.
+    /// The path bar in its slot (`compact`: only the current folder).
     pub(super) fn render_path_slot(
         &mut self,
         compact: bool,
-        search: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content = if search {
-            let state = self.search_box_state(window, cx);
-            let width = self.path_bar.slot.get();
-            self.sync_search_placeholder(width, window, cx);
-            self.render_filter_box(state, width, true, window, cx)
-                .into_any_element()
-        } else {
-            self.render_path_bar(compact, window, cx)
-        };
+        let content = self.render_path_bar(compact, window, cx);
         let slot = Rc::clone(&self.path_bar.slot);
         // The breadcrumbs collapse based on this width: when it changes, draw once more with the
         // new value (the slot's width doesn't depend on its content, so this settles at once).
@@ -1242,15 +1226,11 @@ impl Explorer {
             self.crumb_elements(compact, window, cx)
         };
         let open_menu = self.path_bar.popup.as_ref().map(|p| p.menu);
-        // Search results shown in place of the folder: a tag saying so (#562), as File Explorer's
-        // address bar ends in "Search results in …".
+        // Search results or active popup filter: a clickable tag saying so (#562), with × to clear.
         let search_tag = self
             .path_tag()
             .filter(|_| !on_home)
             .map(|(label, filter)| path_tag_element(label, filter, cx));
-        // Tabs in the title bar: the magnifier at the bar's end turns it into the search box.
-        let magnifier =
-            (self.display.search_in_path && !on_home).then(|| Self::path_search_magnifier(cx));
         // The bar fills its slot. Pointed at, its hairline shows, as a text box's at rest; the
         // crumbs light up inside it.
         bar.cursor_text()
@@ -1298,7 +1278,6 @@ impl Explorer {
             .when(!compact, |bar| {
                 bar.child(Self::recent_button(open_menu == Some(Menu::Recent), cx))
             })
-            .children(magnifier)
             .into_any_element()
     }
 

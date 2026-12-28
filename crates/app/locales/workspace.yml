@@ -3401,6 +3401,24 @@ cmd.focus_pane_filter:
   uk: Перейти до фільтра панелі
   sk: Zamerať filter panela
   cs: Zaměřit filtr panelu
+cmd.focus_pane_subfolders:
+  en: Search in subfolders
+  zh-TW: 在子資料夾中篩選
+  zh-CN: 在子文件夹中筛选
+  de: In Unterordnern filtern
+  es: Filtrar en subcarpetas
+  pt-BR: Filtrar em subpastas
+  ja: サブフォルダーをフィルター
+  ru: "Фильтр в подпапках"
+  fr: "Filtrer dans les sous-dossiers"
+  ko: "하위 폴더에서 필터링"
+  th: "กรองในโฟลเดอร์ย่อย"
+  vi: Lọc trong thư mục con
+  it: Filtra nelle sottocartelle
+  pl: Filtruj w podfolderach
+  uk: Фільтрувати у вкладених папках
+  sk: Filtrovať v podpriečinkoch
+  cs: Filtrovat v podsložkách
 cmd.toggle_subfolders:
   en: Toggle subfolders
   zh-TW: 切換子資料夾

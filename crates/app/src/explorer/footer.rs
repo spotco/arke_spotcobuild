@@ -34,9 +34,9 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{
-    ApplyPaneFilter, CycleFolderSortOrder, Explorer, FocusPaneFilter, IconSize, ToggleSubfolders,
-    ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall,
-    ViewList, ViewMode, ViewPhotos, same_folder,
+    ApplyPaneFilter, CycleFolderSortOrder, Explorer, FocusPaneFilter, FocusPaneSubfolders,
+    IconSize, ToggleSubfolders, ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge,
+    ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode, ViewPhotos, same_folder,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -551,17 +551,48 @@ impl Explorer {
             .remove_paths(removed.to_vec());
     }
 
-    /// Action handler for `FocusPaneFilter`.
-    pub(super) fn focus_pane_filter(
+    /// Action handler for `FocusPaneFilter` (`Ctrl+F`).
+    pub(crate) fn focus_pane_filter(
         &mut self,
         _: &FocusPaneFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search.mode || !self.display.status_chip {
+        if !self.display.status_chip {
             return;
         }
+        self.close_search_popup(cx);
+        if self.search.mode {
+            self.reset_filter(cx);
+        }
         self.close_footer_view_menu(None, cx);
+        self.footer
+            .filter_input
+            .update(cx, TextInput::select_all_text);
+        let focus = self.footer.filter_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Action handler for `FocusPaneSubfolders` (`Ctrl+Shift+F`): always turns subfolders on
+    /// (never toggles off) and focuses the bottom-left pane filter input.
+    pub(crate) fn focus_pane_subfolders(
+        &mut self,
+        _: &FocusPaneSubfolders,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.display.status_chip {
+            return;
+        }
+        self.close_search_popup(cx);
+        if self.search.mode {
+            self.reset_filter(cx);
+        }
+        self.close_footer_view_menu(None, cx);
+        if !self.shows_shelf() && self.failed.is_none() && self.model.is_some() {
+            self.set_subfolders_mode(true, cx);
+        }
         self.footer
             .filter_input
             .update(cx, TextInput::select_all_text);
@@ -1041,7 +1072,9 @@ impl Explorer {
         };
         let cmd_tip =
             crate::commands::with_key(t!("cmd.toggle_subfolders"), "toggle_subfolders", cx);
-        let sub_tip = format!("{state_tip}\n{cmd_tip}");
+        let search_tip =
+            crate::commands::with_key(t!("cmd.focus_pane_subfolders"), "focus_pane_subfolders", cx);
+        let sub_tip = format!("{state_tip}\n{cmd_tip}\n{search_tip}");
         let key_hint = crate::commands::key_now("toggle_subfolders", cx);
         let ultra_compact = self.footer_ultra_compact();
         let weak = cx.entity().downgrade();
@@ -1237,6 +1270,16 @@ impl Explorer {
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window)
+        {
+            window.focus(&self.list_focus, cx);
+        }
+        if !self.panel.popup_open
+            && (self
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self.panel.focus.is_focused(window))
         {
             window.focus(&self.list_focus, cx);
         }

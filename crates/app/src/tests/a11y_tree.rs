@@ -396,8 +396,11 @@ fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
     while stop(cx) != "search" {
         cx.simulate_keystrokes("tab");
         tabs += 1;
-        assert!(tabs < 10, "Tab never reaches the search box");
+        assert!(tabs < 10, "Tab never reaches the pane filter");
     }
+    // Open the popup search with Alt+Shift+F; it follows search_default (Subfolders) and leaves
+    // the folder listed until the first character is typed.
+    cx.simulate_keystrokes("alt-shift-f");
     let focused = super::screen::Screen::read(cx)
         .focused()
         .map_or_else(String::new, |n| n.label().to_owned());
@@ -415,7 +418,7 @@ fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
     assert_eq!(stop(cx), "list0");
     assert_eq!(list(cx), folder, "Tab reaches the folder's files");
 
-    cx.simulate_keystrokes("shift-tab");
+    cx.simulate_keystrokes("alt-shift-f");
     assert_eq!(stop(cx), "search");
     cx.simulate_input("a");
     let searching = list(cx).0;
@@ -437,12 +440,12 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
     let panel = super::search::panel_read;
     let on = super::search::panel_name;
 
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     assert_eq!(stop(cx), "search");
     assert!(!panel(cx).0, "the box has the keyboard");
     cx.simulate_keystrokes("tab");
     assert_eq!(stop(cx), "list0", "Tab passes the panel by");
-    cx.simulate_keystrokes("shift-tab");
+    cx.simulate_keystrokes("alt-shift-f");
     assert_eq!(stop(cx), "search");
     cx.simulate_keystrokes("alt-down");
     assert_eq!(stop(cx), "search");
@@ -458,7 +461,7 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
     cx.simulate_keystrokes("tab");
     assert_eq!(stop(cx), "list0", "Tab leaves the panel");
 
-    // Backwards: the box, then the row.
+    // Backwards: the pane filter stop, then the row.
     cx.simulate_keystrokes("shift-tab");
     assert_eq!(stop(cx), "search");
     cx.simulate_keystrokes("shift-tab");
@@ -1971,7 +1974,7 @@ fn the_search_panel_is_text_a_reader_reaches(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-down");
     let t = tree(cx);
     let texts = texts(&t);
-    for id in ["focus_filter", "focus_search", "focus_computer_search"] {
+    for id in ["focus_filter", "focus_computer_search"] {
         let key = cx
             .update(|_, cx| crate::commands::key_now(id, cx))
             .expect("it has a key");

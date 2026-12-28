@@ -342,14 +342,20 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "focus_filter",
         EXPLORER_PAGES,
-        ["ctrl-f"],
+        ["alt-shift-f"],
         crate::explorer::FocusFilter
     ),
     command!(
         "focus_pane_filter",
-        EXPLORER,
-        [],
+        EXPLORER_PAGES,
+        ["ctrl-f"],
         crate::explorer::FocusPaneFilter
+    ),
+    command!(
+        "focus_pane_subfolders",
+        EXPLORER_PAGES,
+        ["ctrl-shift-f"],
+        crate::explorer::FocusPaneSubfolders
     ),
     command!(
         "toggle_subfolders",
@@ -366,7 +372,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "focus_search",
         EXPLORER_PAGES,
-        ["ctrl-shift-f"],
+        [],
         crate::explorer::FocusSearch
     ),
     command!(
@@ -628,6 +634,8 @@ const MOVES_FOCUS: &[&str] = &[
     "focus_prev_region",
     "focus_path_bar",
     "focus_filter",
+    "focus_pane_filter",
+    "focus_pane_subfolders",
     "focus_search",
     "focus_computer_search",
     "global_search",

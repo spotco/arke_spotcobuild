@@ -1179,6 +1179,7 @@ fn mixed_multi_select_in_search_keeps_cursor_on_remaining_selected_hit(cx: &mut 
     });
     // Sort by name so order is deterministic: 0=alpha_a.txt, 1=alpha_b.txt, 2=alpha_dir (or dir
     // first). Find exact indices dynamically.
+    cx.simulate_keystrokes("down");
     view.update(cx, |v, cx| {
         v.click_search_header(arke_core::SearchColumn::Name, cx);
     });
@@ -1261,6 +1262,7 @@ fn batch_rename_in_search_prunes_hidden_category_items(cx: &mut TestAppContext) 
             .as_ref()
             .is_some_and(|r| !r.searching && r.hits.len() == 3)
     });
+    cx.simulate_keystrokes("down");
     settle(cx);
 
     let (dir_row, one_row, two_row) = view.read_with(cx, |v, _| {
@@ -1338,6 +1340,7 @@ fn async_text_filter_keeps_selection_and_rename_for_matching_new_folder(cx: &mut
     wait_until(cx, &view, "async filter settled", |v| {
         v.view().is_some_and(|e| e.len() == 1)
     });
+    cx.simulate_keystrokes("down");
     settle(cx);
 
     // Create a new folder ("New folder"), which matches the filter.

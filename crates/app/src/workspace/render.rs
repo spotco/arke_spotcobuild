@@ -231,12 +231,22 @@ impl Render for Workspace {
                 this.page_key(window, cx, |e, window, cx| e.focus_search(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusFilter, window, cx| {
-                // A page with a search box of its own (the Recycle Bin, Home) keeps the key
+                this.page_key(window, cx, |e, window, cx| e.focus_filter(a, window, cx));
+            }))
+            .on_action(cx.listener(|this, a: &crate::explorer::FocusPaneFilter, window, cx| {
+                // A page with a search box of its own (the Recycle Bin, Home) keeps Ctrl+F
                 // (#559); otherwise the page steps aside for the folder under it (#77).
                 if !this.focus_page_search(window, cx) {
-                    this.page_key(window, cx, |e, window, cx| e.focus_filter(a, window, cx));
+                    this.page_key(window, cx, |e, window, cx| e.focus_pane_filter(a, window, cx));
                 }
             }))
+            .on_action(cx.listener(
+                |this, a: &crate::explorer::FocusPaneSubfolders, window, cx| {
+                    this.page_key(window, cx, |e, window, cx| {
+                        e.focus_pane_subfolders(a, window, cx);
+                    });
+                },
+            ))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPathBar, window, cx| {
                 // Home has the path bar too (#479): the key edits it there, and Home stays.
                 if let Some(home) = this.home_focus(cx) {

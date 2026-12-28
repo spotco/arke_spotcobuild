@@ -336,7 +336,7 @@ fn right_click_on_the_empty_search_box_gives_a_working_edit_menu(cx: &mut TestAp
     let (view, cx) = rename_setup(cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("report".into()));
     let input = view.update(cx, |v, _| v.filter_input_for_test());
-    // Where the panel shows when the box is focused.
+    // Open the floating search popup with an empty input and right-click inside it.
     cx.dispatch_action(FocusFilter);
     cx.run_until_parked();
     let panel = view
@@ -345,8 +345,6 @@ fn right_click_on_the_empty_search_box_gives_a_working_edit_menu(cx: &mut TestAp
                 .0
         })
         .expect("search panel drawn");
-    cx.simulate_keystrokes("escape escape");
-    cx.run_until_parked();
     let filter_box = cx.debug_bounds("filter-box").expect("search box drawn");
     // Just past the magnifier, on the text.
     let at = gpui::point(filter_box.left() + gpui::px(50.), filter_box.center().y);
@@ -591,8 +589,8 @@ fn undo_and_ime_composition(cx: &mut TestAppContext) {
     );
 }
 
-/// The search box showing its query while not in use: a click puts the caret where it lands
-/// (not everything selected), and a right-click gives the edit menu.
+/// The popup search input takes clicks to place the caret, supports its right-click edit menu,
+/// and reopens with its text selected when clicking the active query tag in the path bar.
 #[gpui::test]
 fn the_search_box_holding_a_query_takes_clicks_like_a_text_box(cx: &mut TestAppContext) {
     use EditCommand as E;
@@ -601,39 +599,22 @@ fn the_search_box_holding_a_query_takes_clicks_like_a_text_box(cx: &mut TestAppC
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("abcdefghijklmnop");
     cx.run_until_parked();
-    // Down goes to the list: the box shows its query.
-    cx.simulate_keystrokes("down");
-    cx.run_until_parked();
     let focused = super::search::in_search_box;
-    assert!(!focused(cx));
-    let summary = view.update(cx, |v, _| v.search_summary_for_test());
-    assert!(summary.size.width > gpui::px(0.), "query shown as text");
-
-    let mid = gpui::point(summary.left() + gpui::px(30.), summary.center().y);
-    cx.simulate_click(mid, Modifiers::none());
-    cx.run_until_parked();
     assert!(focused(cx));
-    let at = input.read_with(cx, |i, _| i.selection());
-    assert!(at.is_empty() && at.start > 0 && at.start < 16, "{at:?}");
+    let box_bounds = cx.debug_bounds("filter-box").expect("popup search input");
 
-    // Clicking again in the box now being typed in keeps the caret there (#390).
-    let again = gpui::point(summary.left() + gpui::px(60.), summary.center().y);
-    cx.simulate_click(again, Modifiers::none());
+    // Clicking inside the popup search input places the caret without selecting everything.
+    let mid = gpui::point(box_bounds.left() + gpui::px(50.), box_bounds.center().y);
+    cx.simulate_click(mid, Modifiers::none());
     cx.run_until_parked();
     assert!(focused(cx));
     let at = input.read_with(cx, |i, _| i.selection());
     assert!(at.is_empty(), "the click doesn't select everything: {at:?}");
 
-    // Right-click on it, once it shows its query again.
-    cx.simulate_keystrokes("down");
+    // Right-click inside the popup search input opens its edit menu.
+    cx.simulate_mouse_down(mid, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(mid, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    assert!(!focused(cx));
-    let start = gpui::point(summary.left() + gpui::px(1.), summary.center().y);
-    cx.simulate_mouse_down(start, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(start, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    // The screen reader `focused` reads through hears the box's edit menu, on its first row, with
-    // that row's key (#1842); the box keeps the keys.
     let row = super::screen::Screen::read(cx)
         .focused()
         .map(|n| (n.role().to_owned(), n.json().clone()))
@@ -647,8 +628,18 @@ fn the_search_box_holding_a_query_takes_clicks_like_a_text_box(cx: &mut TestAppC
     assert_eq!(row.1["aria"]["keyboard_shortcut"], keys, "{}", row.1);
     assert!(input.read_with(cx, |i, _| i.menu_rows().is_some()));
     assert!(menu_labels(&view, cx).is_none(), "not the list's menu");
-    assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..0);
     click_item(E::SelectAll, cx);
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..16);
+
+    // Down closes the popup while keeping the query, and Alt+Shift+F reopens it selected.
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert!(!focused(cx));
+    assert!(cx.debug_bounds("search-panel").is_none());
+    cx.simulate_keystrokes("alt-shift-f");
+    cx.run_until_parked();
+    assert!(focused(cx));
+    assert!(cx.debug_bounds("search-panel").is_some());
     assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..16);
 }
 

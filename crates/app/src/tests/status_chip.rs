@@ -6,7 +6,7 @@
 //! along the bottom of each pane's paper, under the list, not in the pane row; one per pane,
 //! hidden by its setting, and never over a row since the list ends above it.
 
-use arke_core::format::format_size;
+use arke_core::format::{format_size, format_size_compact};
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 
 use super::*;
@@ -122,107 +122,147 @@ fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("status-row-selection").is_none());
 }
 
-/// One item selected also says when it was changed and made; two don't (there is no one date).
+/// The label next to the pane filter shows only selected file/folder counts and compact size
+/// (empty when nothing is selected, no single-item Modified/Created suffixes or non-selection info).
 #[gpui::test]
-fn one_selected_item_adds_its_dates(cx: &mut TestAppContext) {
-    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-    let mut dated = Entry::new("dated.txt", EntryKind::File, 5, Some(stamp), 0);
-    dated.created = Some(stamp);
+fn selection_label_formats_files_folders_and_compact_sizes(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(DIR, vec![dated, file("plain.txt", 7)]);
+    let mut entries: Vec<Entry> = (0..6)
+        .map(|i| file(&format!("f{i}.bin"), 939)) // 6 * 939 = 5634 B -> 5.5KB
+        .collect();
+    for i in 0..6 {
+        entries.push(dir(&format!("d{i}")));
+    }
+    entries.push(Entry::new(".secret", EntryKind::File, 3, None, 0x2));
+    fs.insert_dir(DIR, entries);
+    for i in 0..5 {
+        // 5 * 1_400_000 = 7_000_000 B -> ~6.7MB (6.675 MB)
+        fs.insert_dir(
+            Path::new(DIR).join(format!("d{i}")),
+            vec![file("payload.bin", 1_400_000)],
+        );
+    }
+    fs.insert_dir(
+        Path::new(DIR).join("d5"),
+        vec![file("payload.bin", 600_000)],
+    );
+
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
-    // truncates in the narrower window.
-    cx.simulate_resize(size(px(800.), px(650.)));
+    wait_until(cx, &view, "folder sizes", |v| {
+        (0..6).all(|i| {
+            matches!(
+                v.folder_size(&format!("d{i}")),
+                crate::explorer::FolderSize::Known { .. }
+            )
+        })
+    });
+    cx.simulate_resize(size(px(1200.), px(650.)));
     settle(cx);
-    select(cx, &view, &["dated.txt"]);
-    let text = row_text(cx).unwrap_or_default();
-    assert!(text.contains(" · Modified "), "{text}");
-    assert!(text.contains(" · Created "), "{text}");
-    // No dates known: nothing after the size.
-    select(cx, &view, &["plain.txt"]);
-    let text = row_text(cx).unwrap_or_default();
-    assert!(
-        !text.contains("Modified") && !text.contains("Created"),
-        "{text}"
+
+    // Nothing selected: text label next to filter is completely empty (even with a hidden file).
+    assert!(cx.debug_bounds("status-row-info").is_none());
+    assert!(cx.debug_bounds("status-row-selection").is_none());
+
+    // 6 files, 5.5KB
+    select(
+        cx,
+        &view,
+        &["f0.bin", "f1.bin", "f2.bin", "f3.bin", "f4.bin", "f5.bin"],
     );
-    select(cx, &view, &["dated.txt", "plain.txt"]);
-    let text = row_text(cx).unwrap_or_default();
+    assert!(cx.debug_bounds("status-row-info").is_none());
+    assert!(cx.debug_bounds("status-row-selection").is_some());
     assert!(
-        !text.contains("Modified") && !text.contains("Created"),
-        "{text}"
+        row_text(cx)
+            .as_deref()
+            .is_some_and(|t| t.ends_with(", 6 files, 5.5KB")),
+        "{:?}",
+        row_text(cx)
     );
+
+    // 6 folders, 7.2MB
+    select(cx, &view, &["d0", "d1", "d2", "d3", "d4", "d5"]);
+    assert!(
+        row_text(cx)
+            .as_deref()
+            .is_some_and(|t| t.ends_with(", 6 folders, 7.2MB")),
+        "{:?}",
+        row_text(cx)
+    );
+
+    // 6 files, 5 folders, 6.7MB
+    select(
+        cx,
+        &view,
+        &[
+            "f0.bin", "f1.bin", "f2.bin", "f3.bin", "f4.bin", "f5.bin", "d0", "d1", "d2", "d3",
+            "d4",
+        ],
+    );
+    assert!(
+        row_text(cx)
+            .as_deref()
+            .is_some_and(|t| t.ends_with(", 6 files, 5 folders, 6.7MB")),
+        "{:?}",
+        row_text(cx)
+    );
+
+    // Deselecting all makes the label next to filter empty again.
+    select(cx, &view, &[]);
+    assert!(cx.debug_bounds("status-row-info").is_none());
+    assert!(cx.debug_bounds("status-row-selection").is_none());
 }
 
-/// In a narrow pane the selection's details are cut short, not the item count: "8 …" would say
-/// nothing (seen with the window in two sides).
+/// In a narrow pane the selection label truncates cleanly without pushing trailing footer controls
+/// out of the row.
 #[gpui::test]
 fn a_narrow_row_cuts_the_selection_not_the_count(cx: &mut TestAppContext) {
-    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-    let mut dated = Entry::new(
-        "a file with a rather long name.txt",
-        EntryKind::File,
-        5,
-        Some(stamp),
-        0,
-    );
-    dated.created = Some(stamp);
-    let hidden = Entry::new(".secret", EntryKind::File, 3, None, 0x2);
     let fs = FakeFs::new();
-    fs.insert_dir(DIR, vec![dated, file("plain.txt", 7), hidden]);
+    fs.insert_dir(DIR, vec![file("a.txt", 12), file("b.txt", 30), dir("sub")]);
+    fs.insert_dir(Path::new(DIR).join("sub"), vec![file("inner.bin", 100)]);
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
-    // truncates in the narrower window.
     cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
-    select(cx, &view, &["a file with a rather long name.txt"]);
-    let count_wide = bounds(cx, "status-row-info");
+    select(cx, &view, &["a.txt", "b.txt", "sub"]);
+    assert!(cx.debug_bounds("status-row-info").is_none());
     let selection_wide = bounds(cx, "status-row-selection");
     cx.simulate_resize(size(px(560.), px(650.)));
     settle(cx);
-    let count = bounds(cx, "status-row-info");
     let selection = bounds(cx, "status-row-selection");
     let row = bounds(cx, "status-row");
     assert!(
-        (count.size.width - count_wide.size.width).abs() <= px(0.5),
-        "non-duplicate info stays whole: {count:?}, wide {count_wide:?}"
-    );
-    assert!(
-        selection.size.width < selection_wide.size.width && selection.right() <= row.right(),
-        "the selection cut short: {selection:?}, wide {selection_wide:?}, row {row:?}"
+        selection.right() <= row.right() && selection.size.width <= selection_wide.size.width,
+        "selection fits inside narrow row: {selection:?}, wide {selection_wide:?}, row {row:?}"
     );
 }
 
-/// With files selected: their count and size after the item count; with nothing selected again,
-/// the count alone.
+/// With files selected: their count and compact size after the item count; with nothing selected
+/// again, the count alone.
 #[gpui::test]
 fn a_selection_adds_its_count_and_size(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open(cx, 1200.);
     select(cx, &view, &["a.txt"]);
-    let one = t!("sel.count", count = "1");
     assert_eq!(
         row_text(cx),
-        Some(format!("3 items, {one} · {}", format_size(12)))
+        Some(format!("3 items, 1 file, {}", format_size_compact(12)))
     );
     assert!(cx.debug_bounds("status-row-selection").is_some());
     select(cx, &view, &["a.txt", "b.txt"]);
-    let two = t!("sel.count", count = "2");
     assert_eq!(
         row_text(cx),
-        Some(format!("3 items, {two} · {}", format_size(42)))
+        Some(format!("3 items, 2 files, {}", format_size_compact(42)))
     );
     select(cx, &view, &[]);
     assert_eq!(row_text(cx).as_deref(), Some("3 items"));
+    assert!(cx.debug_bounds("status-row-selection").is_none());
 }
 
-/// With "Calculate folder sizes" off, a selection with folders says how many of them its size
-/// leaves out, with "Calculate size" after it. A click works out just those folders: their sizes
-/// join the total and show in the Size column, and the offer goes (#991). Leaving the folder
-/// forgets them.
+/// With "Calculate folder sizes" off, a selection with folders offers "Calculate size". A click
+/// works out just those folders: their sizes join the total and show in the Size column, and the
+/// offer goes (#991). Leaving the folder forgets them.
 #[gpui::test]
 fn the_row_offers_to_calculate_the_selected_folders(cx: &mut TestAppContext) {
     use crate::explorer::FolderSize;
@@ -239,19 +279,18 @@ fn the_row_offers_to_calculate_the_selected_folders(cx: &mut TestAppContext) {
             .update(cx, |s, cx| s.update(|st| st.folder_sizes = false, cx));
     });
     wait_until(cx, &view, "load", loaded(DIR));
-    // Below `compact_bar()` at both widths so `"1 hidden"` keeps the same text while selection
-    // truncates in the narrower window.
     cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
     // Files only: nothing is left out, nothing offered.
     select(cx, &view, &["a.txt"]);
     assert!(cx.debug_bounds("status-row-calculate").is_none());
     select(cx, &view, &["a.txt", "sub", "big"]);
-    let three = t!("sel.count", count = "3");
-    let left_out = tn!("sel.left_out", 2usize);
     assert_eq!(
         row_text(cx),
-        Some(format!("3 items, {three} · {}{left_out}", format_size(12)))
+        Some(format!(
+            "3 items, 1 file, 2 folders, {}",
+            format_size_compact(12)
+        ))
     );
     assert!(cx.debug_bounds("status-row-calculate").is_some());
     assert_eq!(
@@ -267,7 +306,10 @@ fn the_row_offers_to_calculate_the_selected_folders(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         row_text(cx),
-        Some(format!("3 items, {three} · {}", format_size(1112)))
+        Some(format!(
+            "3 items, 1 file, 2 folders, {}",
+            format_size_compact(1112)
+        ))
     );
     assert!(cx.debug_bounds("status-row-calculate").is_none());
     // Somewhere else and back: forgotten, offered again.
@@ -389,10 +431,9 @@ fn each_split_pane_has_its_own_row(cx: &mut TestAppContext) {
     assert_eq!(status_rows(cx), ["3 items", "2 items"]);
     // A selection on one side shows in its row only.
     select(cx, &right, &["file_000000.txt"]);
-    let one = t!("sel.count", count = "1");
     let rows = status_rows(cx);
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows[1].contains(&*one), "{rows:?}");
+    assert!(rows[1].contains("1 file, 0B"), "{rows:?}");
     assert_eq!(rows[0], "3 items");
     // The row found is one pane's, not one across both.
     let row = bounds(cx, "status-row");
@@ -486,11 +527,10 @@ fn screen_readers_find_the_counts(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open(cx, 1200.);
     select(cx, &view, &["a.txt"]);
     cx.simulate_a11y_activation();
-    let selected = t!("sel.count", count = "1");
     let heard = |lines: &[String]| {
         lines
             .iter()
-            .any(|l| l.contains("3 items") && l.contains(&*selected))
+            .any(|l| l.contains("3 items") && l.contains("1 file, 12B"))
     };
     let shown = spoken_status(cx);
     assert!(heard(&shown), "{shown:?}");
@@ -563,9 +603,13 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
         "the subfolders were walked on the click, not before"
     );
 
-    // Clicking the shown folder-size info hides it again.
-    let count = bounds(cx, "status-row-info").center();
-    cx.simulate_click(count, Modifiers::none());
+    // Toggling folder size again via the status row menu hides it.
+    let row_pos = bounds(cx, "status-row").center();
+    cx.simulate_mouse_down(row_pos, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row_pos, MouseButton::Right, Modifiers::none());
+    settle(cx);
+    cx.simulate_keystrokes("down down enter");
+    settle(cx);
     wait_row(cx, "hidden", |t| t == "3 items");
 
     // Shown again via status row menu, then leaving the folder takes it off.

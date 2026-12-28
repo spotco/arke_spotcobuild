@@ -400,7 +400,7 @@ impl Explorer {
             input.select_range(at..at, cx);
         });
         self.query = iq::join_conditions(&self.filter_terms, &rest);
-        self.panel.strip_open = true;
+        self.panel.popup_open = true;
         self.on_query_changed(cx);
         let focus = self.filter_input.read(cx).focus_handle(cx);
         if focus_box || !self.panel.focus.is_focused(window) {
@@ -530,7 +530,7 @@ impl Explorer {
                 .unwrap_or(0);
         }
         self.panel.cursor = PanelItem::Filter(facet);
-        self.panel.strip_open = true;
+        self.panel.popup_open = true;
         window.focus(&self.panel.focus, cx);
         cx.notify();
     }

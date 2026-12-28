@@ -213,8 +213,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("alt-up", crate::explorer::GoUp, page),
             KeyBinding::new("ctrl-l", crate::explorer::FocusPathBar, page),
             KeyBinding::new("alt-d", crate::explorer::FocusPathBar, page),
-            KeyBinding::new("ctrl-f", crate::explorer::FocusFilter, page),
-            KeyBinding::new("ctrl-shift-f", crate::explorer::FocusSearch, page),
+            KeyBinding::new("ctrl-f", crate::explorer::FocusPaneFilter, page),
+            KeyBinding::new("ctrl-shift-f", crate::explorer::FocusPaneSubfolders, page),
+            KeyBinding::new("alt-shift-f", crate::explorer::FocusFilter, page),
             KeyBinding::new("ctrl-k", crate::explorer::FocusComputerSearch, page),
         ]);
     }

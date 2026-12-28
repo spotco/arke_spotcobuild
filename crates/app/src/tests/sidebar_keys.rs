@@ -121,7 +121,7 @@ pub(super) fn keyboard_stop(cx: &mut VisualTestContext) -> String {
             .map_or("?", |n| n.label());
         return format!("toolbar:{on}");
     }
-    if holder.made_as("search-panel") {
+    if holder.made_as("search-panel") || holder.made_as("search-panel-options") {
         return "search".to_owned();
     }
     if holder.made_as("home-scroll") || holder.made_as("recycle-bin") {

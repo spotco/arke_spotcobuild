@@ -715,3 +715,153 @@ fn filter_bar_pin_apply_revert_and_activate_buttons_match_parity(cx: &mut TestAp
     assert_eq!(visible_names(cx, &view), ["inside_other.txt"]);
     assert!(!view.read_with(cx, |v, _| v.pane_filter_active()));
 }
+
+/// FilePilot-style pane filter hotkeys:
+/// - `Ctrl+F` focuses the bottom-left pane filter and selects existing text.
+/// - `Ctrl+Shift+F` always sets subfolders to `true` (never toggles off) and focuses the pane
+///   filter with its text selected.
+#[gpui::test]
+fn ctrl_f_and_ctrl_shift_f_control_pane_filter_and_always_enable_subfolders(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    let pane_filter_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    };
+
+    // Initially subfolders is OFF and top search popup is closed.
+    assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
+    assert!(cx.debug_bounds("search-panel").is_none());
+
+    // Ctrl+F enters the bottom-left pane filter without turning subfolders on or opening popup.
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    assert!(pane_filter_focused(cx));
+    assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
+    assert!(cx.debug_bounds("search-panel").is_none());
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+
+    // Move back to list, then Ctrl+F again: focuses pane filter and selects existing text.
+    cx.simulate_keystrokes("down");
+    settle(cx);
+    assert!(!pane_filter_focused(cx));
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    assert!(pane_filter_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.footer.filter_input.read(cx).selection()),
+        0..5
+    );
+
+    // Ctrl+Shift+F turns subfolders ON and selects existing text in the pane filter.
+    cx.simulate_keystrokes("down");
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-f");
+    wait_until(cx, &view, "subfolders scan done", |v| {
+        v.subfolders_active() && !v.subfolders_scanning()
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.subfolders_on));
+    assert!(pane_filter_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.footer.filter_input.read(cx).selection()),
+        0..5
+    );
+    cx.simulate_input("leaf");
+    settle(cx);
+    assert_eq!(
+        visible_names(cx, &view),
+        [rel(&["alpha_dir", "deep", "leaf.rs"])]
+    );
+
+    // Pressing Ctrl+Shift+F AGAIN while subfolders is already ON keeps it ON (never toggles off)
+    // and selects the current filter text ready for a new query.
+    cx.simulate_keystrokes("down");
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-f");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.footer.subfolders_on),
+        "Ctrl+Shift+F must always keep subfolders true"
+    );
+    assert!(pane_filter_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.footer.filter_input.read(cx).selection()),
+        0..4
+    );
+    cx.simulate_input("development");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), [rel(&["log", "development.log"])]);
+}
+
+/// Top bar search input is removed; `Alt+Shift+F` opens the reused search popup with an embedded
+/// search text input that is automatically focused and selected.
+#[gpui::test]
+fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    let popup_input_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .filter_input_for_test()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    };
+
+    // No top bar search input at rest.
+    assert!(cx.debug_bounds("filter-box").is_none());
+    assert!(cx.debug_bounds("search-panel").is_none());
+
+    // Alt+Shift+F opens the popup with the search input inside it, automatically focused.
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
+    let panel = bounds(cx, "search-panel");
+    let input_box = bounds(cx, "filter-box");
+    assert!(panel.contains(&input_box.center()));
+    assert!(popup_input_focused(cx));
+    assert!(cx.debug_bounds("scope-group").is_some());
+
+    // Typing filters live while keeping the popup open.
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+    assert!(cx.debug_bounds("search-panel").is_some());
+
+    // Down dismisses the popup while keeping the active query; reopening via Alt+Shift+F
+    // automatically selects all existing text in the popup input.
+    cx.simulate_keystrokes("down");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(!popup_input_focused(cx));
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_some());
+    assert!(popup_input_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.filter_input_for_test().read(cx).selection()),
+        0..5
+    );
+    // Typing replaces the auto-selected text.
+    cx.simulate_input("gamma");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["gamma.rs"]);
+
+    // Escape clears the query, closes the popup, and returns focus to the list.
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(!popup_input_focused(cx));
+    assert_eq!(visible_names(cx, &view).len(), 5);
+}

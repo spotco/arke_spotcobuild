@@ -34,19 +34,17 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, prelude::*,
-    px,
+    MouseDownEvent, MouseUpEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 use rust_i18n::t;
 
-use super::layout::{self, SearchBox};
+use super::layout::SearchBox;
 use super::scope::Scope;
 use super::toolbar::ToolbarKeys;
-use super::{Explorer, ExplorerEvent, FocusFilter, GoUp};
+use super::{Explorer, ExplorerEvent, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::chrome::ChromeExt as _;
@@ -225,39 +223,19 @@ fn path_min_split() -> gpui::Pixels {
     crate::theme::scaled_px(64.)
 }
 
-/// Where the title row and the part of it between its buttons were at the last layout. The
-/// window keeps one, since whichever pane is active draws the row.
+/// Where the title row was at the last layout. The window keeps one, since whichever pane is
+/// active draws the row.
 #[derive(Clone, Default)]
 pub(crate) struct TitleLayout {
     row: Rc<Cell<Bounds<Pixels>>>,
-    middle: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// Title row state kept between frames.
 #[derive(Default)]
 pub(crate) struct TopRow {
-    /// What the search box did at the last render, and the width it was drawn at.
-    last: Option<(SearchBox, Pixels)>,
-    /// A width change in progress: the offset from the new width it started at, and when.
-    slide: Option<(Pixels, Instant)>,
-    /// Where the search box's text was drawn while it showed its query without being used.
-    summary_text: Rc<Cell<Bounds<Pixels>>>,
-    /// The search box was focused on this press already (its magnifier, or its query): the
-    /// click that ends the press leaves its text alone.
-    pub(super) search_focused_on_press: bool,
-    /// Where a press on the search box began while it wasn't being typed in: dragging away from
-    /// it moves the window, like the rest of the title bar.
-    search_press: Option<Point<Pixels>>,
-    /// The search box was being typed in when the last press on it began.
-    search_typing_on_press: bool,
     /// What the search box's placeholder was made for: the scope, the folder it names, and
     /// whether it is the short one, and the key it names (it may be changed in Settings).
     placeholder_for: Option<(Scope, Option<String>, bool, Option<String>)>,
-    /// What the path box showed at the last frame (`true`: the search), to tell a screen reader
-    /// when it switches.
-    path_shown: Option<bool>,
-    /// What a screen reader was told at the last switch.
-    path_said: Option<String>,
 }
 
 /// Records `bounds` of the element it's drawn in; draws once more when they change (they don't
@@ -290,15 +268,14 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
 }
 
 impl Explorer {
-    /// What the search box is doing now.
+    /// What the search popup is doing now.
     pub(super) fn search_box_state(&self, window: &Window, cx: &gpui::App) -> SearchBox {
         let in_box = self
             .filter_input
             .read(cx)
             .focus_handle(cx)
             .contains_focused(window, cx);
-        // The search panel below counts as part of the box.
-        if in_box || self.panel.focus.contains_focused(window, cx) {
+        if self.panel.popup_open || in_box || self.panel.focus.contains_focused(window, cx) {
             return SearchBox::Typing;
         }
         SearchBox::Idle {
@@ -306,76 +283,16 @@ impl Explorer {
         }
     }
 
-    /// Width the search box needs to show all its text and tokens with its magnifier, clear
-    /// button and scope chip (zero while empty).
-    fn search_content_width(&self, window: &Window, cx: &gpui::App) -> Pixels {
-        let input = self.filter_input.read(cx);
-        let text = input.text();
-        if text.is_empty() && self.filter_terms.is_empty() {
-            return px(0.);
-        }
-        self.search_chrome_width(window)
-            + self.tokens_width(false, window)
-            + text_width(text, theme::fs_14(), gpui::FontWeight::NORMAL, window)
-    }
-
-    /// The search box's room outside its text and tokens: padding and border, the magnifier, the
-    /// gaps between the parts, the clear button, the scope chip and room for the caret.
-    pub(super) fn search_chrome_width(&self, window: &Window) -> Pixels {
-        let chip = theme::s_6() * 2.
-            + theme::icon_sm()
-            + theme::s_4()
-            + text_width(
-                &self.scope_chip_label(),
-                theme::fs_12(),
-                gpui::FontWeight::NORMAL,
-                window,
-            );
+    /// The popup search box's room outside its text and tokens: padding and border, the magnifier,
+    /// the gaps between the parts, the clear button, and room for the caret.
+    pub(super) fn search_chrome_width() -> Pixels {
         theme::s_12()
             + theme::s_4()
             + px(2.)
             + theme::icon()
-            + theme::s_6() * 3.
+            + theme::s_6() * 2.
             + theme::s_20()
-            + chip
             + theme::s_8()
-    }
-
-    /// The search box's width for `state` (`content`: what its text needs) in the title row as
-    /// laid out last, easing toward it when the state changes.
-    fn search_box_width(
-        &mut self,
-        state: SearchBox,
-        content: Pixels,
-        title: &TitleLayout,
-        window: &Window,
-    ) -> Pixels {
-        let row = title.row.get().size.width;
-        let rest = (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
-        let target = layout::search_width(title.middle.get().size.width, state, rest, content);
-        let now = Instant::now();
-        if let Some((last, drawn)) = self.top_row.last
-            && last != state
-            && row > px(0.)
-            && crate::motion::enabled()
-        {
-            self.top_row.slide = Some((drawn - target, now));
-        }
-        let width = match self.top_row.slide {
-            Some((offset, started)) => {
-                let left = crate::motion::remaining(now.saturating_duration_since(started));
-                if left > 0. {
-                    window.request_animation_frame();
-                    target + offset * left
-                } else {
-                    self.top_row.slide = None;
-                    target
-                }
-            }
-            None => target,
-        };
-        self.top_row.last = Some((state, width));
-        width
     }
 
     /// Makes the next frame fit the search box's placeholder to its width again.
@@ -394,17 +311,7 @@ impl Explorer {
         let locale = rust_i18n::locale();
         let full = self.filter_placeholder(&locale, false, cx);
         let normal = gpui::FontWeight::NORMAL;
-        // Padding and border, the magnifier and the gaps around the text, and the scope chip.
-        let chrome = theme::s_12()
-            + theme::s_4()
-            + px(2.)
-            + theme::icon()
-            + theme::s_6() * 3.
-            + theme::s_6() * 2.
-            + theme::icon_sm()
-            + theme::s_4()
-            + text_width(&self.scope_chip_label(), theme::fs_12(), normal, window)
-            + theme::s_8();
+        let chrome = Self::search_chrome_width();
         let short =
             width > px(0.) && chrome + text_width(&full, theme::fs_14(), normal, window) > width;
         let key = (
@@ -426,30 +333,20 @@ impl Explorer {
         self.top_row.placeholder_for = Some(key);
     }
 
-    /// The window's title row, drawn by the active pane (see the module docs). With tabs on top
-    /// it is the same; the tab strip goes under it.
+    /// The window's title row, drawn by the active pane: drag area, operations progress ring,
+    /// administrator mark, and window buttons. Search is triggered via the floating `Alt+Shift+F`
+    /// popup instead of living in the top bar.
     pub(crate) fn render_title_row(
         &mut self,
         title: &TitleLayout,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let state = self.search_box_state(window, cx);
-        let content = self.search_content_width(window, cx);
-        let width = self.search_box_width(state, content, title, window);
-        self.sync_search_placeholder(width, window, cx);
-        // Centered on the row, kept between the buttons on either side.
         let row = title.row.get();
-        let middle = title.middle.get();
-        let lead = (row.size.width > px(0.) && middle.size.width > px(0.)).then(|| {
-            let centered = row.left() + (row.size.width - width) / 2.;
-            let last = (middle.right() - width).max(middle.left());
-            centered.clamp(middle.left(), last) - middle.left()
-        });
-        // Where the pages put their search box in their own title row (`title_search_place`).
-        if let Some(lead) = lead {
+        if row.size.width > px(0.) {
+            let width = (row.size.width * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
             let place = TitlePlace {
-                inset: middle.left() - row.left() + lead,
+                inset: ((row.size.width - width) / 2.).max(px(0.)),
                 width,
                 row: row.size.width,
                 window: window.viewport_size().width,
@@ -466,13 +363,7 @@ impl Explorer {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .child(measure(&title.middle))
-                .child(match lead {
-                    Some(lead) => Self::title_drag("search-lead", cx).w(lead),
-                    None => Self::title_drag("search-lead", cx).flex_1(),
-                })
-                .child(self.render_search(state, width, window, cx))
-                .child(Self::title_drag("search-trail", cx).flex_1())
+                .child(Self::title_drag("title-drag", cx).flex_1())
                 .into_any_element(),
         );
         controls.extend(
@@ -523,23 +414,6 @@ impl Explorer {
         }
         let both = div().flex().flex_none().items_center().gap(theme::s_2());
         Some(both.children(ops).child(admin_mark()).into_any_element())
-    }
-
-    /// The search box with the pane's commands (it's drawn in the title row, outside the pane).
-    fn render_search(
-        &mut self,
-        state: SearchBox,
-        width: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id("title-search")
-            .key_context("Explorer")
-            .map(|d| Self::root_actions(d, cx))
-            .flex_none()
-            .child(self.render_filter_box(state, width, false, window, cx))
-            .into_any_element()
     }
 
     /// Empty title bar between controls: drags the window and maximizes on double click
@@ -619,18 +493,9 @@ impl Explorer {
         // folder.
         let slot = self.path_bar.room();
         let compact = fold.squeezed && slot > px(0.) && slot < path_compact_below();
-        // Tabs in the title bar: the path box doubles as the search box, in the same slot.
-        let search = self.path_shows_search(window, cx);
-        self.note_path_mode(self.display.search_in_path.then_some(search));
-        // What screen readers are told: a button of the row moved or was hidden (R-2), else the
-        // path box switched between the path and the search.
-        let said = self
-            .toolbar
-            .said
-            .clone()
-            .or_else(|| self.top_row.path_said.clone());
+        let said = self.toolbar.said.clone();
         // The path bar is a stop of its own: built before the row's buttons are recorded.
-        let path = self.render_path_slot(compact, search, window, cx);
+        let path = self.render_path_slot(compact, window, cx);
         // The active pane's path box is where the pages put their search box (tabs in the title
         // bar).
         let path_box = (self.display.search_in_path && self.pane.active)
@@ -723,7 +588,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.path_bar.home = Some(home);
-        let path = self.render_path_slot(false, false, window, cx);
+        let path = self.render_path_slot(false, window, cx);
         let overlays = self.render_path_overlays(window, cx);
         let up = super::ghost_button(
             "up",
@@ -772,264 +637,6 @@ impl Explorer {
             None => row.into_any_element(),
         }
     }
-
-    // ───────────────────────── The search in the path box ─────────────────────────
-
-    /// The search holds something: text, conditions, results, or a scope waiting for the first
-    /// character.
-    pub(super) const fn search_held(&self) -> bool {
-        !self.query.is_empty()
-            || !self.filter_terms.is_empty()
-            || self.searching()
-            || self.search.waiting.is_some()
-    }
-
-    /// Tabs in the title bar: whether this pane's path box shows the search box now (see the
-    /// module docs). It does while the search has the keyboard (its magnifier, Ctrl+F and the
-    /// other keys that search put it there) or holds a query; not while the path is being typed.
-    /// Left with nothing in it, it goes back to the path.
-    fn path_shows_search(&self, window: &Window, cx: &gpui::App) -> bool {
-        if !self.display.search_in_path || self.path_bar.editing {
-            return false;
-        }
-        let in_use = self.search_box_state(window, cx) == SearchBox::Typing
-            || self.filter_input.read(cx).menu_open();
-        in_use || self.search_held()
-    }
-
-    /// Records what the path box shows this frame (`search`, or the path) and, when that just
-    /// switched, what a screen reader is told: "Search in Downloads", or the address bar's name.
-    /// Without the search in the path box there is nothing to switch.
-    fn note_path_mode(&mut self, search: Option<bool>) {
-        let Some(search) = search else {
-            self.top_row.path_shown = None;
-            self.top_row.path_said = None;
-            return;
-        };
-        let was = self.top_row.path_shown.replace(search);
-        if was.is_some_and(|was| was != search) {
-            self.top_row.path_said = Some(if search {
-                self.search_in_label()
-            } else {
-                t!("a11y.address").into_owned()
-            });
-        }
-    }
-
-    /// What the search box in the path box is read as: where it searches ("Search in
-    /// Downloads").
-    pub(super) fn search_in_label(&self) -> String {
-        t!("search.in_place", place = self.scope_chip_label()).into_owned()
-    }
-
-    /// The magnifier at the end of the path box (tabs in the title bar): opens the search in the
-    /// same box, as Ctrl+F does.
-    pub(super) fn path_search_magnifier(cx: &mut Context<Self>) -> AnyElement {
-        let tip = crate::commands::with_key(t!("filter.placeholder"), "focus_filter", cx);
-        let key = crate::commands::key_now("focus_filter", cx);
-        crate::components::IconButton::new("path-search", Icon::Search, tip.clone())
-            .size(crate::components::IconButtonSize::Compact)
-            .into_div()
-            .when_some(key, gpui::StatefulInteractiveElement::aria_keyshortcuts)
-            .tooltip_below(tip)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                // Not a click on the bar, which would start editing the path.
-                cx.stop_propagation();
-                this.focus_filter(&FocusFilter, window, cx);
-            }))
-            .into_any_element()
-    }
-
-    /// The × at the end of the search box in the path box: clears the search and brings the path
-    /// back, the keyboard going to the list.
-    pub(super) fn path_search_close(cx: &mut Context<Self>) -> AnyElement {
-        crate::components::IconButton::new(
-            "path-search-close",
-            Icon::Close,
-            t!("search.close_to_path"),
-        )
-        .size(crate::components::IconButtonSize::Compact)
-        .into_div()
-        .tooltip_below(t!("search.close_to_path").into_owned())
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            // Not a click on the box, which would focus it again.
-            cx.stop_propagation();
-            this.close_path_search(window, cx);
-        }))
-        .into_any_element()
-    }
-
-    /// Clears the search in the path box and shows the path again; the keyboard goes to the
-    /// list.
-    pub(super) fn close_path_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_filter(cx);
-        window.focus(&self.list_focus, cx);
-        cx.notify();
-    }
-
-    // ───────────────────────── The search box holding a query ─────────────────────────
-
-    /// Presses on the search box while it isn't being typed in. Just the magnifier (`collapsed`):
-    /// focus on the press, so typing right away goes into the box. Holding a query (`summary`):
-    /// the caret goes where it was pressed, as in the box being typed in, and a right-click gives
-    /// its edit menu. `moves_window`: the box is in the title row, where dragging it moves the
-    /// window, as the rest of the title bar does; in a pane's path box a drag is a click.
-    pub(super) fn search_box_presses(
-        el: gpui::Stateful<gpui::Div>,
-        collapsed: bool,
-        summary: bool,
-        moves_window: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        // Whether the box was being typed in is read before the press reaches the text box,
-        // which takes the focus on it.
-        el.capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-            if e.button == MouseButton::Left {
-                let typing = this
-                    .filter_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window);
-                this.top_row.search_press = (!typing && moves_window).then_some(e.position);
-                this.top_row.search_typing_on_press = typing;
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                // A press in the box already being typed in only moves the caret; the click
-                // must not select everything over it.
-                let typing = this.top_row.search_typing_on_press;
-                this.top_row.search_focused_on_press = collapsed || summary || typing;
-                if collapsed {
-                    this.enter_search_box(typing, window, cx);
-                } else if summary {
-                    this.search_summary_pressed(e.position, false, window, cx);
-                }
-            }),
-        )
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-            this.search_press_moved(e, window, cx);
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, _| this.top_row.search_press = None),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, _| this.top_row.search_press = None),
-        )
-        .when(summary, |d| {
-            d.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.search_summary_pressed(e.position, true, window, cx);
-                }),
-            )
-        })
-        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-            // The press already took the focus into the text box, so "was it in the box" is
-            // what the press recorded: not typing, or this wouldn't be the entering click.
-            if !std::mem::take(&mut this.top_row.search_focused_on_press) {
-                this.enter_search_box(false, window, cx);
-            }
-        }))
-    }
-
-    /// The pointer moved over the search box: with a press that began while the box wasn't being
-    /// typed in, going past the system's drag threshold moves the window, as a drag on the empty
-    /// title bar does (the click that would have entered the search doesn't). Typing, a drag
-    /// selects text instead (#410).
-    fn search_press_moved(
-        &mut self,
-        e: &MouseMoveEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(start) = self.top_row.search_press else {
-            return;
-        };
-        if e.pressed_button != Some(MouseButton::Left) {
-            self.top_row.search_press = None;
-            return;
-        }
-        let moved = e.position - start;
-        let threshold = cx.drag_threshold();
-        if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
-            return;
-        }
-        self.top_row.search_press = None;
-        self.top_row.search_focused_on_press = true;
-        // The text box took the focus on the press; a drag isn't a click into it, so the
-        // keyboard goes back to the list it was on.
-        window.focus(&self.list_focus, cx);
-        window.start_window_move();
-    }
-
-    /// Records where the search box's text is drawn while it shows its query without being used
-    /// (the text box itself isn't drawn then).
-    pub(super) fn search_summary_measure(&self) -> AnyElement {
-        let drawn = Rc::clone(&self.top_row.summary_text);
-        canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
-            .absolute()
-            .size_full()
-            .into_any_element()
-    }
-
-    /// A press on the search box showing its query: it's focused with the caret where the press
-    /// was, as in a box being typed in, not with everything selected. With the right button
-    /// (`menu`) its edit menu opens there too.
-    pub(super) fn search_summary_pressed(
-        &mut self,
-        at: Point<Pixels>,
-        menu: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = self.filter_input.read(cx).text().to_owned();
-        let left = self.top_row.summary_text.get().left();
-        let offset = text_offset(&text, at.x - left, theme::fs_14(), window);
-        self.panel.dismissed = false;
-        self.filter_input.update(cx, |input, cx| {
-            input.select_range(offset..offset, cx);
-            if menu {
-                input.open_menu_at(at, window, cx);
-            }
-        });
-        if !menu {
-            let focus = self.filter_input.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
-        }
-        cx.notify();
-    }
-
-    /// Test helper: where the search box's query was drawn while it wasn't in use.
-    #[cfg(test)]
-    pub(crate) fn search_summary_for_test(&self) -> Bounds<Pixels> {
-        self.top_row.summary_text.get()
-    }
-}
-
-/// The character boundary in `text` (UI font at `size`) closest to `x` from its start.
-fn text_offset(text: &str, x: Pixels, size: Pixels, window: &Window) -> usize {
-    let run = gpui::TextRun {
-        len: text.len(),
-        font: theme::ui_font_at(gpui::FontWeight::NORMAL),
-        color: gpui::Hsla::default(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window.text_system().shape_line(
-        gpui::SharedString::from(text.to_owned()),
-        size,
-        &[run],
-        None,
-    );
-    // Right-to-left text is drawn out of text order (#868).
-    let (offset, _) = crate::text_input::offset_for_x(&line, x.max(px(0.)));
-    text.floor_char_boundary(offset)
 }
 
 /// Width of `text` in the UI font.

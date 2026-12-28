@@ -1002,7 +1002,7 @@ fn keys_of_text_boxes_keep_working_whatever_is_assigned(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     cx.run_until_parked();
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-a");
@@ -1233,7 +1233,7 @@ fn insert_copies_and_pastes_as_in_windows(cx: &mut TestAppContext) {
         );
     }
 
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-a ctrl-insert end shift-insert");
     cx.run_until_parked();

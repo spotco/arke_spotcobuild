@@ -6,7 +6,6 @@
 //! folders) and the filter box and search on top of it.
 
 use rust_i18n::t;
-use std::path::Path;
 use std::sync::Arc;
 
 use arke_core::index_query::{Clock, Query};
@@ -617,7 +616,6 @@ impl Explorer {
                 let query = self.box_query(cx);
                 if query != self.query {
                     self.query = query;
-                    self.panel.strip_open = false;
                     self.panel.menu = None;
                     self.on_query_changed(cx);
                 }
@@ -634,6 +632,7 @@ impl Explorer {
                     self.toggle_similar(cx);
                     return;
                 }
+                self.close_search_popup(cx);
                 // Enter opens the item under the cursor, or the first one if there's no cursor.
                 let ix = if self.search.mode {
                     self.search.cursor
@@ -641,18 +640,8 @@ impl Explorer {
                     self.cursor
                 }
                 .unwrap_or(0);
+                window.focus(&self.list_focus, cx);
                 if ix < self.list_len() {
-                    // A folder opens in the list: the cursor goes there, as with a click, so the
-                    // search box doesn't stay focused and pop its options open (#76). So may a
-                    // shortcut, which opens its folder here too.
-                    let shortcut =
-                        |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-                    if self
-                        .path_at(ix)
-                        .is_some_and(|(path, is_dir)| is_dir || shortcut(&path))
-                    {
-                        window.focus(&self.list_focus, cx);
-                    }
                     self.open_index(ix, cx);
                 }
             }
@@ -660,14 +649,12 @@ impl Explorer {
                 if self.close_footer_view_menu(Some(window), cx) {
                     return;
                 }
-                // The search box in the path box (tabs in the title bar): Esc empties it first and
-                // keeps it, as a query keeps it there; Esc in the empty box brings the path back.
-                if self.display.search_in_path && self.search_held() {
-                    self.reset_filter(cx);
+                if self.panel.menu.take().is_some() {
                     cx.notify();
                     return;
                 }
                 self.reset_filter(cx);
+                self.close_search_popup(cx);
                 window.focus(&self.list_focus, cx);
                 cx.notify();
             }
@@ -826,20 +813,23 @@ impl Explorer {
 
     pub(super) fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_footer_view_menu(None, cx);
-        self.panel.dismissed = false;
+        self.panel.popup_open = true;
+        self.panel.menu = None;
         self.filter_input.update(cx, TextInput::select_all_text);
         let focus = self.filter_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
     }
 
-    /// Down in the filter box: focus the list and select the first item (or keep the cursor).
+    /// Down in the filter box: close the search popup (keeping results), focus the list, and
+    /// select the first item (or keep the cursor).
     pub(super) fn filter_to_list(
         &mut self,
         _: &SelectNext,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_search_popup(cx);
         window.focus(&self.list_focus, cx);
         if self.similar_focused() {
             cx.notify();

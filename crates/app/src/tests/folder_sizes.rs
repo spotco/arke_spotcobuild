@@ -40,7 +40,10 @@ fn folder_sizes_are_computed_in_the_background(cx: &mut TestAppContext) {
     });
     // Selected total size includes folders.
     cx.simulate_keystrokes("ctrl-a");
-    assert_eq!(view.update(cx, |v, _| v.selected_size()), Some(1031));
+    assert_eq!(
+        view.update(cx, |v, _| v.selection_totals().and_then(|t| t.size)),
+        Some(1031)
+    );
 }
 
 /// Opening a folder measures the subfolders on screen, not all of them: the rest follow when

@@ -1174,6 +1174,7 @@ fn clicking_current_crumb_in_search_mode_exits_search_instead_of_editing(cx: &mu
     wait_until(cx, &view, "search hits", |v| {
         v.search.mode && v.search.results.as_ref().is_some_and(|r| !r.searching)
     });
+    cx.simulate_keystrokes("down");
     settle_path_bar(cx);
 
     let chev = crate::explorer::crumb_chevron_w();

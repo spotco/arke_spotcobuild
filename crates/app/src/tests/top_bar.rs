@@ -175,17 +175,15 @@ const LONG_QUERY: &str = "quarterly budget review summary for the acme corporati
      with every attachment, draft and note from this year, and then some more words";
 
 #[gpui::test]
-fn the_search_box_sits_centered_in_the_title_row(cx: &mut TestAppContext) {
-    let (_ws, _view, cx) = open_deep(cx, 1600.);
+fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1600.);
     let title = bounds(cx, "title-row");
-    let search = bounds(cx, "filter-box");
     assert!(
-        near(search.center().x, title.center().x, 2.),
-        "{search:?} centered in {title:?}"
+        cx.debug_bounds("filter-box").is_none(),
+        "top bar search input is removed from title row"
     );
-    let share = search.size.width / title.size.width;
-    assert!((0.4..=0.5).contains(&share), "rests at {share} of the row");
-    // The pane's own row, below: Up, the path bar, then the view buttons.
+    assert!(cx.debug_bounds("search-panel").is_none());
+    // The pane's own row, below: Up, the path bar, then the trailing menu.
     let row = bounds(cx, "pane-row");
     let path = bounds(cx, "path-bar");
     assert!(row.top() >= title.bottom());
@@ -194,43 +192,46 @@ fn the_search_box_sits_centered_in_the_title_row(cx: &mut TestAppContext) {
         path.size.width > px(600.),
         "the path bar fills the pane row"
     );
+    // Alt+Shift+F opens the floating search popup with the search input focused and centered.
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
+    assert!(searching(cx, &view));
+    let panel = bounds(cx, "search-panel");
+    let search = bounds(cx, "filter-box");
+    assert!(
+        panel.contains(&search.center()),
+        "{search:?} inside {panel:?}"
+    );
+    assert!(
+        near(panel.center().x, px(800.), 2.),
+        "{panel:?} centered in window"
+    );
 }
 
 #[gpui::test]
-fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppContext) {
+fn long_text_in_popup_search_stays_inside_window(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
-    let rest = bounds(cx, "filter-box");
-    cx.dispatch_action(FocusFilter);
+    cx.simulate_keystrokes("alt-shift-f");
     cx.simulate_input(&LONG_QUERY.repeat(2));
     settle(cx);
     assert!(view.update(cx, |v, _| v.query.len()) > 200);
+    let panel = bounds(cx, "search-panel");
     let search = bounds(cx, "filter-box");
-    let title = bounds(cx, "title-row");
-    let caption = bounds(cx, "caption-lead");
-    assert!(search.size.width > rest.size.width + px(100.), "{search:?}");
-    assert!(search.left() >= title.left());
-    assert!(
-        search.right() <= caption.left() + px(0.5),
-        "{search:?} {caption:?}"
-    );
-    // Not in use: back to its resting width.
+    assert!(panel.contains(&search.center()));
+    assert!(panel.left() >= px(0.) && panel.right() <= px(1000.));
+    // Closing the popup dismisses the overlay while keeping the query.
     view.update_in(cx, Explorer::cancel_path_edit);
     settle(cx);
-    assert!(near(
-        bounds(cx, "filter-box").size.width,
-        rest.size.width,
-        1.
-    ));
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(cx.debug_bounds("filter-box").is_none());
 }
 
 #[gpui::test]
 fn splitting_the_tab_does_not_move_the_title_row(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
     let title = bounds(cx, "title-row");
-    let search = bounds(cx, "filter-box");
     split(&ws, &left, cx);
     assert_eq!(bounds(cx, "title-row"), title);
-    assert_eq!(bounds(cx, "filter-box"), search);
 }
 
 /// Each pane keeps its own query; the search box shows the active pane's. A filtered pane beside
@@ -267,7 +268,7 @@ fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     assert!(right.update(cx, |v, _| v.query.is_empty()));
     assert_eq!(left.update(cx, |v, _| v.query.clone()), "qu");
 
-    // The left pane's tag: activates it and puts its query back in the search box.
+    // The left pane's tag: activates it and reopens the popup search with its query.
     assert!(
         cx.debug_bounds("filter-chip").is_none(),
         "no chip in the pane row"
@@ -277,12 +278,9 @@ fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     assert!(searching(cx, &left));
-    assert!(
-        cx.debug_bounds("path-filter-tag").is_none(),
-        "the active pane's query is the box's"
-    );
 
-    // × on the tag (the left pane inactive again) clears that pane's filter.
+    // × on the tag (after closing the popup and switching panes) clears that pane's filter.
+    left.update_in(cx, Explorer::cancel_path_edit);
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     settle(cx);
     let clear = bounds(cx, "path-filter-tag-clear").center();
@@ -322,20 +320,19 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
 }
 
 /// A press anywhere outside the path input ends editing, also on parts that don't take focus:
-/// the column headers, the title row, the search box.
+/// the column headers and the title row.
 #[gpui::test]
 fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1000.);
     let editing = super::path_bar::editing_path;
-    for target in ["headers", "title", "search"] {
+    for target in ["headers", "title"] {
         cx.dispatch_action(FocusPathBar);
         settle(cx);
         assert!(editing(cx), "editing before pressing the {target}");
         let path = bounds(cx, "path-bar");
         let at = match target {
             "headers" => point(path.left() + px(40.), path.bottom() + px(25.)),
-            "title" => bounds(cx, "title-row").origin + point(px(4.), px(24.)),
-            _ => bounds(cx, "filter-box").center(),
+            _ => bounds(cx, "title-row").origin + point(px(4.), px(24.)),
         };
         press(cx, at);
         assert!(!editing(cx), "a press on the {target} ends editing");
@@ -348,8 +345,8 @@ fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
     assert!(editing(cx));
 }
 
-/// The search box says what the pane is filtered by: the pane row carries no chip or other
-/// description of the query, so the path bar keeps its room.
+/// The pane row carries no separate filter chip; an active popup query shows only its compact
+/// clickable tag inside the path bar so the path bar keeps its room.
 #[gpui::test]
 fn the_pane_row_has_no_query_description(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
@@ -366,8 +363,8 @@ fn the_pane_row_has_no_query_description(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.debug_bounds("filter-chip").is_none());
     assert!(
-        cx.debug_bounds("path-filter-tag").is_none(),
-        "unsplit: the box says it"
+        cx.debug_bounds("path-filter-tag").is_some(),
+        "active popup query is reachable via path-bar tag"
     );
     let after = bounds(cx, "path-bar").size.width;
     assert!(
@@ -439,7 +436,7 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
-    for (width, counted) in [(1600., false), (520., true)] {
+    for (width, counted) in [(1600., false), (300., true)] {
         let (_ws, view, cx) = open_deep(cx, width);
         cx.dispatch_action(FocusFilter);
         view.update_in(cx, |v, window, cx| {
@@ -460,8 +457,8 @@ fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
         );
         let search = bounds(cx, "filter-box");
         assert!(
-            search.right() <= bounds(cx, "title-row").right(),
-            "{width}: the box stays in the title row"
+            search.right() <= px(width),
+            "{width}: the box stays inside the window"
         );
         if counted {
             let remove = bounds(cx, "filter-token-count-remove").center();
@@ -554,15 +551,20 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
-    // A screen reader names the box by the placeholder it shows.
+    // A screen reader names the popup search box by the placeholder it shows.
     let placeholder = super::search::search_box_name;
     let (_ws, _view, cx) = open_deep(cx, 1600.);
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
     let wide = placeholder(cx);
     assert!(wide.contains("reports"), "{wide}");
-    cx.simulate_resize(size(px(800.), px(650.)));
+    cx.simulate_resize(size(px(300.), px(650.)));
     settle(cx);
     let narrow = placeholder(cx);
-    assert_eq!(narrow, format!("{} (Ctrl+F)", t!("filter.placeholder")));
+    assert_eq!(
+        narrow,
+        format!("{} (Alt+Shift+F)", t!("filter.placeholder"))
+    );
     assert!(!narrow.contains("reports"));
     cx.simulate_resize(size(px(1600.), px(650.)));
     settle(cx);
@@ -596,13 +598,14 @@ fn a_click_in_the_shared_preview_leaves_the_search_box(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 800.);
-    let title = bounds(cx, "title-row");
-    let search = bounds(cx, "filter-box");
     let caption = bounds(cx, "caption-lead");
-    assert!(search.size.width >= px(200.), "{search:?}");
-    assert!(search.left() >= title.left() && search.right() <= caption.left() + px(0.5));
     assert!(caption.right() + theme::h_ctl() * 3. <= px(800.));
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
+    let search = bounds(cx, "filter-box");
+    assert!(search.size.width >= px(200.), "{search:?}");
+    assert!(search.left() >= px(0.) && search.right() <= px(800.));
 }
 
 /// Enables every inline pane-bar action and view tool for tests exercising classic bar folding.
@@ -1379,8 +1382,7 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     for (view, text) in [&left, &right].into_iter().zip(&rows) {
         let count = view.update(cx, |v, _| v.selection.len());
         if count > 0 {
-            let selected =
-                t!("sel.count", count = arke_core::format::format_count(count)).into_owned();
+            let selected = tn!("props.n_files", count).into_owned();
             assert!(
                 text.contains(&selected),
                 "the chip says {selected:?}: {text:?}"
@@ -1445,14 +1447,12 @@ fn horizontal_tabs_go_under_the_title_row(cx: &mut TestAppContext) {
     settle(cx);
     let title = bounds(cx, "title-row");
     let strip = bounds(cx, "tab-strip");
-    let search = bounds(cx, "filter-box");
     assert_eq!(title.top(), px(0.), "the title row is on top");
     assert!(strip.top() >= title.bottom() - px(0.5), "the tabs under it");
     assert!(
         strip.left() >= title.left() - px(0.5),
         "over the panes, not the sidebar"
     );
-    assert!(search.right() <= title.right());
     assert!(
         cx.debug_bounds("caption-lead").is_some(),
         "the title row has the window buttons"
@@ -1599,18 +1599,20 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     rust_i18n::set_locale("en");
     let (_ws, view, cx) = open_deep(cx, 1600.);
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
     // A screen reader names the box by the placeholder it shows.
     let shown = |cx: &mut VisualTestContext| {
         settle(cx);
         super::search::search_box_name(cx)
     };
-    assert_eq!(shown(cx), "Search reports (Ctrl+F)");
+    assert_eq!(shown(cx), "Search reports (Alt+Shift+F)");
     view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
     assert_eq!(shown(cx), "Search subfolders of reports");
     view.update(cx, |v, cx| v.set_scope(Scope::Computer, cx));
     assert_eq!(shown(cx), "Search this PC");
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
-    assert_eq!(shown(cx), "Search reports (Ctrl+F)");
+    assert_eq!(shown(cx), "Search reports (Alt+Shift+F)");
 
     // Other languages go through the same function; only the verb and the wording differ.
     let in_zh = |cx: &mut VisualTestContext, scope: Scope, locale: &str| {
@@ -1619,56 +1621,20 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
             v.filter_placeholder(locale, false, cx)
         })
     };
-    assert_eq!(in_zh(cx, Scope::Here, "zh-TW"), "搜尋「reports」（Ctrl+F）");
+    assert_eq!(
+        in_zh(cx, Scope::Here, "zh-TW"),
+        "搜尋「reports」（Alt+Shift+F）"
+    );
     assert_eq!(
         in_zh(cx, Scope::Subfolders, "zh-TW"),
         "搜尋「reports」的子資料夾"
     );
     assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), "搜尋整台電腦");
-    assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), "搜索“reports”（Ctrl+F）");
+    assert_eq!(
+        in_zh(cx, Scope::Here, "zh-CN"),
+        "搜索“reports”（Alt+Shift+F）"
+    );
     assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), "搜索整台电脑");
-}
-
-// Dragging the search box moves the window, like the rest of the title bar.
-
-/// A press at the box's middle, a move by `by` with the button down, and the release.
-fn drag_search_box(cx: &mut VisualTestContext, by: f32) {
-    cx.set_drag_threshold(size(px(4.), px(4.)));
-    let at = bounds(cx, "filter-box").center();
-    let to = at + point(px(by), px(0.));
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    settle(cx);
-}
-
-#[gpui::test]
-fn a_small_move_on_the_search_box_is_still_a_click(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_deep(cx, 1600.);
-    drag_search_box(cx, 3.);
-    assert_eq!(cx.window_moves(), 0);
-    assert!(searching(cx, &view), "the click enters the search");
-}
-
-#[gpui::test]
-fn dragging_the_idle_search_box_moves_the_window(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_deep(cx, 1600.);
-    drag_search_box(cx, 20.);
-    assert_eq!(cx.window_moves(), 1);
-    assert!(!searching(cx, &view), "the drag doesn't enter the search");
-}
-
-#[gpui::test]
-fn the_window_moves_once_per_press(cx: &mut TestAppContext) {
-    let (_ws, _view, cx) = open_deep(cx, 1600.);
-    cx.set_drag_threshold(size(px(4.), px(4.)));
-    let at = bounds(cx, "filter-box").center();
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    for step in [10., 20., 30.] {
-        let to = at + point(px(step), px(0.));
-        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    }
-    assert_eq!(cx.window_moves(), 1);
 }
 
 #[gpui::test]
@@ -2035,10 +2001,11 @@ fn hamburger_menu_is_reachable_from_keyboard_and_opens_layout_editor(cx: &mut Te
 fn toolbar_customization_and_search_work_with_minimal_top_bar(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1400.);
 
-    // Title-row search stays centered and Ctrl+F focuses it.
-    assert!(cx.debug_bounds("filter-box").is_some());
-    cx.dispatch_action(FocusFilter);
+    // No persistent top-bar search input; Alt+Shift+F opens the popup search and focuses its input.
+    assert!(cx.debug_bounds("filter-box").is_none());
+    cx.simulate_keystrokes("alt-shift-f");
     settle(cx);
+    assert!(cx.debug_bounds("filter-box").is_some());
     assert!(searching(cx, &view));
     view.update_in(cx, Explorer::cancel_path_edit);
     settle(cx);

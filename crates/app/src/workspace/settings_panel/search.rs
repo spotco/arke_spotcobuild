@@ -596,11 +596,11 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    /// Ctrl+F (the key of "focus filter") on Settings: the cursor goes to the search box, its
-    /// text selected, instead of to the folder's search box under the page.
+    /// Ctrl+F (the key of "focus pane filter") on Settings: the cursor goes to the search box, its
+    /// text selected, instead of to the folder's filter under the page.
     pub(super) fn focus_settings_search(
         &mut self,
-        _: &crate::explorer::FocusFilter,
+        _: &crate::explorer::FocusPaneFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

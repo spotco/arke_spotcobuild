@@ -316,26 +316,25 @@ fn clicking_the_search_box_starts_on_the_default_scope(cx: &mut TestAppContext) 
     cx.simulate_resize(gpui::size(px(1400.), px(800.)));
     cx.run_until_parked();
     let scope = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.scope());
-    let click_box = |cx: &mut VisualTestContext| {
-        let at = cx
-            .debug_bounds("filter-box")
-            .expect("search box drawn")
-            .center();
-        cx.simulate_click(at, Modifiers::none());
+    let open_popup = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("alt-shift-f");
         cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("filter-box").is_some(),
+            "popup search box drawn"
+        );
     };
-    let click_list = |cx: &mut VisualTestContext| {
-        let list = view.update(cx, |v, _| v.list_bounds_for_test());
-        cx.simulate_click(list.center(), Modifiers::none());
+    let close_popup = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("down");
         cx.run_until_parked();
     };
 
     set_search_default(Scope::Subfolders, cx);
-    click_box(cx);
+    open_popup(cx);
     assert_eq!(
         scope(cx),
         Scope::Subfolders,
-        "a click starts on the default"
+        "Alt+Shift+F starts on the default"
     );
     assert!(
         view.update(cx, |v, _| v.query.is_empty()),
@@ -348,22 +347,22 @@ fn clicking_the_search_box_starts_on_the_default_scope(cx: &mut TestAppContext) 
     );
     assert_eq!(view.update(cx, |v, _| names(v)), ["a.txt"]);
 
-    // Ctrl+F from the list works the same.
+    // FocusFilter from the list works the same.
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
-    click_list(cx);
+    close_popup(cx);
     cx.dispatch_action(FocusFilter);
     cx.run_until_parked();
     assert_eq!(scope(cx), Scope::Subfolders);
 
-    // A box holding a query keeps its scope when clicked.
+    // A popup holding a query keeps its scope when reopened.
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
     set_search_default(Scope::Here, cx);
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("abc");
     cx.run_until_parked();
-    click_list(cx);
+    close_popup(cx);
     set_search_default(Scope::Subfolders, cx);
-    click_box(cx);
+    open_popup(cx);
     assert_eq!(scope(cx), Scope::Here, "the query's scope stays");
     assert_eq!(view.update(cx, |v, _| v.query.clone()), "abc");
 }

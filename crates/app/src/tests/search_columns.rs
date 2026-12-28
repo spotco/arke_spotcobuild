@@ -45,6 +45,7 @@ fn search<'a>(
     wait_until(cx, &view, "search results", |v| {
         final_hits(v).len() == count
     });
+    cx.simulate_keystrokes("down");
     cx.run_until_parked();
     (view, cx)
 }

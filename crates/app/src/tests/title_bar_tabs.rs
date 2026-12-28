@@ -174,18 +174,14 @@ fn tabs_in_the_title_bar_share_its_row(cx: &mut TestAppContext) {
         row.top() >= title.bottom() - px(0.5) && row.top() < title.bottom() + theme::h_bar() / 2.,
         "the pane row is right under the title row: {row:?}, {title:?}"
     );
-    let path = bounds(cx, "path-bar");
-    let magnifier = bounds(cx, "path-search");
-    assert!(
-        path.contains(&magnifier.center()) && near(magnifier.right(), path.right(), 8.),
-        "the magnifier ends the path box: {magnifier:?} in {path:?}"
-    );
+    assert!(drawn(cx, "path-bar"), "the path bar stays clean");
+    assert!(!drawn(cx, "path-search"), "no path-bar search magnifier");
 }
 
-/// The default layouts stay as they were: the search box in the middle of the title row, no
-/// magnifier in the path box; with the tabs on top in their own row, the strip under it.
+/// Default layouts also have no top-bar search box; with tabs on top in their own row, the strip
+/// goes under the title row.
 #[gpui::test]
-fn the_default_layouts_keep_the_search_in_the_title_row(cx: &mut TestAppContext) {
+fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
     for strip_row in [false, true] {
         if strip_row {
@@ -197,11 +193,7 @@ fn the_default_layouts_keep_the_search_in_the_title_row(cx: &mut TestAppContext)
             );
         }
         let title = bounds(cx, "title-row");
-        let search = bounds(cx, "filter-box");
-        assert!(
-            title.contains(&search.center()),
-            "the search box is in the title row"
-        );
+        assert!(!drawn(cx, "filter-box"), "no search box in the title row");
         assert!(!drawn(cx, "path-search"), "no magnifier in the path box");
         assert!(
             !drawn(cx, "title-drag"),
@@ -214,114 +206,63 @@ fn the_default_layouts_keep_the_search_in_the_title_row(cx: &mut TestAppContext)
     }
 }
 
-// ───────────────────────── The search in the path box ─────────────────────────
+// ───────────────────────── Popup search with tabs in title bar ─────────────────────────
 
-/// Mockup Ⓑ: Ctrl+F turns the path box into the search box, at the same place and width, with
-/// the scope chip at its start; Esc in the empty box brings the path back.
+/// Alt+Shift+F opens the floating search popup without replacing the path box; Esc closes it.
 #[gpui::test]
-fn ctrl_f_turns_the_path_box_into_the_search_box(cx: &mut TestAppContext) {
+fn alt_shift_f_opens_popup_search_with_tabs_in_title_bar(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
     let path = bounds(cx, "path-bar");
     let row = bounds(cx, "pane-row");
-    cx.dispatch_action(FocusFilter);
+    cx.simulate_keystrokes("alt-shift-f");
     settle(cx);
     assert!(searching(cx, &view));
-    assert!(
-        !drawn(cx, "path-bar"),
-        "the path gives the box to the search"
-    );
-    let search = bounds(cx, "path-search-box");
-    assert!(
-        near(search.left(), path.left(), 1.) && near(search.size.width, path.size.width, 1.),
-        "the same box, as wide: {path:?}, {search:?}"
-    );
+    assert!(drawn(cx, "search-panel") && drawn(cx, "filter-box"));
+    assert_eq!(bounds(cx, "path-bar"), path, "path bar stays intact");
     assert_eq!(bounds(cx, "pane-row"), row, "nothing in the row moves");
-    assert!(
-        search.contains(&bounds(cx, "path-search-close").center()),
-        "the × ends it"
-    );
 
     cx.simulate_keystrokes("escape");
     settle(cx);
     assert!(!searching(cx, &view), "the keyboard is back on the list");
-    assert!(!drawn(cx, "path-search-box"));
+    assert!(!drawn(cx, "search-panel"));
     assert_eq!(bounds(cx, "path-bar"), path);
 }
 
-/// The magnifier opens the search, as Ctrl+F does; the × clears it and brings the path back.
+/// With a query active in the popup, Down closes the popup while keeping the query visible in the
+/// path bar's clickable tag; Escape from the popup clears it.
 #[gpui::test]
-fn the_magnifier_and_the_close_button(cx: &mut TestAppContext) {
+fn a_query_keeps_its_tag_in_the_path_bar(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    let at = bounds(cx, "path-search").center();
-    click(cx, at);
-    assert!(searching(cx, &view));
+    cx.simulate_keystrokes("alt-shift-f");
     cx.simulate_input("item");
     settle(cx);
-    assert_eq!(view.read_with(cx, |v, _| v.query.clone()), "item");
-    let at = bounds(cx, "path-search-close").center();
-    click(cx, at);
-    assert!(view.read_with(cx, |v, _| v.query.is_empty()), "cleared");
-    assert!(!searching(cx, &view));
-    assert!(drawn(cx, "path-bar"), "the path is back");
-}
-
-/// The magnifier opens the search in the path box on the default scope, as Ctrl+F does (#896).
-#[gpui::test]
-fn the_magnifier_starts_on_the_default_scope(cx: &mut TestAppContext) {
-    use crate::explorer::scope::Scope;
-    let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.search_default = Scope::Subfolders, cx);
-        });
-    });
-    settle(cx);
-    let at = bounds(cx, "path-search").center();
-    click(cx, at);
-    assert!(searching(cx, &view));
-    assert_eq!(view.read_with(cx, |v, _| v.scope()), Scope::Subfolders);
-}
-
-/// With a query the box stays the search, even without the keyboard; Ctrl+L shows the path
-/// (the query kept), and leaving it brings the search back. Esc in the box clears it first, and
-/// in the empty box brings the path back.
-#[gpui::test]
-fn a_query_keeps_the_search_box(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    cx.dispatch_action(FocusFilter);
-    cx.simulate_input("item");
-    settle(cx);
-    // Down goes to the list.
     cx.simulate_keystrokes("down");
     settle(cx);
     assert!(!searching(cx, &view));
-    assert!(drawn(cx, "path-search-box"), "the query keeps it");
+    assert!(!drawn(cx, "search-panel"));
+    assert!(
+        drawn(cx, "path-filter-tag"),
+        "the query tag shows in path bar"
+    );
 
     cx.dispatch_action(FocusPathBar);
     settle(cx);
     assert!(editing_path(cx, &view));
-    assert!(drawn(cx, "path-bar") && !drawn(cx, "path-search-box"));
     assert_eq!(view.read_with(cx, |v, _| v.query.clone()), "item");
     cx.simulate_keystrokes("escape");
     settle(cx);
-    assert!(drawn(cx, "path-search-box"), "back to the search it holds");
+    assert!(drawn(cx, "path-filter-tag"), "tag returns after path edit");
 
-    cx.dispatch_action(FocusFilter);
+    cx.simulate_keystrokes("alt-shift-f");
     settle(cx);
     cx.simulate_keystrokes("escape");
     settle(cx);
-    assert!(
-        view.read_with(cx, |v, _| v.query.is_empty()),
-        "Esc clears it first"
-    );
-    assert!(searching(cx, &view) && drawn(cx, "path-search-box"));
-    cx.simulate_keystrokes("escape");
-    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
     assert!(!searching(cx, &view));
-    assert!(drawn(cx, "path-bar"));
+    assert!(!drawn(cx, "path-filter-tag"));
 }
 
-/// Opened and left empty (a click in the list), the box goes back to the path.
+/// Opened and left empty, Down closes the popup and keeps the path clean.
 #[gpui::test]
 fn an_empty_search_left_shows_the_path(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
@@ -330,33 +271,12 @@ fn an_empty_search_left_shows_the_path(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down");
     settle(cx);
     assert!(!searching(cx, &view));
-    assert!(drawn(cx, "path-bar") && !drawn(cx, "path-search-box"));
+    assert!(drawn(cx, "path-bar") && !drawn(cx, "search-panel"));
 }
 
-/// Dragging the search box in the path box selects or clicks; only the title row's search box
-/// moves the window.
+/// Each pane of a split keeps its own popup search query independently.
 #[gpui::test]
-fn the_search_box_in_the_path_box_does_not_move_the_window(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    cx.dispatch_action(FocusFilter);
-    cx.simulate_input("item");
-    cx.simulate_keystrokes("down");
-    settle(cx);
-    cx.set_drag_threshold(size(px(4.), px(4.)));
-    let at = bounds(cx, "path-search-box").center();
-    let to = at + gpui::point(px(30.), px(0.));
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    settle(cx);
-    assert_eq!(cx.window_moves(), 0);
-    assert!(searching(cx, &view));
-}
-
-/// Mockup Ⓒ: each pane of a split has its own box; Ctrl+F searches the active one, and the
-/// other's magnifier searches that one, each keeping its own query.
-#[gpui::test]
-fn each_pane_searches_in_its_own_path_box(cx: &mut TestAppContext) {
+fn each_pane_keeps_its_own_popup_search(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
@@ -372,17 +292,10 @@ fn each_pane_searches_in_its_own_path_box(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(right.read_with(cx, |v, _| v.query.clone()), "item");
     assert!(left.read_with(cx, |v, _| v.query.is_empty()));
-    // The left pane still shows its path, with its own magnifier.
-    assert!(drawn(cx, "path-bar") && drawn(cx, "path-search-box"));
-    let magnifier = bounds(cx, "path-search");
-    assert!(bounds(cx, "path-bar").contains(&magnifier.center()));
-
-    click(cx, magnifier.center());
-    assert!(
-        searching(cx, &left),
-        "the left pane's box searches the left pane"
-    );
-    assert!(!drawn(cx, "path-bar"), "both boxes are searches now");
+    right.update_in(cx, Explorer::cancel_path_edit);
+    left.update_in(cx, |e, window, cx| e.focus_filter(&FocusFilter, window, cx));
+    settle(cx);
+    assert!(searching(cx, &left));
     assert_eq!(
         right.read_with(cx, |v, _| v.query.clone()),
         "item",
@@ -457,19 +370,17 @@ fn home_has_the_navigation_group_in_the_bar_too(cx: &mut TestAppContext) {
     );
 }
 
-/// The pages' search box in their own title row is where a folder tab's is, as wide: switching
-/// tabs leaves it in place.
+/// The pages' search box sits centered in their own title row.
 #[gpui::test]
-fn the_pages_search_where_the_folders_search_is(cx: &mut TestAppContext) {
+fn the_pages_search_in_their_own_title_row(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
-    let folder = bounds(cx, "filter-box");
+    let title = bounds(cx, "title-row");
     let check = |cx: &mut VisualTestContext, selector: &'static str, page: &str| {
         settle(cx);
         let search = bounds(cx, selector);
         assert!(
-            near(search.left(), folder.left(), 2.)
-                && near(search.size.width, folder.size.width, 2.),
-            "{page}: the folder's {folder:?}, the page's {search:?}"
+            search.top() < theme::h_bar() && near(search.center().x, title.center().x, 4.),
+            "{page}: centered in title row {title:?}, got {search:?}"
         );
     };
     cx.dispatch_action(crate::workspace::OpenSettings);
@@ -543,23 +454,20 @@ fn a_page_search_box_under_the_title_row_does_not_move_the_window(cx: &mut TestA
     assert_eq!(cx.window_moves(), 0);
 }
 
-/// A window resized on Home (maximized there) keeps Home's search box where a folder's is at the
-/// new size, centered as before, not where the folder's was before the resize.
+/// A window resized on Home keeps Home's search box centered in the resized title row.
 #[gpui::test]
 fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1200.);
     settle(cx);
     open_home(cx, false);
     settle(cx);
+    let before = bounds(cx, "page-search");
     cx.simulate_resize(size(px(1800.), px(900.)));
     settle(cx);
     let home = bounds(cx, "page-search");
-    cx.simulate_keystrokes("alt-left");
-    settle(cx);
-    let folder = bounds(cx, "filter-box");
     assert!(
-        near(home.left(), folder.left(), 2.) && near(home.size.width, folder.size.width, 2.),
-        "Home's {home:?}, the folder's {folder:?}"
+        home.left() > before.left() && home.size.width >= before.size.width,
+        "Home's search box followed the wider window: {before:?} -> {home:?}"
     );
 }
 
@@ -675,33 +583,24 @@ fn the_empty_title_bar_is_left_to_the_system(cx: &mut TestAppContext) {
 
 // ───────────────────────── Screen readers ─────────────────────────
 
-/// The switch between the path and the search is said, and the search box is read as where it
-/// searches.
+/// Screen readers reach the popup search panel and its search input when opened via Alt+Shift+F.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn screen_readers_hear_the_switch(cx: &mut TestAppContext) {
+fn screen_readers_reach_popup_search_with_tabs_in_title_bar(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
     screen::connect(cx);
-    let told = |cx: &mut VisualTestContext| -> Vec<String> {
-        screen::Screen::read(cx)
-            .with_role("Status")
-            .map(|n| n.label().to_owned())
-            .collect()
-    };
-    cx.dispatch_action(FocusFilter);
+    cx.simulate_keystrokes("alt-shift-f");
     settle(cx);
-    let search_in = t!("search.in_place", place = "reports").into_owned();
-    assert!(told(cx).contains(&search_in), "{:?}", told(cx));
+    assert!(super::search::in_search_box(cx));
     assert!(
         screen::Screen::read(cx)
             .with_role("Group")
-            .any(|n| n.label() == search_in),
-        "the box is read as {search_in:?}"
+            .any(|n| n.label() == t!("search.panel")),
+        "search popup group is exposed to screen readers"
     );
     cx.simulate_keystrokes("escape");
     settle(cx);
-    let address = t!("a11y.address").into_owned();
-    assert!(told(cx).contains(&address), "{:?}", told(cx));
+    assert!(!super::search::in_search_box(cx));
 }
 
 /// #1080: "+" does what Ctrl+T is set to, wherever the tabs are.

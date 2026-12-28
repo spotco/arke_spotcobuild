@@ -352,7 +352,6 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/preview/quick_look.rs doc_zoom_chip",
     "explorer/preview/quick_look.rs zoom_chip",
     // The search box's scope: a part of the text box, not a button beside it.
-    "explorer/scope.rs render_scope_chip",
     "page_filter.rs scope_chip",
     // A list of failures in a toast, not a card component.
     "explorer/view/toasts.rs failure_list_card",
@@ -2313,7 +2312,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
-    ("app/explorer/top_bar.rs search_summary_for_test", DRAWN),
     ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
     ("app/explorer/view.rs fit_for_test", DRAWN),
     ("app/explorer/view.rs preview_room_for_test", DRAWN),

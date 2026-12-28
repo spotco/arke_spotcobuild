@@ -35,6 +35,8 @@ fn search(
     cx.dispatch_action(FocusSearch);
     cx.simulate_input("plan");
     wait_until(cx, &view, "results", |v| final_hits(v).len() == 3);
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
     view.update(cx, |v, cx| {
         v.click_search_header(arke_core::SearchColumn::Name, cx);
     });

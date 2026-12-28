@@ -116,6 +116,7 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         "RecycleBin",
         "Toolbar",
         "PageSearch",
+        "PaneFilter",
     ] {
         cx.bind_keys([
             gpui::KeyBinding::new("tab", FocusNextStop, Some(context)),
@@ -641,7 +642,11 @@ impl Workspace {
             Region::Search => {
                 if !self.focus_page_search(window, cx) {
                     view.update(cx, |e, cx| {
-                        e.focus_filter(&crate::explorer::FocusFilter, window, cx);
+                        if e.display.status_chip && !e.search.mode {
+                            e.focus_pane_filter(&crate::explorer::FocusPaneFilter, window, cx);
+                        } else {
+                            e.focus_filter(&crate::explorer::FocusFilter, window, cx);
+                        }
                     });
                 }
             }

@@ -111,6 +111,8 @@ pub(crate) enum PanelItem {
 /// The search panel's own state: the filter menu open in it and its highlighted row, the
 /// keyboard position, where it was drawn, and whether it is open or was dismissed.
 pub(super) struct SearchPanel {
+    /// Whether the floating search popup (`Alt+Shift+F`) is currently open.
+    pub(crate) popup_open: bool,
     /// Filter whose menu is open in the panel.
     pub(super) menu: Option<Facet>,
     /// Highlighted row of that menu.
@@ -125,39 +127,32 @@ pub(super) struct SearchPanel {
     pub(super) cursor: PanelItem,
     /// Where the panel and its filter buttons were drawn (to place a filter's menu).
     pub(super) geometry: Rc<RefCell<PanelGeometry>>,
-    /// Esc closed the panel; it stays closed until the box is focused again or Alt+Down.
-    pub(super) dismissed: bool,
-    /// The scope strip collapses once typing starts so it doesn't cover the list. Alt+Down or
-    /// the scope chip reopens it.
-    pub(super) strip_open: bool,
 }
 
 impl SearchPanel {
     pub(super) fn new(focus: FocusHandle) -> Self {
         Self {
+            popup_open: false,
             menu: None,
             menu_cursor: 0,
             menu_keys: false,
             focus,
             cursor: PanelItem::Scope(Scope::Here),
             geometry: Rc::default(),
-            dismissed: false,
-            strip_open: false,
         }
     }
 
     /// Opens the panel with the keyboard at `at` and no menu open.
     fn open_at(&mut self, at: PanelItem) {
-        self.dismissed = false;
-        self.strip_open = true;
+        self.popup_open = true;
         self.menu = None;
         self.cursor = at;
     }
 
-    /// Esc: closed until the box is focused again or Alt+Down.
+    /// Closes the popup and its open filter menu.
     const fn dismiss(&mut self) {
-        self.dismissed = true;
-        self.strip_open = false;
+        self.popup_open = false;
+        self.menu = None;
     }
 }
 
@@ -496,9 +491,19 @@ impl Explorer {
         )
     }
 
+    /// Closes the floating search popup without clearing the active query or search results.
+    pub(crate) fn close_search_popup(&mut self, cx: &mut Context<Self>) {
+        if !self.panel.popup_open {
+            return;
+        }
+        self.panel.dismiss();
+        cx.notify();
+    }
+
     /// Keep focus in the box after a scope change (without selecting all, so typing doesn't
     /// overwrite).
     pub(crate) fn keep_filter_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.popup_open = true;
         let focus = self.filter_input.read(cx).focus_handle(cx);
         if !focus.is_focused(window) {
             window.focus(&focus, cx);
@@ -510,7 +515,8 @@ impl Explorer {
         el.on_action(cx.listener(|this, _: &PanelEnter, window, cx| {
             this.enter_panel(window, cx);
         }))
-        .on_action(cx.listener(|_, _: &BoxNext, _, cx| {
+        .on_action(cx.listener(|this, _: &BoxNext, _, cx| {
+            this.close_search_popup(cx);
             cx.emit(ExplorerEvent::StepStop(true));
         }))
     }
@@ -608,6 +614,7 @@ impl Explorer {
         // for the box; the arrows move inside (a row at a time, or along it).
         match mv {
             Move::NextRow => {
+                self.close_search_popup(cx);
                 cx.emit(ExplorerEvent::StepStop(true));
                 return;
             }
@@ -673,14 +680,15 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Esc: closes the open menu, else the panel (back to the box, which keeps its text).
+    /// Esc: closes the open filter dropdown menu, else closes the popup (keeping any active query
+    /// or filters) and returns focus to the list.
     fn panel_close(&mut self, _: &PanelClose, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.menu.take().is_some() {
             cx.notify();
             return;
         }
-        self.panel.dismiss();
-        self.keep_filter_focus(window, cx);
+        self.close_search_popup(cx);
+        window.focus(&self.list_focus, cx);
     }
 
     /// Delete on a filter removes it.
@@ -715,7 +723,6 @@ impl Explorer {
         });
         self.query = arke_core::index_query::join_conditions(&self.filter_terms, &typed);
         self.panel.menu = None;
-        self.panel.strip_open = false;
         self.on_query_changed(cx);
         self.keep_filter_focus(window, cx);
         cx.stop_propagation();
@@ -1206,8 +1213,8 @@ impl Explorer {
         })
     }
 
-    /// A search Home started: this pane searches `scope` for `text`, with the keyboard in its box
-    /// to go on typing (#559).
+    /// A search Home started: this pane searches `scope` for `text`, with the keyboard in its
+    /// popup search box to go on typing (#559).
     pub(crate) fn search_from_page(
         &mut self,
         scope: Scope,
@@ -1217,9 +1224,6 @@ impl Explorer {
     ) {
         self.set_scope(scope, cx);
         self.write_query(text, None, true, window, cx);
-        // Typed text closes the scope strip, as typing in the folder's own box does; `write_query`
-        // opens it for the panel's own picks.
-        self.panel.strip_open = false;
     }
 
     /// The name of the folder this pane shows ([`Self::path_label`]: a drive's full path, a known
@@ -1269,88 +1273,88 @@ impl Explorer {
         .into_owned()
     }
 
-    /// `always`: the chip leading the search box in the path box (tabs in the title bar), shown
-    /// whatever the scope, with a ▾ saying it opens the search panel.
-    pub(super) fn render_scope_chip(
+    /// The search text input inside the floating search popup (`Alt+Shift+F`).
+    fn render_popup_search_box(
         &self,
-        focused: bool,
-        always: bool,
+        width: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let scope = self.scope();
-        let here = scope == Scope::Here;
-        // "This folder" shows while the box holds a query, so the box says where it filters.
-        if here && self.query.is_empty() && !always {
-            return None;
-        }
-        Some(
-            div()
-                .id("scope-chip")
-                .a11y_button(t!("scope.chip_tip"))
-                .aria_description(scope.label().to_string())
-                .h(theme::s_20())
-                .px(theme::s_6())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme::s_4())
-                .rounded(theme::r_4())
-                .cursor_pointer()
-                .when(here, |d| {
-                    d.text_color(theme::text_muted())
-                        .hover(|s| s.bg(theme::wash_strong()))
-                })
-                .when(!here, |d| {
-                    d.bg(theme::signal_wash())
-                        .text_color(theme::text())
-                        .hover(|s| s.bg(theme::wash_strong()))
-                })
-                .text_size(theme::fs_12())
-                .child(
-                    svg()
-                        .path(scope.icon().path())
-                        .size(theme::icon_sm())
-                        .text_color(if here {
-                            theme::text_subtle()
-                        } else {
-                            theme::signal()
-                        }),
-                )
-                .when(!always, |d| d.child(self.scope_chip_label()))
-                // In the path box a long folder name is cut short, so the query keeps its room.
-                .when(always, |d| {
-                    d.max_w(crate::theme::width_for_text(160.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(self.scope_chip_label()),
-                        )
-                        .child(
-                            svg()
-                                .path(Icon::ChevronRight.path())
-                                .size(theme::icon_sm())
-                                .flex_none()
-                                .with_transformation(gpui::Transformation::rotate(
-                                    gpui::radians(std::f32::consts::FRAC_PI_2),
-                                ))
-                                .text_color(theme::text_subtle()),
-                        )
-                })
-                // No tooltip while the strip it opens is showing: it would cover the strip.
-                .when(
-                    !(focused && (self.query.is_empty() || self.panel.strip_open)),
-                    |d| d.tooltip_below(t!("scope.chip_tip")),
-                )
+    ) -> AnyElement {
+        let focused = self
+            .filter_input
+            .read(cx)
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let active = !self.query.is_empty() || self.searching() || self.search.waiting.is_some();
+        let counted = !self.filter_terms.is_empty()
+            && !self.tokens_fit(width, Self::search_chrome_width(), window, cx);
+        let tokens = self.render_tokens(counted, cx);
+        let clear = (!self.query.is_empty()).then(|| {
+            crate::components::IconButton::new("filter-clear", Icon::Close, t!("a11y.clear_filter"))
+                .size(crate::components::IconButtonSize::Small)
+                .into_div()
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    // Don't let the box's click select all text again.
                     cx.stop_propagation();
-                    this.panel.strip_open = !this.panel.strip_open;
-                    this.panel.dismissed = false;
+                    this.reset_filter(cx);
                     this.keep_filter_focus(window, cx);
                 }))
-                .into_any_element(),
-        )
+        });
+        let (fill, line) = crate::components::search_field(focused, active);
+        let filter_box = div()
+            .id("filter-box")
+            .debug_selector(|| "filter-box".to_owned())
+            .key_context("FilterBar")
+            .on_action(cx.listener(Self::filter_to_list))
+            .capture_action(
+                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
+                    if this.backspace_into_tokens(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .w_full()
+            .h(theme::h_ctl())
+            .pl(theme::s_12())
+            .pr(theme::s_4())
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(theme::s_6())
+            .rounded(theme::r_8())
+            .border_1()
+            .bg(fill)
+            .border_color(line)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let focus = this.filter_input.read(cx).focus_handle(cx);
+                    if !focus.is_focused(window) {
+                        window.focus(&focus, cx);
+                    }
+                }),
+            )
+            .child(
+                svg()
+                    .path(Icon::Search.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(if active || focused {
+                        theme::text_muted()
+                    } else {
+                        theme::text_subtle()
+                    }),
+            )
+            .children(tokens)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.filter_input.clone()),
+            )
+            .children(clear);
+        Self::bind_scope_actions(filter_box, cx).into_any_element()
     }
 
     /// One segment of the scope row; `at`: the keyboard is on it; `key`: the shortcut that picks
@@ -1447,14 +1451,27 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// The search panel below the focused box (floats over the content): where to search, what
-    /// that scope does (index status for "this PC"), the filters, and a keyboard hint.
-    pub(super) fn render_scope_strip(
-        &self,
-        box_width: Pixels,
+    /// The floating search popup (`Alt+Shift+F`), reusing the existing search panel with an
+    /// embedded search text input at the top, scope selector, filters, and content-search toggle.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "floating search popup combining search input, scope selector, filters, and options"
+    )]
+    pub(super) fn render_search_popup(
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        if !self.panel.popup_open {
+            return None;
+        }
+        let viewport = window.viewport_size();
+        let width = theme::search_panel_w()
+            .min((viewport.width - theme::s_16()).max(theme::scaled_px(260.)));
+        let inner_w = (width - theme::s_16() * 2.).max(theme::scaled_px(200.));
+        self.sync_search_placeholder(inner_w, window, cx);
+        let search_box = self.render_popup_search_box(inner_w, window, cx);
+        let on_shelf = self.shows_shelf();
         let current = self.scope();
         let keyboard = self.panel.focus.is_focused(window);
         let rows = self.panel_rows(cx);
@@ -1510,14 +1527,44 @@ impl Explorer {
                     t!("scope.open_hint").into_owned()
                 },
             ));
+        let options = (!on_shelf).then(|| {
+            let options_body = div()
+                .id("search-panel-options")
+                .key_context(PANEL_CONTEXT)
+                .track_focus(&self.panel.focus)
+                .a11y(gpui::Role::Group, t!("search.panel"))
+                .flex()
+                .flex_col()
+                .gap(theme::s_16())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::s_8())
+                        .child(panel_heading(t!("scope.section"), None))
+                        .child(
+                            crate::components::Segmented::new()
+                                .into_div()
+                                .id("scope-group")
+                                .debug_selector(|| "scope-group".to_owned())
+                                .a11y(gpui::Role::RadioGroup, t!("scope.section"))
+                                .children(segments),
+                        )
+                        .child(Self::scope_keys_row(keys))
+                        .child(status),
+                )
+                .child(self.render_filter_section(cursor, cx))
+                .child(footer)
+                // Last inside the panel group, so it covers what is below its button and stays
+                // in the panel's accessibility subtree.
+                .children(self.render_filter_menu(keyboard, cx));
+            Self::bind_panel_actions(options_body, cx)
+        });
         let panel = div()
             .id("search-panel")
-            .key_context(PANEL_CONTEXT)
-            .track_focus(&self.panel.focus)
-            .a11y(gpui::Role::Group, t!("search.panel"))
+            .debug_selector(|| "search-panel".to_owned())
             .relative()
-            // At least as wide as the box above it, so the two line up.
-            .w(panel_width(box_width))
+            .w(width)
             .p(theme::s_16())
             .flex()
             .flex_col()
@@ -1533,32 +1580,31 @@ impl Explorer {
             .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
             })
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                if this.panel.popup_open && !this.filter_input.read(cx).menu_open() {
+                    this.close_search_popup(cx);
+                }
+            }))
             .child(super::filters::panel_measure(&self.panel.geometry))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::s_8())
-                    .child(panel_heading(t!("scope.section"), None))
-                    .child(
-                        crate::components::Segmented::new()
-                            .into_div()
-                            .id("scope-group")
-                            .debug_selector(|| "scope-group".to_owned())
-                            .a11y(gpui::Role::RadioGroup, t!("scope.section"))
-                            .children(segments),
-                    )
-                    .child(Self::scope_keys_row(keys))
-                    .child(status),
+            .child(search_box)
+            .children(options);
+        let x = ((viewport.width - width) / 2.).max(theme::s_8());
+        let y = theme::h_bar() + theme::s_8();
+        Some(
+            deferred(
+                anchored()
+                    .position(gpui::point(x, y))
+                    .anchor(gpui::Anchor::TopLeft)
+                    .snap_to_window_with_margin(theme::s_8())
+                    .child(crate::motion::appear(
+                        panel,
+                        "search-panel-appear",
+                        0.,
+                        -crate::motion::NUDGE,
+                    )),
             )
-            .child(self.render_filter_section(cursor, cx))
-            .child(footer)
-            // Last, so it covers what is below its button.
-            .children(self.render_filter_menu(keyboard, cx));
-        let panel = Self::bind_panel_actions(panel, cx);
-        float_under_box(
-            box_width,
-            crate::motion::appear(panel, "search-panel-appear", 0., -crate::motion::NUDGE),
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 }
@@ -1583,31 +1629,6 @@ impl crate::page_filter::FilterPage for Explorer {
     fn search_box(&self) -> Option<gpui::Entity<crate::page_filter::SearchBox>> {
         None
     }
-}
-
-/// Width of the search panel under a box `box_width` wide: its own width, or the box's when
-/// that is wider.
-pub(super) fn panel_width(box_width: Pixels) -> Pixels {
-    box_width.max(theme::search_panel_w())
-}
-
-/// The search panel's place: under the box `box_width` wide, centered on it (lined up with it
-/// when the box is as wide), kept inside the window.
-fn float_under_box(box_width: Pixels, panel: AnyElement) -> AnyElement {
-    div()
-        .absolute()
-        .top(theme::h_ctl() + theme::s_4())
-        .left((box_width - panel_width(box_width)) / 2.)
-        .child(
-            deferred(
-                anchored()
-                    .anchor(gpui::Anchor::TopLeft)
-                    .snap_to_window_with_margin(theme::s_8())
-                    .child(panel),
-            )
-            .with_priority(2),
-        )
-        .into_any_element()
 }
 
 #[cfg(test)]

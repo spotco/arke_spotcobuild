@@ -1494,6 +1494,8 @@ fn search_results_sort_by_header_clicks(cx: &mut TestAppContext) {
     cx.dispatch_action(FocusSearch);
     cx.simulate_input("report");
     wait_until(cx, &view, "results", |v| final_hits(v).len() == 3);
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
     let relevance = view.update(cx, |v, _| final_hits(v));
     let hits = |cx: &mut gpui::VisualTestContext| view.update(cx, |v, _| final_hits(v));
 

@@ -38,14 +38,14 @@ fn is_search_box_name(name: &str) -> bool {
 }
 
 /// What the placeholders of a folder's box end with: the key "Find in this folder" has by default.
-const FIND_KEY: &str = " (Ctrl+F)";
+const FIND_KEY: &str = " (Alt+Shift+F)";
 
 /// Whether `node` is the pane's search box: a text box named like it, and not the Recycle Bin's
 /// own box, whose name "Search Recycle Bin (Ctrl+F)" reads like "Search %{folder} (Ctrl+F)".
 fn is_search_box(node: &screen::Node<'_>) -> bool {
     node.role() == "TextInput"
         && is_search_box_name(node.label())
-        && node.label() != format!("{}{FIND_KEY}", t!("recycle.search_placeholder"))
+        && node.label() != format!("{} (Ctrl+F)", t!("recycle.search_placeholder"))
 }
 
 /// Whether the keyboard is in the pane's search box, as a screen reader finds it.
@@ -569,15 +569,15 @@ fn ctrl_k_searches_the_whole_computer(cx: &mut TestAppContext) {
     assert!(in_box(cx), "the cursor is in the search box");
     cx.simulate_input("report");
     view.update(cx, |v, _| assert_eq!(v.query, "report"));
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.dispatch_action(FocusSearch);
     view.update(cx, |v, _| {
         assert_eq!(v.scope(), Scope::Subfolders);
         assert_eq!(v.query, "report", "the text stays");
     });
     cx.simulate_keystrokes("ctrl-k");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-    // Ctrl+F with the cursor already in the box goes back to this folder (#388).
-    cx.simulate_keystrokes("ctrl-f");
+    // Alt+Shift+F with the cursor already in the popup box goes back to this folder (#388).
+    cx.simulate_keystrokes("alt-shift-f");
     view.update(cx, |v, _| {
         assert_eq!(v.scope(), Scope::Here);
         assert_eq!(v.query, "report", "the text stays");
@@ -585,8 +585,8 @@ fn ctrl_k_searches_the_whole_computer(cx: &mut TestAppContext) {
     assert!(in_box(cx));
 }
 
-/// #388: Ctrl+F from this PC or subfolders with the cursor in the box (and the scope strip open)
-/// returns to this folder; from the list it only focuses the box and the scope stays.
+/// #388: Alt+Shift+F from this PC or subfolders with the cursor in the popup box returns to this
+/// folder; from the list it only focuses the popup box and the scope stays.
 #[gpui::test]
 fn ctrl_f_in_the_box_returns_to_this_folder(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
@@ -596,30 +596,30 @@ fn ctrl_f_in_the_box_returns_to_this_folder(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
     let in_box = in_search_box;
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     cx.simulate_keystrokes("ctrl-k");
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     assert!(in_box(cx));
     // Pressed again in this folder: only selects the box's text, the scope stays.
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     // Subfolders too.
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.dispatch_action(FocusSearch);
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Subfolders));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
-    // From the list: focus the box, scope unchanged.
+    // From the list: focus the popup box, scope unchanged.
     cx.simulate_keystrokes("ctrl-k down");
     cx.run_until_parked();
     assert!(!in_box(cx), "Down moved the cursor to the list");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
 }
@@ -856,8 +856,8 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     let file = PathBuf::from(r"C:\deep\reports\quarterly-report-2026.pdf");
     wait_shell("open file", || shell.opened.lock().contains(&file));
 
-    // Down into the list, Shift+Enter: open the containing folder and select the item.
-    cx.simulate_keystrokes("down shift-enter");
+    // Shift+Enter in the results list: open the containing folder and select the item.
+    cx.simulate_keystrokes("shift-enter");
     wait_until(cx, &view, "file selected", |v| {
         loaded(r"C:\deep\reports")(v) && selected_names(v) == ["quarterly-report-2026.pdf"]
     });
@@ -1245,6 +1245,7 @@ fn tab_passes_the_search_panel_by(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!panel_shown(cx), "Esc closes the panel");
+    cx.dispatch_action(FocusFilter);
     cx.simulate_keystrokes("alt-down");
     cx.run_until_parked();
     assert_eq!(panel_read(cx), on, "Alt+Down goes into the panel");

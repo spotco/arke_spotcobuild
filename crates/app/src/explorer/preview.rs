@@ -953,7 +953,11 @@ impl Explorer {
             return;
         }
         let lost_host = self.pane.preview_host.is_some() && info.preview_host.is_none();
+        let lost_active = self.pane.active && !info.active;
         self.pane = info;
+        if lost_active {
+            self.close_search_popup(cx);
+        }
         if lost_host && !self.quick_look.open && !self.preview_shown() {
             self.preview.update(cx, PreviewPane::forget);
         }

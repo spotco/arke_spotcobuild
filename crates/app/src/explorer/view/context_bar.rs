@@ -21,7 +21,6 @@ use gpui::{
 use super::super::drop_policy::Target as DropTarget;
 use super::super::enter::{into_zip, is_zip};
 use super::super::fold::{self, Info, RowLayout, RowParts, SelectionLayout, SelectionParts};
-use super::super::layout;
 use super::super::ops::DeletePermanently;
 use super::super::toolbar::ToolbarStop as _;
 use super::super::{
@@ -47,168 +46,6 @@ fn peer_labels_min() -> gpui::Pixels {
 }
 
 impl Explorer {
-    /// The search box at `width` (see [`super::super::top_bar`]). At the width of a button it
-    /// shows only its magnifier until clicked (or Ctrl+F). Its conditions are tokens before the
-    /// text, counted in one when the box is too narrow for them (`search_tokens.rs`).
-    ///
-    /// `in_path`: drawn in the pane's path box (tabs in the title bar), which it fills: the scope
-    /// chip ("Downloads ▾") starts it and a × ends it that clears the search and brings the path
-    /// back; it has no magnifier and doesn't move the window when dragged.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one box in two places, the title row and the path box"
-    )]
-    pub(in crate::explorer) fn render_filter_box(
-        &mut self,
-        state: layout::SearchBox,
-        width: Pixels,
-        in_path: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let focused = state == layout::SearchBox::Typing;
-        let active = !self.query.is_empty() || self.searching() || self.search.waiting.is_some();
-        let collapsed = !in_path && width <= theme::h_ctl();
-        // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
-        // all of it.
-        let summary = !focused && !collapsed && !self.query.is_empty();
-        // The text after the tokens.
-        let typed = SharedString::from(self.filter_input.read(cx).text().to_owned());
-        let counted = !self.filter_terms.is_empty()
-            && !self.tokens_fit(width, self.search_chrome_width(window), window, cx);
-        let tokens = if collapsed {
-            None
-        } else {
-            self.render_tokens(counted, cx)
-        };
-        // In the path box the scope chip leads, always shown, and opens the search panel.
-        let lead_chip = if in_path {
-            self.render_scope_chip(focused, true, cx)
-        } else {
-            None
-        };
-        let filter_box = div()
-            .id("filter-box")
-            .debug_selector(move || {
-                if in_path {
-                    "path-search-box".to_owned()
-                } else {
-                    "filter-box".to_owned()
-                }
-            })
-            // In the path box: read as where it searches ("Search in Downloads").
-            .when(in_path, |d| {
-                d.a11y_lazy(gpui::Role::Group, || self.search_in_label())
-            })
-            .key_context("FilterBar")
-            .on_action(cx.listener(Self::filter_to_list))
-            // Backspace at the start of the text takes the last token.
-            .capture_action(
-                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
-                    if this.backspace_into_tokens(cx) {
-                        cx.stop_propagation();
-                    }
-                }),
-            )
-            .w_full()
-            .map(|d| Self::search_box_presses(d, collapsed, summary, !in_path, cx))
-            .overflow_hidden()
-            .when(collapsed, |d| {
-                d.tooltip_below(if self.query.is_empty() {
-                    crate::commands::with_key(t!("filter.placeholder"), "focus_filter", cx)
-                } else {
-                    self.query.clone()
-                })
-            })
-            .when(summary, |d| d.tooltip_below(self.query.clone()))
-            .h(theme::h_ctl())
-            .flex()
-            .items_center()
-            .gap(theme::s_6())
-            .when(collapsed, gpui::Styled::justify_center)
-            .when(!collapsed && !in_path, |d| d.pl(theme::s_12()).pr(theme::s_4()))
-            // The path bar's padding, so the chip sits where the breadcrumbs start.
-            .when(in_path, |d| d.px(theme::s_4()))
-            .rounded(theme::r_8())
-            .border_1()
-            .map(|d| {
-                let (fill, line) = crate::components::search_field(focused, active);
-                d.bg(fill).border_color(line)
-            })
-            .children(lead_chip)
-            .when(!in_path, |d| {
-                d.child(
-                    svg()
-                        .path(Icon::Search.path())
-                        .size(theme::icon())
-                        .flex_none()
-                        .text_color(if active {
-                            theme::text_muted()
-                        } else {
-                            theme::text_subtle()
-                        }),
-                )
-            })
-            .children(tokens)
-            // Clip overflowing text so it doesn't draw under the scope chip.
-            .when(!collapsed, |d| {
-                d.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .when(summary, |d| {
-                            d.relative()
-                                .truncate()
-                                .text_color(theme::text())
-                                .child(self.search_summary_measure())
-                                .child(typed)
-                        })
-                        .when(!summary, |d| d.child(self.filter_input.clone())),
-                )
-            })
-            .when(!self.query.is_empty() && !collapsed && !in_path, |d| {
-                d.child(Self::filter_clear(cx))
-            })
-            // Scope other than "this folder": show it on the right.
-            .when(!collapsed && !in_path, |d| {
-                d.children(self.render_scope_chip(focused, false, cx))
-            })
-            // In the path box: the × that clears the search and brings the path back.
-            .when(in_path, |d| d.child(Self::path_search_close(cx)));
-        let filter_box = Self::bind_scope_actions(filter_box, cx);
-        div()
-            .relative()
-            .when(in_path, |d| d.flex_1().min_w_0())
-            .when(!in_path, |d| d.flex_none().w(width).min_w(theme::h_ctl()))
-            .child(filter_box)
-            // While the box has focus, the scope strip shows below (this folder / subfolders / this
-            // PC). It collapses once typing starts so it doesn't cover the list (Alt+Down or the
-            // scope chip reopens it).
-            // Not while the box's edit menu is open (right-click on the empty box): the menu is
-            // what was asked for.
-            .when(
-                focused
-                    && !self.shows_shelf()
-                    && !self.panel.dismissed
-                    && (self.query.is_empty() || self.panel.strip_open)
-                    && !self.filter_input.read(cx).menu_open(),
-                |d| d.child(self.render_scope_strip(width, window, cx)),
-            )
-    }
-
-    /// The × in the filter box: clear the text and go back to "this folder".
-    fn filter_clear(cx: &mut Context<Self>) -> impl IntoElement {
-        crate::components::IconButton::new("filter-clear", Icon::Close, t!("a11y.clear_filter"))
-            .size(crate::components::IconButtonSize::Small)
-            .into_div()
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.reset_filter(cx);
-                window.focus(&this.list_focus, cx);
-                cx.notify();
-            }))
-    }
-
     // ───────────────────────── Context bar ─────────────────────────
 
     /// Shorter texts in the pane row (in split view or when the pane is narrow).
@@ -1087,25 +924,9 @@ impl Explorer {
             .then(|| DropPlace::program(model.path.join(&*entry.name), Self::drop_tab(cx)))
     }
 
-    /// Total size of the selection: its files, and its folders whose size is known. Skipped
-    /// when too many are selected (see [`Self::selection_totals`]).
-    pub(crate) fn selected_size(&self) -> Option<u64> {
-        self.selection_totals()?.size
-    }
-
     /// What the status row under the list says about the folder or the search: the item
     /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
-        self.info_parts_with_count(cx, true)
-    }
-
-    /// Folder-mode status info without the redundant `"N items"` count when the bottom-left
-    /// filter box already displays it in its placeholder.
-    pub(crate) fn info_parts_without_item_count(&self, cx: &App) -> Vec<String> {
-        self.info_parts_with_count(cx, false)
-    }
-
-    fn info_parts_with_count(&self, cx: &App, include_item_count: bool) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if self.search.global && !self.searches_tags() {
             return self.computer_info(cx);
@@ -1145,15 +966,13 @@ impl Explorer {
         }
         // Once the list says "Loading", the old folder's counts would read as the new one's.
         if let Some(entries) = self.source_entries().filter(|_| !self.show_loading) {
-            if include_item_count {
-                let total = format_count(entries.len());
-                parts.push(if self.is_filtering() || self.category_filtering() {
-                    let shown = self.view().map_or(0, |v| v.len());
-                    t!("info.filtered", shown = format_count(shown), total = total).into_owned()
-                } else {
-                    tn!("info.items", entries.len()).into_owned()
-                });
-            }
+            let total = format_count(entries.len());
+            parts.push(if self.is_filtering() || self.category_filtering() {
+                let shown = self.view().map_or(0, |v| v.len());
+                t!("info.filtered", shown = format_count(shown), total = total).into_owned()
+            } else {
+                tn!("info.items", entries.len()).into_owned()
+            });
             if self.subfolders_scanning() {
                 parts.push(t!("footer.subfolders_scanning").into_owned());
             } else if self.subfolders_truncated() {

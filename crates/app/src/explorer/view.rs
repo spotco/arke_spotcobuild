@@ -200,9 +200,10 @@ fn accept_drops_into(
 }
 
 impl Explorer {
-    /// Floating layers over the list: path bar menus, context menu, Quick Look.
+    /// Floating layers over the list: search popup, path bar menus, context menu, Quick Look.
     fn render_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         [
+            self.render_search_popup(window, cx),
             self.render_path_overlays(window, cx),
             self.render_context_menu(cx),
             self.preview
@@ -426,6 +427,7 @@ impl Explorer {
             .on_action(cx.listener(Self::unless_asking(Self::focus_path_bar)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_filter)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_pane_filter)))
+            .on_action(cx.listener(Self::unless_asking(Self::focus_pane_subfolders)))
             .on_action(cx.listener(Self::unless_asking(Self::toggle_subfolders_action)))
             .on_action(cx.listener(Self::unless_asking(Self::cycle_folder_sort_order_action)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_search)))

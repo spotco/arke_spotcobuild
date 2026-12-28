@@ -214,8 +214,8 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
         tab.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
         assert!(super::search::in_search_box(cx));
         assert!(
-            !strip_shown(cx),
-            "typing in Home's box closes the scope strip, as in a folder"
+            strip_shown(cx),
+            "typing in Home's box opens the floating search popup"
         );
         cx.simulate_input("bc");
         let input = tab.update(cx, |v, _| v.filter_input_for_test());
@@ -234,7 +234,7 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("alt-shift-f");
     cx.run_until_parked();
     assert!(super::search::in_search_box(cx));
     screen::connect(cx);
@@ -281,19 +281,19 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
     let titles = tab_names;
     let tagged = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        cx.debug_bounds("path-search-tag").is_some()
+        cx.debug_bounds("path-filter-tag").is_some()
     };
 
-    // Filtering the folder: still the folder.
+    // Filtering the folder in pane filter: still the folder.
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("alp");
     assert_eq!(titles(cx), ["t"]);
     assert!(!tagged(cx));
     cx.simulate_keystrokes("escape");
 
-    // Subfolders: results in place of the folder.
+    // Subfolders via popup search: results in place of the folder.
     let in_t = t!("search.results_in", place = "t").into_owned();
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.dispatch_action(FocusSearch);
     cx.simulate_input("alpha");
     cx.run_until_parked();
     assert_eq!(titles(cx), std::slice::from_ref(&in_t));

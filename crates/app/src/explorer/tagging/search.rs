@@ -414,7 +414,6 @@ impl Explorer {
         self.filter_input
             .update(cx, |input, cx| input.replace_text(rest, cx));
         self.query = query;
-        self.panel.strip_open = false;
         self.panel.menu = None;
         self.on_query_changed(cx);
         self.set_scope(Scope::Subfolders, cx);
