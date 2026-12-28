@@ -1,0 +1,2223 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Recursive binary docking layout for arbitrary multi-pane workspaces.
+//!
+//! A [`DockTree`] partitions the content area into a binary tree of [`DockNode::Split`] containers
+//! (horizontal side-by-side or vertical top/bottom) and [`DockNode::Leaf`] panes, each owning an
+//! ordered list of tab IDs (`Tab::id`) and an active tab ID.
+//!
+//! - When `Workspace::dock` is `None`, the window runs in its classic single-pane or legacy
+//!   2-pane mode (`Tab::is_split()` / `Workspace::sides`).
+//! - Promoting to a [`DockTree`] converts existing tabs cleanly into single-pane tabs referenced
+//!   by ID in the tree. When closing tabs collapses the tree back to a single leaf, `Workspace`
+//!   drops `self.dock = None` and seamlessly returns to normal single-pane mode.
+//! - [`DockBoundsCache`] records the painted bounds of the outer pane area, every split container,
+//!   and every leaf container each frame so nested splitters clamp against live geometry and
+//!   drag-to-dock overlays can hit-test leaves and render landing previews directly.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, Bounds, ClickEvent, Context, CursorStyle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px,
+};
+use rust_i18n::t;
+use serde::{Deserialize, Serialize};
+
+use super::sides::Spot;
+use super::{DraggedTab, Tab, Workspace, sidebar};
+use crate::a11y::A11yExt as _;
+use crate::assets::Icon;
+use crate::components::{IconButton, IconButtonSize};
+use crate::settings::{SessionDock, SessionDockNode};
+use crate::splitter::{DragEnd, Splitter};
+use crate::theme;
+
+/// Hard lower bound for a split ratio so no child ever collapses to zero.
+pub(crate) const DOCK_RATIO_MIN: f32 = 0.1;
+/// Hard upper bound for a split ratio so no child ever collapses to zero.
+pub(crate) const DOCK_RATIO_MAX: f32 = 0.9;
+
+/// Minimum sensible width of a docked leaf pane before ratio clamping takes over.
+pub(crate) fn min_leaf_width() -> Pixels {
+    theme::scaled_px(180.)
+}
+
+/// Minimum sensible height of a docked leaf pane before ratio clamping takes over.
+pub(crate) fn min_leaf_height() -> Pixels {
+    theme::scaled_px(140.)
+}
+
+/// Clamps `ratio` to valid bounds for a split along `axis` spanning `extent`.
+///
+/// Always stays finite and within `[DOCK_RATIO_MIN, DOCK_RATIO_MAX]`. When `extent` is narrower
+/// than twice the minimum leaf dimension (for example in a very small window), collapses safely to
+/// `0.5` without dividing by zero or panicking.
+pub(crate) fn clamp_split_ratio(axis: DockAxis, extent: Pixels, ratio: f32) -> f32 {
+    if !ratio.is_finite() {
+        return 0.5;
+    }
+    let ratio = ratio.clamp(DOCK_RATIO_MIN, DOCK_RATIO_MAX);
+    if extent <= px(0.) {
+        return ratio;
+    }
+    let min_child = match axis {
+        DockAxis::Horizontal => min_leaf_width(),
+        DockAxis::Vertical => min_leaf_height(),
+    };
+    let least = (min_child / extent).clamp(DOCK_RATIO_MIN, 0.5);
+    ratio.clamp(least, 1. - least)
+}
+
+/// Split orientation of a [`DockNode::Split`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DockAxis {
+    /// Children arranged left (`first`) and right (`second`).
+    Horizontal,
+    /// Children arranged top (`first`) and bottom (`second`).
+    Vertical,
+}
+
+/// Target zone for docking a tab onto a leaf or the outer pane area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DockZone {
+    /// Merge into the target leaf's tab strip.
+    Center,
+    /// Split horizontally with the incoming tab on the left.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "constructed by Slice 3B drag-to-dock overlay")
+    )]
+    Left,
+    /// Split horizontally with the incoming tab on the right.
+    Right,
+    /// Split vertically with the incoming tab on top.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "constructed by Slice 3B drag-to-dock overlay")
+    )]
+    Top,
+    /// Split vertically with the incoming tab on the bottom.
+    Bottom,
+}
+
+impl DockZone {
+    /// Axis and whether the incoming leaf becomes `first` (`true`) or `second` (`false`).
+    /// Returns `None` for [`Self::Center`].
+    pub(crate) const fn split_spec(self) -> Option<(DockAxis, bool)> {
+        match self {
+            Self::Center => None,
+            Self::Left => Some((DockAxis::Horizontal, true)),
+            Self::Right => Some((DockAxis::Horizontal, false)),
+            Self::Top => Some((DockAxis::Vertical, true)),
+            Self::Bottom => Some((DockAxis::Vertical, false)),
+        }
+    }
+}
+
+/// Stable identifier of a [`DockNode::Leaf`] within a [`DockTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct DockLeafId(pub(crate) u64);
+
+/// Stable identifier of a [`DockNode::Split`] within a [`DockTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct DockSplitId(pub(crate) u64);
+
+/// A node in the recursive binary dock tree.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DockNode {
+    Leaf {
+        id: DockLeafId,
+        /// Ordered tab IDs (`Tab::id`) belonging to this docked pane.
+        tabs: Vec<u64>,
+        /// Active tab ID shown in this pane (always present in `tabs` when non-empty).
+        active: u64,
+    },
+    Split {
+        id: DockSplitId,
+        axis: DockAxis,
+        /// Share of `first` child in `(0.0, 1.0)`.
+        ratio: f32,
+        first: Box<Self>,
+        second: Box<Self>,
+    },
+}
+
+impl DockNode {
+    fn leaf_count(&self) -> usize {
+        match self {
+            Self::Leaf { .. } => 1,
+            Self::Split { first, second, .. } => first.leaf_count() + second.leaf_count(),
+        }
+    }
+
+    fn collect_leaves(&self, out: &mut Vec<DockLeafId>) {
+        match self {
+            Self::Leaf { id, .. } => out.push(*id),
+            Self::Split { first, second, .. } => {
+                first.collect_leaves(out);
+                second.collect_leaves(out);
+            }
+        }
+    }
+
+    fn collect_active_tabs(&self, out: &mut Vec<(DockLeafId, u64)>) {
+        match self {
+            Self::Leaf { id, tabs, active } => {
+                if !tabs.is_empty() {
+                    out.push((*id, *active));
+                }
+            }
+            Self::Split { first, second, .. } => {
+                first.collect_active_tabs(out);
+                second.collect_active_tabs(out);
+            }
+        }
+    }
+
+    fn first_leaf_id(&self) -> DockLeafId {
+        match self {
+            Self::Leaf { id, .. } => *id,
+            Self::Split { first, .. } => first.first_leaf_id(),
+        }
+    }
+
+    fn tab_count(&self) -> usize {
+        match self {
+            Self::Leaf { tabs, .. } => tabs.len(),
+            Self::Split { first, second, .. } => first.tab_count() + second.tab_count(),
+        }
+    }
+
+    fn leaf(&self, target: DockLeafId) -> Option<&Self> {
+        match self {
+            Self::Leaf { id, .. } if *id == target => Some(self),
+            Self::Leaf { .. } => None,
+            Self::Split { first, second, .. } => first.leaf(target).or_else(|| second.leaf(target)),
+        }
+    }
+
+    fn leaf_mut(&mut self, target: DockLeafId) -> Option<&mut Self> {
+        match self {
+            Self::Leaf { id, .. } if *id == target => Some(self),
+            Self::Leaf { .. } => None,
+            Self::Split { first, second, .. } => {
+                first.leaf_mut(target).or_else(|| second.leaf_mut(target))
+            }
+        }
+    }
+
+    fn leaf_of_tab(&self, tab_id: u64) -> Option<DockLeafId> {
+        match self {
+            Self::Leaf { id, tabs, .. } => tabs.contains(&tab_id).then_some(*id),
+            Self::Split { first, second, .. } => first
+                .leaf_of_tab(tab_id)
+                .or_else(|| second.leaf_of_tab(tab_id)),
+        }
+    }
+
+    fn split_info(&self, target: DockSplitId) -> Option<(DockAxis, f32)> {
+        match self {
+            Self::Leaf { .. } => None,
+            Self::Split {
+                id,
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                if *id == target {
+                    Some((*axis, *ratio))
+                } else {
+                    first
+                        .split_info(target)
+                        .or_else(|| second.split_info(target))
+                }
+            }
+        }
+    }
+
+    fn set_ratio(&mut self, target: DockSplitId, new_ratio: f32) -> bool {
+        match self {
+            Self::Leaf { .. } => false,
+            Self::Split {
+                id,
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                if *id == target {
+                    *ratio = new_ratio;
+                    true
+                } else {
+                    first.set_ratio(target, new_ratio) || second.set_ratio(target, new_ratio)
+                }
+            }
+        }
+    }
+
+    /// Replaces the leaf `target` with a new `Split` containing `target` and `new_leaf`.
+    fn wrap_leaf(
+        &mut self,
+        target: DockLeafId,
+        split_id: DockSplitId,
+        axis: DockAxis,
+        new_first: bool,
+        new_leaf: Self,
+    ) -> Option<Self> {
+        match self {
+            Self::Leaf { id, .. } if *id == target => {
+                // Temporarily swap in `new_leaf` to take ownership of the target leaf.
+                let existing = std::mem::replace(self, new_leaf);
+                let incoming = std::mem::replace(
+                    self,
+                    Self::Leaf {
+                        id: target,
+                        tabs: Vec::new(),
+                        active: 0,
+                    },
+                );
+                let (first, second) = if new_first {
+                    (Box::new(incoming), Box::new(existing))
+                } else {
+                    (Box::new(existing), Box::new(incoming))
+                };
+                *self = Self::Split {
+                    id: split_id,
+                    axis,
+                    ratio: 0.5,
+                    first,
+                    second,
+                };
+                None
+            }
+            Self::Leaf { .. } => Some(new_leaf),
+            Self::Split { first, second, .. } => {
+                match first.wrap_leaf(target, split_id, axis, new_first, new_leaf) {
+                    None => None,
+                    Some(returned) => second.wrap_leaf(target, split_id, axis, new_first, returned),
+                }
+            }
+        }
+    }
+
+    /// Removes `tab_id` from its leaf. Returns `(removed, collapsed_leaf, replacement_active_leaf)`:
+    /// if the leaf became empty and was a child of a `Split`, the parent `Split` collapses to its
+    /// sibling subtree and `replacement_active_leaf` names the sibling's first leaf.
+    fn remove_tab(&mut self, tab_id: u64) -> RemoveOutcome {
+        match self {
+            Self::Leaf { id, tabs, active } => {
+                let Some(pos) = tabs.iter().position(|&t| t == tab_id) else {
+                    return RemoveOutcome::NotFound;
+                };
+                tabs.remove(pos);
+                if tabs.is_empty() {
+                    *active = 0;
+                    return RemoveOutcome::BecameEmpty(*id);
+                }
+                if *active == tab_id {
+                    *active = tabs[pos.min(tabs.len() - 1)];
+                }
+                RemoveOutcome::Removed {
+                    collapsed: None,
+                    fallback_leaf: None,
+                }
+            }
+            Self::Split { first, second, .. } => match first.remove_tab(tab_id) {
+                RemoveOutcome::Removed {
+                    collapsed,
+                    fallback_leaf,
+                } => RemoveOutcome::Removed {
+                    collapsed,
+                    fallback_leaf,
+                },
+                RemoveOutcome::BecameEmpty(empty_leaf) => {
+                    let placeholder = Self::Leaf {
+                        id: empty_leaf,
+                        tabs: Vec::new(),
+                        active: 0,
+                    };
+                    let sibling = std::mem::replace(second.as_mut(), placeholder);
+                    let fallback = sibling.first_leaf_id();
+                    *self = sibling;
+                    RemoveOutcome::Removed {
+                        collapsed: Some(empty_leaf),
+                        fallback_leaf: Some(fallback),
+                    }
+                }
+                RemoveOutcome::NotFound => match second.remove_tab(tab_id) {
+                    RemoveOutcome::Removed {
+                        collapsed,
+                        fallback_leaf,
+                    } => RemoveOutcome::Removed {
+                        collapsed,
+                        fallback_leaf,
+                    },
+                    RemoveOutcome::BecameEmpty(empty_leaf) => {
+                        let placeholder = Self::Leaf {
+                            id: empty_leaf,
+                            tabs: Vec::new(),
+                            active: 0,
+                        };
+                        let sibling = std::mem::replace(first.as_mut(), placeholder);
+                        let fallback = sibling.first_leaf_id();
+                        *self = sibling;
+                        RemoveOutcome::Removed {
+                            collapsed: Some(empty_leaf),
+                            fallback_leaf: Some(fallback),
+                        }
+                    }
+                    RemoveOutcome::NotFound => RemoveOutcome::NotFound,
+                },
+            },
+        }
+    }
+
+    /// Retains only valid, deduplicated tab IDs and collapses any empty subtrees.
+    /// Returns `true` if this entire subtree became empty.
+    fn retain_valid(&mut self, valid: &HashSet<u64>, seen: &mut HashSet<u64>) -> bool {
+        match self {
+            Self::Leaf { tabs, active, .. } => {
+                tabs.retain(|t| valid.contains(t) && seen.insert(*t));
+                if tabs.is_empty() {
+                    *active = 0;
+                    return true;
+                }
+                if !tabs.contains(active) {
+                    *active = tabs[0];
+                }
+                false
+            }
+            Self::Split { first, second, .. } => {
+                let first_empty = first.retain_valid(valid, seen);
+                let second_empty = second.retain_valid(valid, seen);
+                match (first_empty, second_empty) {
+                    (true, true) => true,
+                    (true, false) => {
+                        let placeholder = Self::Leaf {
+                            id: DockLeafId(0),
+                            tabs: Vec::new(),
+                            active: 0,
+                        };
+                        let kept = std::mem::replace(second.as_mut(), placeholder);
+                        *self = kept;
+                        false
+                    }
+                    (false, true) => {
+                        let placeholder = Self::Leaf {
+                            id: DockLeafId(0),
+                            tabs: Vec::new(),
+                            active: 0,
+                        };
+                        let kept = std::mem::replace(first.as_mut(), placeholder);
+                        *self = kept;
+                        false
+                    }
+                    (false, false) => false,
+                }
+            }
+        }
+    }
+
+    fn to_session(
+        &self,
+        kept: &[u64],
+        leaves_out: &mut Vec<DockLeafId>,
+    ) -> Option<SessionDockNode> {
+        match self {
+            Self::Leaf { id, tabs, active } => {
+                let mapped: Vec<usize> = tabs
+                    .iter()
+                    .filter_map(|&tab_id| kept.iter().position(|&k| k == tab_id))
+                    .collect();
+                if mapped.is_empty() {
+                    return None;
+                }
+                let active_pos = tabs
+                    .iter()
+                    .filter(|&&tab_id| kept.contains(&tab_id))
+                    .position(|&tab_id| tab_id == *active)
+                    .unwrap_or(0);
+                leaves_out.push(*id);
+                Some(SessionDockNode::Leaf {
+                    tabs: mapped,
+                    active: active_pos,
+                })
+            }
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                let first_node = first.to_session(kept, leaves_out);
+                let second_node = second.to_session(kept, leaves_out);
+                match (first_node, second_node) {
+                    (Some(first), Some(second)) => Some(SessionDockNode::Split {
+                        axis: *axis,
+                        ratio: *ratio,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    }),
+                    (Some(only), None) | (None, Some(only)) => Some(only),
+                    (None, None) => None,
+                }
+            }
+        }
+    }
+}
+
+enum RemoveOutcome {
+    NotFound,
+    BecameEmpty(DockLeafId),
+    Removed {
+        collapsed: Option<DockLeafId>,
+        fallback_leaf: Option<DockLeafId>,
+    },
+}
+
+/// Recursive binary dock layout tree owned by a `Workspace`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DockTree {
+    pub(crate) root: DockNode,
+    pub(crate) active_leaf: DockLeafId,
+    next_leaf_id: u64,
+    next_split_id: u64,
+}
+
+impl DockTree {
+    /// Creates a single-leaf dock tree holding `tabs` with `active` shown.
+    pub(crate) fn new_single(tabs: Vec<u64>, active: u64) -> Self {
+        let active = if tabs.contains(&active) {
+            active
+        } else {
+            tabs.first().copied().unwrap_or(0)
+        };
+        let id = DockLeafId(1);
+        Self {
+            root: DockNode::Leaf { id, tabs, active },
+            active_leaf: id,
+            next_leaf_id: 2,
+            next_split_id: 1,
+        }
+    }
+
+    /// Creates a two-leaf dock tree split along `axis` with `ratio`.
+    pub(crate) fn new_split(
+        axis: DockAxis,
+        ratio: f32,
+        first_tabs: Vec<u64>,
+        first_active: u64,
+        second_tabs: Vec<u64>,
+        second_active: u64,
+        active_second: bool,
+    ) -> Self {
+        let first_active = if first_tabs.contains(&first_active) {
+            first_active
+        } else {
+            first_tabs.first().copied().unwrap_or(0)
+        };
+        let second_active = if second_tabs.contains(&second_active) {
+            second_active
+        } else {
+            second_tabs.first().copied().unwrap_or(0)
+        };
+        let first_id = DockLeafId(1);
+        let second_id = DockLeafId(2);
+        let ratio = if ratio.is_finite() {
+            ratio.clamp(DOCK_RATIO_MIN, DOCK_RATIO_MAX)
+        } else {
+            0.5
+        };
+        Self {
+            root: DockNode::Split {
+                id: DockSplitId(1),
+                axis,
+                ratio,
+                first: Box::new(DockNode::Leaf {
+                    id: first_id,
+                    tabs: first_tabs,
+                    active: first_active,
+                }),
+                second: Box::new(DockNode::Leaf {
+                    id: second_id,
+                    tabs: second_tabs,
+                    active: second_active,
+                }),
+            },
+            active_leaf: if active_second { second_id } else { first_id },
+            next_leaf_id: 3,
+            next_split_id: 2,
+        }
+    }
+
+    /// Reconstructs a `DockTree` from a persisted [`SessionDock`] and restored tab IDs.
+    pub(crate) fn from_session(session: &SessionDock, ids: &[Option<u64>]) -> Option<Self> {
+        let mut next_leaf_id = 1u64;
+        let mut next_split_id = 1u64;
+        let mut seen = HashSet::new();
+        let root = build_node_from_session(
+            &session.root,
+            ids,
+            &mut seen,
+            &mut next_leaf_id,
+            &mut next_split_id,
+        )?;
+        let mut leaves = Vec::new();
+        root.collect_leaves(&mut leaves);
+        let active_leaf = leaves
+            .get(session.active_leaf)
+            .copied()
+            .or_else(|| leaves.first().copied())?;
+        Some(Self {
+            root,
+            active_leaf,
+            next_leaf_id,
+            next_split_id,
+        })
+    }
+
+    /// Serializes this tree against `kept` (saved tab IDs in session order).
+    /// Returns `None` if fewer than 2 leaves survive serialization.
+    pub(crate) fn to_session(&self, kept: &[u64]) -> Option<SessionDock> {
+        let mut leaves = Vec::new();
+        let root = self.root.to_session(kept, &mut leaves)?;
+        if leaves.len() < 2 {
+            return None;
+        }
+        let active_leaf = leaves
+            .iter()
+            .position(|&id| id == self.active_leaf)
+            .unwrap_or(0);
+        Some(SessionDock {
+            root,
+            active_leaf,
+            other: serde_json::Map::new(),
+        })
+    }
+
+    const fn alloc_leaf(&mut self) -> DockLeafId {
+        let id = DockLeafId(self.next_leaf_id);
+        self.next_leaf_id += 1;
+        id
+    }
+
+    const fn alloc_split(&mut self) -> DockSplitId {
+        let id = DockSplitId(self.next_split_id);
+        self.next_split_id += 1;
+        id
+    }
+
+    /// Number of leaf panes in this tree.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "queried by tests and Slice 3B drag-to-dock overlay"
+        )
+    )]
+    pub(crate) fn leaf_count(&self) -> usize {
+        self.root.leaf_count()
+    }
+
+    /// Whether the tree has collapsed down to a single leaf pane.
+    pub(crate) const fn is_single_leaf(&self) -> bool {
+        matches!(self.root, DockNode::Leaf { .. })
+    }
+
+    /// All leaf IDs in deterministic reading order (left-to-right, top-to-bottom).
+    pub(crate) fn leaves(&self) -> Vec<DockLeafId> {
+        let mut out = Vec::new();
+        self.root.collect_leaves(&mut out);
+        out
+    }
+
+    /// Active tab ID of every non-empty leaf in reading order.
+    pub(crate) fn active_tabs(&self) -> Vec<(DockLeafId, u64)> {
+        let mut out = Vec::new();
+        self.root.collect_active_tabs(&mut out);
+        out
+    }
+
+    /// Borrows the [`DockNode::Leaf`] with `id`, if present.
+    pub(crate) fn leaf(&self, id: DockLeafId) -> Option<&DockNode> {
+        self.root.leaf(id)
+    }
+
+    /// Mutably borrows the [`DockNode::Leaf`] with `id`, if present.
+    pub(crate) fn leaf_mut(&mut self, id: DockLeafId) -> Option<&mut DockNode> {
+        self.root.leaf_mut(id)
+    }
+
+    /// Ordered tab IDs in leaf `id`.
+    pub(crate) fn leaf_tabs(&self, id: DockLeafId) -> Option<&[u64]> {
+        match self.leaf(id)? {
+            DockNode::Leaf { tabs, .. } => Some(tabs.as_slice()),
+            DockNode::Split { .. } => None,
+        }
+    }
+
+    /// The leaf currently holding `tab_id`, if any.
+    pub(crate) fn leaf_of_tab(&self, tab_id: u64) -> Option<DockLeafId> {
+        self.root.leaf_of_tab(tab_id)
+    }
+
+    /// Active tab ID displayed in `leaf_id`.
+    pub(crate) fn active_tab_of(&self, leaf_id: DockLeafId) -> Option<u64> {
+        match self.leaf(leaf_id)? {
+            DockNode::Leaf { tabs, active, .. } if !tabs.is_empty() => Some(*active),
+            _ => None,
+        }
+    }
+
+    /// Active tab ID of `self.active_leaf`.
+    pub(crate) fn active_tab(&self) -> Option<u64> {
+        self.active_tab_of(self.active_leaf)
+    }
+
+    /// Activates `tab_id` within its owning leaf and makes that leaf active.
+    pub(crate) fn activate_tab(&mut self, tab_id: u64) -> Option<DockLeafId> {
+        let leaf_id = self.leaf_of_tab(tab_id)?;
+        if let Some(DockNode::Leaf { active, .. }) = self.leaf_mut(leaf_id) {
+            *active = tab_id;
+        }
+        self.active_leaf = leaf_id;
+        Some(leaf_id)
+    }
+
+    /// Makes `leaf_id` the active leaf if it exists.
+    pub(crate) fn set_active_leaf(&mut self, leaf_id: DockLeafId) -> bool {
+        if self.leaf(leaf_id).is_some() {
+            self.active_leaf = leaf_id;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Inserts a tab ID not already in the tree into `leaf_id` at `at` (end when `None`).
+    pub(crate) fn insert_tab_in_leaf(
+        &mut self,
+        leaf_id: DockLeafId,
+        tab_id: u64,
+        at: Option<usize>,
+        activate: bool,
+    ) -> bool {
+        if self.leaf_of_tab(tab_id).is_some() {
+            return false;
+        }
+        let Some(DockNode::Leaf { tabs, active, .. }) = self.leaf_mut(leaf_id) else {
+            return false;
+        };
+        let pos = at.map_or(tabs.len(), |ix| ix.min(tabs.len()));
+        tabs.insert(pos, tab_id);
+        if activate || tabs.len() == 1 {
+            *active = tab_id;
+        }
+        if activate {
+            self.active_leaf = leaf_id;
+        }
+        true
+    }
+
+    /// Docks `moving_tab` onto `target` in `zone`.
+    ///
+    /// - [`DockZone::Center`] merges `moving_tab` into `target`'s tab list and activates it.
+    /// - Directional zones split `target` along the matching axis and place `moving_tab` in a new
+    ///   sibling leaf (`Left`/`Top` as `first`, `Right`/`Bottom` as `second`).
+    /// - Returns `None` without mutating the tree if `target` does not exist or if `moving_tab` is
+    ///   the sole tab of `target` (a no-op self-dock).
+    pub(crate) fn split_leaf(
+        &mut self,
+        target: DockLeafId,
+        zone: DockZone,
+        moving_tab: u64,
+    ) -> Option<DockLeafId> {
+        let target_tabs = self.leaf_tabs(target)?;
+        if target_tabs.len() == 1 && target_tabs[0] == moving_tab {
+            return None;
+        }
+        let Some((axis, new_first)) = zone.split_spec() else {
+            // Center: merge `moving_tab` into `target` and activate it.
+            if self.move_tab_to_leaf(moving_tab, target, None) {
+                return Some(target);
+            }
+            return None;
+        };
+        // Detach `moving_tab` if it already lives in this tree; since it is not the sole tab of
+        // `target`, `target` is guaranteed to remain present afterwards.
+        if self.leaf_of_tab(moving_tab).is_some() {
+            self.remove_tab(moving_tab);
+        }
+        let new_leaf_id = self.alloc_leaf();
+        let new_split_id = self.alloc_split();
+        let new_leaf = DockNode::Leaf {
+            id: new_leaf_id,
+            tabs: vec![moving_tab],
+            active: moving_tab,
+        };
+        let leftover = self
+            .root
+            .wrap_leaf(target, new_split_id, axis, new_first, new_leaf);
+        debug_assert!(leftover.is_none(), "target leaf disappeared during split");
+        self.active_leaf = new_leaf_id;
+        Some(new_leaf_id)
+    }
+
+    /// Wraps the entire root in a new outer [`DockNode::Split`] for full-width/full-height edge
+    /// docking.
+    ///
+    /// Returns `None` if `moving_tab` is the only tab in the entire tree (no-op).
+    pub(crate) fn split_root(&mut self, zone: DockZone, moving_tab: u64) -> Option<DockLeafId> {
+        let Some((axis, new_first)) = zone.split_spec() else {
+            return self.split_leaf(self.active_leaf, DockZone::Center, moving_tab);
+        };
+        if self.leaf_of_tab(moving_tab).is_some() && self.root.tab_count() <= 1 {
+            return None;
+        }
+        if self.leaf_of_tab(moving_tab).is_some() {
+            self.remove_tab(moving_tab);
+        }
+        let new_leaf_id = self.alloc_leaf();
+        let new_split_id = self.alloc_split();
+        let new_leaf = DockNode::Leaf {
+            id: new_leaf_id,
+            tabs: vec![moving_tab],
+            active: moving_tab,
+        };
+        let placeholder = DockNode::Leaf {
+            id: new_leaf_id,
+            tabs: Vec::new(),
+            active: 0,
+        };
+        let old_root = std::mem::replace(&mut self.root, placeholder);
+        let (first, second) = if new_first {
+            (Box::new(new_leaf), Box::new(old_root))
+        } else {
+            (Box::new(old_root), Box::new(new_leaf))
+        };
+        self.root = DockNode::Split {
+            id: new_split_id,
+            axis,
+            ratio: 0.5,
+            first,
+            second,
+        };
+        self.active_leaf = new_leaf_id;
+        Some(new_leaf_id)
+    }
+
+    /// Moves or reorders `tab_id` into `target` at index `at` (end when `None`), collapsing the
+    /// source leaf if it becomes empty.
+    pub(crate) fn move_tab_to_leaf(
+        &mut self,
+        tab_id: u64,
+        target: DockLeafId,
+        at: Option<usize>,
+    ) -> bool {
+        if self.leaf(target).is_none() {
+            return false;
+        }
+        if self.leaf_of_tab(tab_id) == Some(target) {
+            if let Some(DockNode::Leaf { tabs, active, .. }) = self.leaf_mut(target)
+                && let Some(from) = tabs.iter().position(|&t| t == tab_id)
+            {
+                let mut to =
+                    at.map_or_else(|| tabs.len().saturating_sub(1), |ix| ix.min(tabs.len()));
+                tabs.remove(from);
+                if to > tabs.len() {
+                    to = tabs.len();
+                }
+                tabs.insert(to, tab_id);
+                *active = tab_id;
+                self.active_leaf = target;
+                return true;
+            }
+            return false;
+        }
+        if self.leaf_of_tab(tab_id).is_some() {
+            self.remove_tab(tab_id);
+        }
+        self.insert_tab_in_leaf(target, tab_id, at, true)
+    }
+
+    /// Removes `tab_id` from its leaf, selecting an adjacent remaining tab or cleanly collapsing
+    /// the leaf's parent split if the leaf becomes empty.
+    pub(crate) fn remove_tab(&mut self, tab_id: u64) -> bool {
+        match self.root.remove_tab(tab_id) {
+            RemoveOutcome::NotFound => false,
+            RemoveOutcome::BecameEmpty(_) => true,
+            RemoveOutcome::Removed {
+                collapsed,
+                fallback_leaf,
+            } => {
+                if collapsed == Some(self.active_leaf) {
+                    self.active_leaf = fallback_leaf.unwrap_or_else(|| self.root.first_leaf_id());
+                }
+                true
+            }
+        }
+    }
+
+    /// Updates the ratio of `split_id`, clamped to `[DOCK_RATIO_MIN, DOCK_RATIO_MAX]`.
+    pub(crate) fn set_ratio(&mut self, split_id: DockSplitId, ratio: f32) -> bool {
+        if !ratio.is_finite() {
+            return false;
+        }
+        self.root
+            .set_ratio(split_id, ratio.clamp(DOCK_RATIO_MIN, DOCK_RATIO_MAX))
+    }
+
+    /// Axis of `split_id`, if present.
+    pub(crate) fn split_axis(&self, split_id: DockSplitId) -> Option<DockAxis> {
+        self.root.split_info(split_id).map(|(axis, _)| axis)
+    }
+
+    /// Stored ratio of `split_id`, if present.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "queried by tests and Slice 3B drag-to-dock overlay"
+        )
+    )]
+    pub(crate) fn split_ratio(&self, split_id: DockSplitId) -> Option<f32> {
+        self.root.split_info(split_id).map(|(_, ratio)| ratio)
+    }
+
+    /// Cycles to the next (or previous) leaf in deterministic reading order, wrapping around.
+    pub(crate) fn next_leaf(&self, current: DockLeafId, forward: bool) -> DockLeafId {
+        let leaves = self.leaves();
+        if leaves.is_empty() {
+            return current;
+        }
+        let Some(pos) = leaves.iter().position(|&id| id == current) else {
+            return leaves[0];
+        };
+        let next = if forward {
+            (pos + 1) % leaves.len()
+        } else {
+            (pos + leaves.len() - 1) % leaves.len()
+        };
+        leaves[next]
+    }
+
+    /// Reconciles the tree against `valid_tabs`: drops missing or duplicate tab IDs, collapses
+    /// empty leaves, appends orphaned valid tabs to `active_leaf`, and guarantees every leaf's
+    /// `active` tab is valid.
+    pub(crate) fn sanitize(&mut self, valid_tabs: &[u64]) {
+        let valid_set: HashSet<u64> = valid_tabs.iter().copied().collect();
+        let mut seen = HashSet::new();
+        let all_empty = self.root.retain_valid(&valid_set, &mut seen);
+        if all_empty {
+            let id = self.alloc_leaf();
+            let active = valid_tabs.first().copied().unwrap_or(0);
+            self.root = DockNode::Leaf {
+                id,
+                tabs: valid_tabs.to_vec(),
+                active,
+            };
+            self.active_leaf = id;
+            return;
+        }
+        if self.leaf(self.active_leaf).is_none() {
+            self.active_leaf = self.root.first_leaf_id();
+        }
+        for &tab_id in valid_tabs {
+            if !seen.contains(&tab_id) {
+                self.insert_tab_in_leaf(self.active_leaf, tab_id, None, false);
+                seen.insert(tab_id);
+            }
+        }
+    }
+}
+
+fn build_node_from_session(
+    node: &SessionDockNode,
+    ids: &[Option<u64>],
+    seen: &mut HashSet<u64>,
+    next_leaf_id: &mut u64,
+    next_split_id: &mut u64,
+) -> Option<DockNode> {
+    match node {
+        SessionDockNode::Leaf { tabs, active } => {
+            let mut mapped = Vec::with_capacity(tabs.len());
+            for &ix in tabs {
+                if let Some(id) = ids.get(ix).copied().flatten()
+                    && seen.insert(id)
+                {
+                    mapped.push(id);
+                }
+            }
+            if mapped.is_empty() {
+                return None;
+            }
+            let active_id = mapped.get(*active).copied().unwrap_or(mapped[0]);
+            let id = DockLeafId(*next_leaf_id);
+            *next_leaf_id += 1;
+            Some(DockNode::Leaf {
+                id,
+                tabs: mapped,
+                active: active_id,
+            })
+        }
+        SessionDockNode::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            let first_node = build_node_from_session(first, ids, seen, next_leaf_id, next_split_id);
+            let second_node =
+                build_node_from_session(second, ids, seen, next_leaf_id, next_split_id);
+            match (first_node, second_node) {
+                (Some(first), Some(second)) => {
+                    let id = DockSplitId(*next_split_id);
+                    *next_split_id += 1;
+                    let ratio = if ratio.is_finite() {
+                        ratio.clamp(DOCK_RATIO_MIN, DOCK_RATIO_MAX)
+                    } else {
+                        0.5
+                    };
+                    Some(DockNode::Split {
+                        id,
+                        axis: *axis,
+                        ratio,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    })
+                }
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            }
+        }
+    }
+}
+
+/// Painted window-coordinate bounds of the pane area, every docked leaf, and every split
+/// container. Updated each frame during prepaint and queried by splitters and drag-to-dock
+/// overlays.
+#[derive(Default)]
+pub(crate) struct DockBoundsCache {
+    /// Outer bounds of the entire pane area (populated in both single-pane and docked modes).
+    pub(crate) area: Option<Bounds<Pixels>>,
+    /// Rendered bounds of each docked leaf (its per-pane tab strip + pane body).
+    pub(crate) leaves: HashMap<DockLeafId, Bounds<Pixels>>,
+    /// Rendered bounds of each split container (spanning both children and its divider).
+    pub(crate) splits: HashMap<DockSplitId, Bounds<Pixels>>,
+    /// Split bounds from the previous frame, retained across [`Self::begin_frame`] so
+    /// rendering can clamp ratios against each split's last measured size.
+    prev_splits: HashMap<DockSplitId, Bounds<Pixels>>,
+}
+
+impl DockBoundsCache {
+    /// Prepares the cache for a new render frame, preserving `prev_splits` for ratio clamping.
+    pub(crate) fn begin_frame(&mut self) {
+        self.prev_splits = std::mem::take(&mut self.splits);
+        self.leaves.clear();
+        self.area = None;
+    }
+
+    /// Outer bounds of the pane area from the last painted frame.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) const fn area(&self) -> Option<Bounds<Pixels>> {
+        self.area
+    }
+
+    /// Rendered bounds of `leaf_id` from the last painted frame.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn leaf_bounds(&self, leaf_id: DockLeafId) -> Option<Bounds<Pixels>> {
+        self.leaves.get(&leaf_id).copied()
+    }
+
+    /// Rendered bounds of `split_id` from the last painted frame (or previous frame during render).
+    pub(crate) fn split_bounds(&self, split_id: DockSplitId) -> Option<Bounds<Pixels>> {
+        self.splits
+            .get(&split_id)
+            .or_else(|| self.prev_splits.get(&split_id))
+            .copied()
+    }
+
+    /// Finds the docked leaf whose painted bounds contain `pos`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn leaf_at(&self, pos: Point<Pixels>) -> Option<(DockLeafId, Bounds<Pixels>)> {
+        self.leaves
+            .iter()
+            .find(|(_, bounds)| bounds.contains(&pos))
+            .map(|(&id, &bounds)| (id, bounds))
+    }
+
+    /// Iterates all painted docked leaves and their bounds.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn iter_leaves(&self) -> impl Iterator<Item = (DockLeafId, Bounds<Pixels>)> + '_ {
+        self.leaves.iter().map(|(&id, &bounds)| (id, bounds))
+    }
+}
+
+/// Zero-size overlay canvas recording its `relative()` parent's bounds into [`DockBoundsCache`].
+pub(super) fn record_dock_bounds(
+    cache: &Rc<RefCell<DockBoundsCache>>,
+    put: impl Fn(&mut DockBoundsCache, Bounds<Pixels>) + 'static,
+) -> AnyElement {
+    let cache = Rc::clone(cache);
+    canvas(
+        move |bounds, _, _| put(&mut cache.borrow_mut(), bounds),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+// --- Workspace integration ---
+
+impl Workspace {
+    /// Current recursive dock tree, if the window is in docked multi-pane mode.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) const fn dock(&self) -> Option<&DockTree> {
+        self.dock.as_ref()
+    }
+
+    /// Shared cache of the outer pane area, docked leaf bounds, and split container bounds.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn dock_bounds(&self) -> Rc<RefCell<DockBoundsCache>> {
+        Rc::clone(&self.dock_bounds)
+    }
+
+    /// Axis of the dock split divider currently being dragged, if any.
+    pub(super) fn dragging_dock_axis(&self) -> Option<DockAxis> {
+        let split_id = self.dividers.dragging_split?;
+        self.dock.as_ref()?.split_axis(split_id)
+    }
+
+    /// Promotes the workspace into a [`DockTree`], preserving all tabs, paths, histories, and
+    /// any existing legacy 2-pane split (either `Workspace::sides` or `Tab::is_split()`).
+    /// Returns the active [`DockLeafId`].
+    pub(crate) fn promote_to_dock(&mut self, cx: &mut Context<Self>) -> DockLeafId {
+        if let Some(dock) = &mut self.dock {
+            let valid: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+            dock.sanitize(&valid);
+            return dock.active_leaf;
+        }
+        // Case 1: Legacy horizontal 2-sides mode (`Workspace::sides`).
+        if let Some(mut sides) = self.sides.take() {
+            if let Some(compare) = sides.pair.compare.take() {
+                compare.end(cx);
+            }
+            let active_id = self.tabs.get(self.active).map_or(0, |t| t.id);
+            let mut left_tabs = Vec::new();
+            let mut right_tabs = Vec::new();
+            for tab in &mut self.tabs {
+                if tab.right {
+                    right_tabs.push(tab.id);
+                } else {
+                    left_tabs.push(tab.id);
+                }
+                tab.right = false;
+            }
+            if !left_tabs.is_empty() && !right_tabs.is_empty() {
+                let active_second = right_tabs.contains(&active_id);
+                let tree = DockTree::new_split(
+                    DockAxis::Horizontal,
+                    sides.pair.ratio,
+                    left_tabs,
+                    sides.shown[0],
+                    right_tabs,
+                    sides.shown[1],
+                    active_second,
+                );
+                let active_leaf = tree.active_leaf;
+                self.dock = Some(tree);
+                self.sync_active_from_dock();
+                return active_leaf;
+            }
+        }
+        // Case 2: Legacy split tab (`Tab::is_split()`) in vertical-tabs mode.
+        let active_view_id = self.active_view().entity_id();
+        let active_was_split = self
+            .tabs
+            .get(self.active)
+            .filter(|t| t.is_split())
+            .map(|t| t.id);
+        let mut active_split_info: Option<(u64, u64, f32)> = None;
+        if self.tabs.iter().any(Tab::is_split) {
+            let old_tabs = std::mem::take(&mut self.tabs);
+            for tab in old_tabs {
+                if !tab.is_split() {
+                    self.tabs.push(tab);
+                    continue;
+                }
+                let was_active = active_was_split == Some(tab.id);
+                let (mut left, mut right, mut pair) = tab.part();
+                if let Some(compare) = pair.compare.take() {
+                    compare.end(cx);
+                }
+                left.right = false;
+                right.right = false;
+                if was_active {
+                    active_split_info = Some((left.id, right.id, pair.ratio));
+                }
+                self.tabs.push(left);
+                self.tabs.push(right);
+            }
+            self.active = self
+                .tabs
+                .iter()
+                .position(|t| t.view().entity_id() == active_view_id)
+                .unwrap_or(0);
+        }
+        if let Some((left_id, right_id, ratio)) = active_split_info {
+            let left_tabs: Vec<u64> = self
+                .tabs
+                .iter()
+                .map(|t| t.id)
+                .filter(|&id| id != right_id)
+                .collect();
+            let active_second = self.tabs.get(self.active).is_some_and(|t| t.id == right_id);
+            let tree = DockTree::new_split(
+                DockAxis::Horizontal,
+                ratio,
+                left_tabs,
+                left_id,
+                vec![right_id],
+                right_id,
+                active_second,
+            );
+            let active_leaf = tree.active_leaf;
+            self.dock = Some(tree);
+            self.sync_active_from_dock();
+            return active_leaf;
+        }
+        // Case 3: Plain single-pane workspace.
+        let all_ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        let active_id = self.tabs.get(self.active).map_or(0, |t| t.id);
+        let tree = DockTree::new_single(all_ids, active_id);
+        let active_leaf = tree.active_leaf;
+        self.dock = Some(tree);
+        active_leaf
+    }
+
+    /// Docks `tab_id` onto `target_leaf` in `zone`, promoting legacy layouts if needed.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "called by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn dock_tab_onto_leaf(
+        &mut self,
+        tab_id: u64,
+        target_leaf: DockLeafId,
+        zone: DockZone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<DockLeafId> {
+        if !self.tabs.iter().any(|t| t.id == tab_id) {
+            return None;
+        }
+        let dock = self.dock.as_mut()?;
+        let landed = dock.split_leaf(target_leaf, zone, tab_id)?;
+        self.collapse_dock_if_single();
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        Some(landed)
+    }
+
+    /// Docks `tab_id` onto the outer edge of the pane area (wrapping the whole root tree).
+    /// Promotes from single-pane or legacy 2-pane mode automatically when needed.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "called by Slice 3B drag-to-dock overlay")
+    )]
+    pub(crate) fn dock_tab_onto_root(
+        &mut self,
+        tab_id: u64,
+        zone: DockZone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<DockLeafId> {
+        if !self.tabs.iter().any(|t| t.id == tab_id) {
+            return None;
+        }
+        let was_docked = self.dock.is_some();
+        self.promote_to_dock(cx);
+        let landed = self
+            .dock
+            .as_mut()
+            .and_then(|dock| dock.split_root(zone, tab_id));
+        if landed.is_none() {
+            if !was_docked {
+                self.collapse_dock_if_single();
+            }
+            return None;
+        }
+        self.collapse_dock_if_single();
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        landed
+    }
+
+    /// Moves or reorders `tab_id` into `target_leaf` at `at` (end when `None`).
+    pub(crate) fn move_tab_to_dock_leaf(
+        &mut self,
+        tab_id: u64,
+        target_leaf: DockLeafId,
+        at: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.tabs.iter().any(|t| t.id == tab_id) {
+            return false;
+        }
+        let moved = self
+            .dock
+            .as_mut()
+            .is_some_and(|dock| dock.move_tab_to_leaf(tab_id, target_leaf, at));
+        if !moved {
+            return false;
+        }
+        self.collapse_dock_if_single();
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Splits the active pane along `axis` with a new tab showing `path` (or the current folder).
+    /// Works from single-pane, legacy 2-pane, or any arbitrary nested dock layout.
+    pub(crate) fn split_pane_in_direction(
+        &mut self,
+        axis: DockAxis,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<DockLeafId> {
+        let folder = path.unwrap_or_else(|| self.current_dir(cx));
+        let target_leaf = self.promote_to_dock(cx);
+        let pane = self.make_pane(folder, None, Instant::now(), window, cx);
+        let tab = Tab::new(pane);
+        let new_tab_id = tab.id;
+        self.tabs.push(tab);
+        let zone = match axis {
+            DockAxis::Horizontal => DockZone::Right,
+            DockAxis::Vertical => DockZone::Bottom,
+        };
+        let landed = self
+            .dock
+            .as_mut()
+            .and_then(|dock| dock.split_leaf(target_leaf, zone, new_tab_id))?;
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        Some(landed)
+    }
+
+    /// Cycles active focus across all docked panes (or toggles between the two sides in legacy
+    /// dual-pane mode).
+    pub(crate) fn focus_next_pane(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dock) = &mut self.dock {
+            let next = dock.next_leaf(dock.active_leaf, forward);
+            dock.active_leaf = next;
+            self.sync_active_from_dock();
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(beside) = self.beside(self.spot_in_use()) {
+            self.activate_pane(beside.tab, beside.pane, window, cx);
+        }
+    }
+
+    /// Activates docked leaf `leaf_id` and focuses its currently shown tab.
+    pub(crate) fn activate_dock_leaf(
+        &mut self,
+        leaf_id: DockLeafId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dock) = &mut self.dock else {
+            return;
+        };
+        if !dock.set_active_leaf(leaf_id) {
+            return;
+        }
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Activates `tab_id` inside docked leaf `leaf_id` and moves keyboard focus there.
+    pub(crate) fn activate_dock_tab(
+        &mut self,
+        leaf_id: DockLeafId,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dock) = &mut self.dock else {
+            return;
+        };
+        if dock.leaf_of_tab(tab_id) != Some(leaf_id) {
+            return;
+        }
+        dock.activate_tab(tab_id);
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Opens a new tab scoped to `leaf_id` on that leaf's active folder.
+    pub(crate) fn new_tab_in_leaf(
+        &mut self,
+        leaf_id: DockLeafId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let folder = self
+            .dock
+            .as_ref()
+            .and_then(|d| d.active_tab_of(leaf_id))
+            .and_then(|id| self.tabs.iter().find(|t| t.id == id))
+            .and_then(|tab| tab.view().read(cx).display_path().map(Path::to_path_buf))
+            .unwrap_or_else(|| self.current_dir(cx));
+        let pane = self.make_pane(folder, None, Instant::now(), window, cx);
+        let tab = Tab::new(pane);
+        let id = tab.id;
+        self.tabs.push(tab);
+        if let Some(dock) = &mut self.dock
+            && !dock.insert_tab_in_leaf(leaf_id, id, None, true)
+        {
+            dock.insert_tab_in_leaf(dock.active_leaf, id, None, true);
+        }
+        self.sync_active_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+        id
+    }
+
+    /// Closes the tab with `tab_id` (collapsing its docked leaf if it was the last tab there).
+    pub(crate) fn close_tab_by_id(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self.tabs.iter().position(|t| t.id == tab_id) {
+            self.close_tab(ix, window, cx);
+        }
+    }
+
+    /// Sets the split ratio of `split_id`, clamped to safe bounds.
+    pub(crate) fn set_dock_split_ratio(
+        &mut self,
+        split_id: DockSplitId,
+        ratio: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dock) = &mut self.dock
+            && dock.set_ratio(split_id, ratio)
+        {
+            cx.notify();
+        }
+    }
+
+    /// Updates a split divider's ratio from pointer coordinates during drag.
+    fn drag_dock_split(
+        &mut self,
+        split_id: DockSplitId,
+        pos: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(axis) = self.dock.as_ref().and_then(|d| d.split_axis(split_id)) else {
+            return;
+        };
+        let Some(bounds) = self.dock_bounds.borrow().split_bounds(split_id) else {
+            return;
+        };
+        let (extent, raw) = match axis {
+            DockAxis::Horizontal => {
+                let w = bounds.size.width;
+                if w <= px(0.) {
+                    return;
+                }
+                (w, (pos.x - bounds.left()) / w)
+            }
+            DockAxis::Vertical => {
+                let h = bounds.size.height;
+                if h <= px(0.) {
+                    return;
+                }
+                (h, (pos.y - bounds.top()) / h)
+            }
+        };
+        let clamped = clamp_split_ratio(axis, extent, raw);
+        self.set_dock_split_ratio(split_id, clamped, cx);
+    }
+
+    /// Keeps `self.active` aligned with `dock.active_tab()`.
+    pub(super) fn sync_active_from_dock(&mut self) {
+        if let Some(dock) = &self.dock
+            && let Some(active_id) = dock.active_tab()
+            && let Some(ix) = self.tabs.iter().position(|t| t.id == active_id)
+        {
+            self.active = ix;
+        }
+    }
+
+    /// Collapses `self.dock` back to `None` whenever only one leaf remains.
+    pub(super) fn collapse_dock_if_single(&mut self) {
+        if let Some(dock) = &self.dock
+            && (dock.is_single_leaf() || self.tabs.len() <= 1)
+        {
+            let active_id = dock.active_tab();
+            self.dock = None;
+            self.dividers.dragging_split = None;
+            if let Some(id) = active_id
+                && let Some(ix) = self.tabs.iter().position(|t| t.id == id)
+            {
+                self.active = ix;
+            } else if self.active >= self.tabs.len() {
+                self.active = self.tabs.len().saturating_sub(1);
+            }
+        }
+    }
+
+    /// Keeps `self.dock` consistent with `self.tabs` before rendering.
+    pub(super) fn settle_dock(&mut self) {
+        let Some(dock) = &mut self.dock else {
+            return;
+        };
+        let valid: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        dock.sanitize(&valid);
+        self.collapse_dock_if_single();
+        self.sync_active_from_dock();
+    }
+
+    /// Serializes `self.dock` against saved tab IDs `kept`.
+    pub(super) fn saved_dock(&self, kept: &[u64]) -> Option<SessionDock> {
+        self.dock.as_ref()?.to_session(kept)
+    }
+
+    /// Restores `self.dock` from `session_dock` and restored tab IDs `ids`.
+    /// Returns `true` if a multi-leaf dock layout was restored.
+    pub(super) fn restore_dock(
+        &mut self,
+        session_dock: Option<&SessionDock>,
+        ids: &[Option<u64>],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.dock = None;
+        self.dividers.dragging_split = None;
+        let Some(session_dock) = session_dock else {
+            return false;
+        };
+        let Some(mut tree) = DockTree::from_session(session_dock, ids) else {
+            return false;
+        };
+        // Ensure no legacy sides or split tabs remain when entering dock mode.
+        self.sides = None;
+        for tab in &mut self.tabs {
+            tab.right = false;
+        }
+        let valid: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        tree.sanitize(&valid);
+        if tree.is_single_leaf() {
+            return false;
+        }
+        self.dock = Some(tree);
+        self.sync_active_from_dock();
+        cx.notify();
+        true
+    }
+
+    /// Tab indices in the active docked leaf, if in dock mode.
+    pub(super) fn active_dock_leaf_tab_indices(&self) -> Option<Vec<usize>> {
+        let dock = self.dock.as_ref()?;
+        let ids = dock.leaf_tabs(dock.active_leaf)?;
+        let indices: Vec<usize> = ids
+            .iter()
+            .filter_map(|&id| self.tabs.iter().position(|t| t.id == id))
+            .collect();
+        (!indices.is_empty()).then_some(indices)
+    }
+
+    /// Renders the entire recursive dock layout tree with per-pane tab strips and splitters.
+    pub(super) fn render_dock_area(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(dock) = &self.dock else {
+            return div().flex_1().min_h_0().w_full().into_any_element();
+        };
+        let leaves = dock.leaves();
+        let tree_el = self.render_dock_node(&dock.root, dock.active_leaf, &leaves, window, cx);
+        div()
+            .id("dock-area")
+            .debug_selector(|| "dock-area".to_owned())
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(record_dock_bounds(&self.dock_bounds, |cache, bounds| {
+                cache.area = Some(bounds);
+            }))
+            .child(tree_el)
+            .into_any_element()
+    }
+
+    fn render_dock_node(
+        &self,
+        node: &DockNode,
+        active_leaf: DockLeafId,
+        leaves: &[DockLeafId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match node {
+            DockNode::Leaf { id, tabs, active } => {
+                let leaf_index = leaves.iter().position(|&l| l == *id).unwrap_or(0);
+                self.render_dock_leaf(
+                    *id,
+                    leaf_index,
+                    tabs,
+                    *active,
+                    *id == active_leaf,
+                    window,
+                    cx,
+                )
+            }
+            DockNode::Split {
+                id,
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let split_id = *id;
+                let axis = *axis;
+                let extent = self
+                    .dock_bounds
+                    .borrow()
+                    .split_bounds(split_id)
+                    .map_or(px(0.), |b| match axis {
+                        DockAxis::Horizontal => b.size.width,
+                        DockAxis::Vertical => b.size.height,
+                    });
+                let clamped = clamp_split_ratio(axis, extent, *ratio);
+                let first_el = self.render_dock_node(first, active_leaf, leaves, window, cx);
+                let second_el = self.render_dock_node(second, active_leaf, leaves, window, cx);
+                let divider = self.render_dock_splitter(split_id, axis, cx);
+                let container = div()
+                    .id(("dock-split", split_id.0 as usize))
+                    .debug_selector(move || format!("dock-split-{}", split_id.0))
+                    .relative()
+                    .flex()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(record_dock_bounds(
+                        &self.dock_bounds,
+                        move |cache, bounds| {
+                            cache.splits.insert(split_id, bounds);
+                        },
+                    ));
+                match axis {
+                    DockAxis::Horizontal => container
+                        .flex_row()
+                        .child(
+                            div()
+                                .flex_basis(px(0.))
+                                .flex_grow(clamped)
+                                .h_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(first_el),
+                        )
+                        .child(divider)
+                        .child(
+                            div()
+                                .flex_basis(px(0.))
+                                .flex_grow(1. - clamped)
+                                .h_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(second_el),
+                        )
+                        .into_any_element(),
+                    DockAxis::Vertical => container
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex_basis(px(0.))
+                                .flex_grow(clamped)
+                                .w_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(first_el),
+                        )
+                        .child(divider)
+                        .child(
+                            div()
+                                .flex_basis(px(0.))
+                                .flex_grow(1. - clamped)
+                                .w_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(second_el),
+                        )
+                        .into_any_element(),
+                }
+            }
+        }
+    }
+
+    fn render_dock_splitter(
+        &self,
+        split_id: DockSplitId,
+        axis: DockAxis,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let gap = theme::paper_gap();
+        let dragging = self.dividers.dragging_split == Some(split_id);
+        let id = SharedString::from(format!("dock-splitter-{}", split_id.0));
+        let (cursor, hit, pill, wrapper) = match axis {
+            DockAxis::Horizontal => (
+                CursorStyle::ResizeColumn,
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom(gap)
+                    .left(-gap / 2. - theme::s_6())
+                    .w(theme::s_12())
+                    .flex()
+                    .items_center()
+                    .justify_center(),
+                div()
+                    .w(theme::scaled_px(3.))
+                    .h(theme::s_32() + theme::s_8())
+                    .rounded(theme::R_FULL)
+                    .bg(theme::line_strong()),
+                div().relative().w(px(0.)).h_full().flex_none(),
+            ),
+            DockAxis::Vertical => (
+                CursorStyle::ResizeRow,
+                div()
+                    .absolute()
+                    .left_0()
+                    .right(gap)
+                    .top(-gap / 2. - theme::s_6())
+                    .h(theme::s_12())
+                    .flex()
+                    .items_center()
+                    .justify_center(),
+                div()
+                    .h(theme::scaled_px(3.))
+                    .w(theme::s_32() + theme::s_8())
+                    .rounded(theme::R_FULL)
+                    .bg(theme::line_strong()),
+                div().relative().h(px(0.)).w_full().flex_none(),
+            ),
+        };
+        let handle = Splitter::new(id, cursor)
+            .round(true)
+            .dragging(dragging)
+            .on_start(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                this.dividers.dragging_split = Some(split_id);
+                cx.notify();
+            }))
+            .on_double_click(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                this.set_dock_split_ratio(split_id, 0.5, cx);
+            }))
+            .on_drag(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                this.drag_dock_split(split_id, e.position, cx);
+            }))
+            .on_end(cx.listener(move |this, _: &DragEnd, _, cx| {
+                if this.dividers.dragging_split == Some(split_id) {
+                    this.dividers.dragging_split = None;
+                    cx.notify();
+                }
+            }))
+            .render(hit, pill);
+        wrapper.child(handle).into_any_element()
+    }
+
+    fn render_dock_leaf(
+        &self,
+        leaf_id: DockLeafId,
+        leaf_index: usize,
+        tab_ids: &[u64],
+        active_tab_id: u64,
+        is_active_leaf: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let strip = self.render_dock_tab_strip(leaf_id, tab_ids, active_tab_id, is_active_leaf, cx);
+        let shown_index = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_tab_id)
+            .or_else(|| {
+                tab_ids
+                    .first()
+                    .and_then(|&id| self.tabs.iter().position(|t| t.id == id))
+            });
+        let body = if let Some(tab_index) = shown_index {
+            let spot = Spot {
+                tab: tab_index,
+                pane: 0,
+            };
+            self.render_home_side(leaf_index, spot, window, cx)
+                .unwrap_or_else(|| self.view_at(spot).clone().into_any_element())
+        } else {
+            div().flex_1().min_h_0().w_full().into_any_element()
+        };
+        div()
+            .id(("dock-leaf", leaf_id.0 as usize))
+            .debug_selector(move || format!("dock-leaf-{}", leaf_id.0))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(record_dock_bounds(
+                &self.dock_bounds,
+                move |cache, bounds| {
+                    cache.leaves.insert(leaf_id, bounds);
+                },
+            ))
+            .child(strip)
+            .child(div().flex_1().min_h_0().min_w_0().w_full().child(body))
+            .into_any_element()
+    }
+
+    fn render_dock_tab_strip(
+        &self,
+        leaf_id: DockLeafId,
+        tab_ids: &[u64],
+        active_tab_id: u64,
+        is_active_leaf: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs: Vec<AnyElement> = tab_ids
+            .iter()
+            .filter_map(|&tab_id| {
+                let tab_ix = self.tabs.iter().position(|t| t.id == tab_id)?;
+                Some(self.render_dock_tab_item(
+                    leaf_id,
+                    tab_ix,
+                    tab_id,
+                    tab_id == active_tab_id,
+                    is_active_leaf,
+                    cx,
+                ))
+            })
+            .collect();
+        let add = IconButton::new(
+            ("dock-leaf-new-tab", leaf_id.0 as usize),
+            Icon::Plus,
+            t!("sidebar.new_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .into_div()
+        .debug_selector(move || format!("dock-leaf-new-tab-{}", leaf_id.0))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.new_tab_in_leaf(leaf_id, window, cx);
+        }));
+        div()
+            .id(("dock-tab-strip", leaf_id.0 as usize))
+            .debug_selector(move || format!("dock-tab-strip-{}", leaf_id.0))
+            .a11y(gpui::Role::TabList, t!("sidebar.tabs").into_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctl_md())
+            .mr(theme::paper_gap())
+            .mb(theme::s_4())
+            .px(theme::s_4())
+            .rounded(theme::r_8())
+            .bg(if is_active_leaf {
+                theme::wash()
+            } else {
+                theme::clear()
+            })
+            .border_1()
+            .border_color(if is_active_leaf {
+                theme::line()
+            } else {
+                theme::clear()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.activate_dock_leaf(leaf_id, window, cx);
+                }),
+            )
+            .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal_line()))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
+                    this.move_tab_to_dock_leaf(tab_id, leaf_id, None, window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(theme::s_4())
+                    .overflow_hidden()
+                    .children(tabs),
+            )
+            .child(add)
+            .into_any_element()
+    }
+
+    fn dock_tab_meta(
+        &self,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> (SharedString, Option<Icon>, Option<sidebar::Root>) {
+        let tab = &self.tabs[index];
+        let view = tab.view();
+        let view_id = view.entity_id();
+        let page_icon = self.page_icon(view_id);
+        let title: SharedString = self
+            .page_title(view_id)
+            .map(|(title, _)| SharedString::from(title))
+            .or_else(|| {
+                tab.name
+                    .as_ref()
+                    .filter(|_| tab.pinned)
+                    .cloned()
+                    .map(SharedString::from)
+            })
+            .unwrap_or_else(|| view.read(cx).tab_title());
+        let root = {
+            let explorer = view.read(cx);
+            explorer
+                .display_path()
+                .and_then(|p| sidebar::Root::of(p, &explorer.places, &explorer.known))
+        };
+        (title, page_icon, root)
+    }
+
+    fn render_dock_tab_item(
+        &self,
+        leaf_id: DockLeafId,
+        index: usize,
+        id: u64,
+        is_leaf_active: bool,
+        is_active_leaf: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, page_icon, root) = self.dock_tab_meta(index, cx);
+        let icon = sidebar::page_or_root(page_icon, root.as_ref());
+        let close = IconButton::new(
+            ("dock-tab-close", id as usize),
+            Icon::Close,
+            t!("sidebar.close_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .into_div()
+        .debug_selector(move || format!("dock-tab-close-{id}"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.close_tab_by_id(id, window, cx);
+        }));
+        let ws = cx.entity().downgrade();
+        div()
+            .id(("dock-tab", id as usize))
+            .debug_selector(move || format!("dock-tab-{id}"))
+            .a11y(gpui::Role::Tab, title.clone())
+            .aria_selected(is_leaf_active)
+            .flex()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctl_xs())
+            .px(theme::s_6())
+            .max_w(theme::scaled_px(180.))
+            .min_w_0()
+            .flex_shrink(1.)
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .text_size(theme::fs_12())
+            .when(is_leaf_active && is_active_leaf, |d| {
+                d.bg(theme::paper())
+                    .border_1()
+                    .border_color(theme::signal_line())
+                    .text_color(theme::text())
+                    .font_weight(theme::FW_STRONG)
+            })
+            .when(is_leaf_active && !is_active_leaf, |d| {
+                d.bg(theme::wash_strong()).text_color(theme::text())
+            })
+            .when(!is_leaf_active, |d| {
+                d.text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.activate_dock_tab(leaf_id, id, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.close_tab_by_id(id, window, cx);
+                }),
+            )
+            .on_drag(
+                DraggedTab {
+                    ix: index,
+                    title: title.clone(),
+                    page: page_icon,
+                    root,
+                },
+                move |dragged, grab, _, cx| {
+                    let _ = ws.update(cx, |ws, cx| {
+                        ws.note_tabs_origin();
+                        ws.tab_drag.tab = Some(dragged.ix);
+                        if let Some(tab) = ws.tabs.get(dragged.ix) {
+                            ws.tab_drag.tabs.lift(tab.id, grab);
+                        }
+                        cx.notify();
+                    });
+                    cx.new(|_| dragged.clone())
+                },
+            )
+            .child(icon)
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(close)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_leaf_and_two_pane_splits() {
+        let mut tree = DockTree::new_single(vec![10, 20], 10);
+        let root_leaf = tree.active_leaf;
+        assert!(tree.is_single_leaf());
+        assert_eq!(tree.leaf_count(), 1);
+        assert_eq!(tree.active_tab(), Some(10));
+
+        // Self-docking a sole tab is a no-op; here root has 2 tabs so splitting 20 right works.
+        let right = tree
+            .split_leaf(root_leaf, DockZone::Right, 20)
+            .expect("split right");
+        assert!(!tree.is_single_leaf());
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.leaves(), vec![root_leaf, right]);
+        assert_eq!(tree.leaf_tabs(root_leaf), Some(&[10][..]));
+        assert_eq!(tree.leaf_tabs(right), Some(&[20][..]));
+        assert_eq!(tree.active_leaf, right);
+        assert_eq!(tree.active_tab(), Some(20));
+
+        // Self-docking a leaf's sole tab onto itself in any zone is a no-op.
+        for zone in [
+            DockZone::Center,
+            DockZone::Left,
+            DockZone::Right,
+            DockZone::Top,
+            DockZone::Bottom,
+        ] {
+            assert_eq!(tree.split_leaf(right, zone, 20), None);
+        }
+    }
+
+    #[test]
+    fn l_shape_and_2x2_grid_reading_order() {
+        // Start with 10 on left, split 20 to right.
+        let mut tree = DockTree::new_single(vec![10], 10);
+        let tl = tree.active_leaf;
+        let tr = tree.split_leaf(tl, DockZone::Right, 20).expect("right");
+        // Split left leaf vertically to form an L-shape (top-left, bottom-left, right).
+        let bl = tree.split_leaf(tl, DockZone::Bottom, 30).expect("bottom");
+        assert_eq!(tree.leaf_count(), 3);
+        assert_eq!(tree.leaves(), vec![tl, bl, tr]);
+
+        // Split right leaf vertically to complete a 2x2 grid.
+        let br = tree.split_leaf(tr, DockZone::Bottom, 40).expect("br");
+        assert_eq!(tree.leaf_count(), 4);
+        assert_eq!(tree.leaves(), vec![tl, bl, tr, br]);
+
+        // Leaf cycling wraps cleanly both forward and backward.
+        assert_eq!(tree.next_leaf(tl, true), bl);
+        assert_eq!(tree.next_leaf(bl, true), tr);
+        assert_eq!(tree.next_leaf(tr, true), br);
+        assert_eq!(tree.next_leaf(br, true), tl);
+        assert_eq!(tree.next_leaf(tl, false), br);
+    }
+
+    #[test]
+    fn deep_mixed_axis_nesting_and_root_split() {
+        let mut tree = DockTree::new_single(vec![1], 1);
+        // Root split with the sole tab is a no-op.
+        assert_eq!(tree.split_root(DockZone::Left, 1), None);
+
+        let a = tree.active_leaf;
+        let b = tree.split_leaf(a, DockZone::Right, 2).expect("b");
+        let c = tree.split_leaf(b, DockZone::Top, 3).expect("c");
+        let d = tree.split_leaf(c, DockZone::Left, 4).expect("d");
+        let outer = tree.split_root(DockZone::Bottom, 5).expect("outer bottom");
+
+        assert_eq!(tree.leaf_count(), 5);
+        // Reading order: a, (d, c), b, then outer bottom.
+        assert_eq!(tree.leaves(), vec![a, d, c, b, outer]);
+        assert_eq!(tree.active_leaf, outer);
+    }
+
+    #[test]
+    fn center_merge_and_move_tab_collapses_empty_leaf() {
+        let mut tree = DockTree::new_single(vec![1], 1);
+        let left = tree.active_leaf;
+        let right = tree.split_leaf(left, DockZone::Right, 2).expect("right");
+        let bottom = tree.split_leaf(right, DockZone::Bottom, 3).expect("bottom");
+        assert_eq!(tree.leaf_count(), 3);
+
+        // Merging bottom's sole tab into left's Center collapses bottom.
+        assert_eq!(tree.split_leaf(left, DockZone::Center, 3), Some(left));
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.leaf_tabs(left), Some(&[1, 3][..]));
+        assert_eq!(tree.active_tab_of(left), Some(3));
+        assert_eq!(tree.active_leaf, left);
+        assert_eq!(tree.leaf(bottom), None);
+
+        // Reordering within left keeps 2 leaves.
+        assert!(tree.move_tab_to_leaf(3, left, Some(0)));
+        assert_eq!(tree.leaf_tabs(left), Some(&[3, 1][..]));
+    }
+
+    #[test]
+    fn remove_tab_selects_adjacent_and_collapses_to_single_leaf() {
+        let mut tree = DockTree::new_single(vec![1, 2, 3], 2);
+        let left = tree.active_leaf;
+        let right = tree.split_leaf(left, DockZone::Right, 4).expect("right");
+        assert_eq!(tree.active_leaf, right);
+
+        // Removing active tab 2 from left switches left's active to adjacent tab 3.
+        assert!(tree.remove_tab(2));
+        assert_eq!(tree.leaf_tabs(left), Some(&[1, 3][..]));
+        assert_eq!(tree.active_tab_of(left), Some(3));
+
+        // Removing sole tab 4 from active right leaf collapses right and focuses left.
+        assert!(tree.remove_tab(4));
+        assert!(tree.is_single_leaf());
+        assert_eq!(tree.active_leaf, left);
+        assert_eq!(tree.active_tab(), Some(3));
+    }
+
+    #[test]
+    fn ratio_clamping_and_sanitize() {
+        let mut tree = DockTree::new_single(vec![1, 2], 1);
+        let left = tree.active_leaf;
+        let right = tree.split_leaf(left, DockZone::Right, 2).expect("right");
+        let DockNode::Split { id: split_id, .. } = tree.root else {
+            panic!("expected root split");
+        };
+
+        assert!(tree.set_ratio(split_id, 0.01));
+        assert_eq!(tree.split_ratio(split_id), Some(DOCK_RATIO_MIN));
+        assert!(tree.set_ratio(split_id, 0.99));
+        assert_eq!(tree.split_ratio(split_id), Some(DOCK_RATIO_MAX));
+        assert!(!tree.set_ratio(split_id, f32::NAN));
+        assert_eq!(tree.split_ratio(split_id), Some(DOCK_RATIO_MAX));
+
+        // Clamp against narrow and zero extents never panics or exceeds 0.5..=0.5.
+        assert_eq!(clamp_split_ratio(DockAxis::Horizontal, px(0.), 0.25), 0.25);
+        assert_eq!(clamp_split_ratio(DockAxis::Horizontal, px(200.), 0.15), 0.5);
+        assert_eq!(clamp_split_ratio(DockAxis::Vertical, px(100.), 0.85), 0.5);
+
+        // Sanitize drops missing tab 2 (collapsing right) and appends orphan tab 99 to active_leaf.
+        tree.sanitize(&[1, 99]);
+        assert!(tree.is_single_leaf());
+        assert_eq!(tree.leaf(right), None);
+        assert_eq!(tree.leaf_tabs(left), Some(&[1, 99][..]));
+        assert_eq!(tree.active_tab(), Some(1));
+    }
+
+    #[test]
+    fn session_round_trip_preserves_nested_tree() {
+        let mut tree = DockTree::new_single(vec![100, 101], 101);
+        let tl = tree.active_leaf;
+        let tr = tree.split_leaf(tl, DockZone::Right, 200).expect("tr");
+        let bl = tree.split_leaf(tl, DockZone::Bottom, 300).expect("bl");
+        let _br = tree.split_leaf(tr, DockZone::Bottom, 400).expect("br");
+        tree.set_active_leaf(bl);
+        if let DockNode::Split { id, .. } = tree.root {
+            tree.set_ratio(id, 0.35);
+        }
+
+        let kept = vec![100, 101, 200, 300, 400];
+        let saved = tree.to_session(&kept).expect("session dock");
+        assert_eq!(saved.active_leaf, 1); // bl is 2nd in reading order [tl, bl, tr, br]
+
+        let restored_ids: Vec<Option<u64>> = vec![Some(10), Some(11), Some(20), Some(30), Some(40)];
+        let restored = DockTree::from_session(&saved, &restored_ids).expect("restored");
+        assert_eq!(restored.leaf_count(), 4);
+        assert_eq!(restored.active_tab(), Some(30));
+        let restored_leaves = restored.leaves();
+        assert_eq!(restored.leaf_tabs(restored_leaves[0]), Some(&[10, 11][..]));
+        assert_eq!(restored.active_tab_of(restored_leaves[0]), Some(11));
+        if let DockNode::Split { ratio, axis, .. } = restored.root {
+            assert_eq!(axis, DockAxis::Horizontal);
+            assert!((ratio - 0.35).abs() < 1e-5);
+        } else {
+            panic!("expected root split");
+        }
+    }
+}

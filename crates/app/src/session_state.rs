@@ -294,6 +294,7 @@ impl SessionState {
             active: 0,
             workspace: None,
             split: None,
+            dock: None,
             other: serde_json::Map::new(),
         }
     }

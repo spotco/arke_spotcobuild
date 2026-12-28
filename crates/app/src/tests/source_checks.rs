@@ -849,6 +849,12 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ),
     ("spring.rs", 0, 1, "the Back buttons"),
     (
+        "workspace/dock.rs",
+        1,
+        0,
+        "a tab dropped onto a docked pane's tab strip",
+    ),
+    (
         "workspace/edit_layout.rs",
         4,
         0,

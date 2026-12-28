@@ -26,8 +26,10 @@ impl Workspace {
         self.restore_pages(session, &ids, window, cx);
         self.restore_shown_workspace(session.workspace.as_ref(), &ids, None);
         self.active = session.active.min(self.tabs.len() - 1);
-        self.restore_sides(session.split.as_ref(), &ids, cx);
-        self.sort_tabs();
+        if !self.restore_dock(session.dock.as_ref(), &ids, cx) {
+            self.restore_sides(session.split.as_ref(), &ids, cx);
+            self.sort_tabs();
+        }
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -98,13 +100,20 @@ impl Workspace {
                 .map(|t| t.id);
             ids.insert(ix.min(ids.len()), kept);
         }
-        self.restore_sides(session.split.as_ref(), &ids, cx);
-        self.sort_tabs();
+        if !self.restore_dock(session.dock.as_ref(), &ids, cx) {
+            self.restore_sides(session.split.as_ref(), &ids, cx);
+            self.sort_tabs();
+        }
         self.active = self
             .tabs
             .iter()
             .position(|t| t.panes.iter().any(|p| p.view.entity_id() == kept))
             .unwrap_or(0);
+        if let Some(dock) = &mut self.dock
+            && let Some(tab) = self.tabs.get(self.active)
+        {
+            dock.activate_tab(tab.id);
+        }
         self.focus_active(window, cx);
         cx.notify();
     }

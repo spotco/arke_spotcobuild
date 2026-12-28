@@ -141,8 +141,18 @@ impl Workspace {
     }
 
     /// The split button and its command, at the pane `spot`: a second folder beside it (the same
-    /// one, Home in a tab without a folder), or back to one with that pane staying.
+    /// one, Home in a tab without a folder), or back to one with that pane staying. In recursive
+    /// dock mode, splits the active pane horizontally.
     pub(super) fn toggle_split(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dock.is_some() {
+            let path = self
+                .view_at(spot)
+                .read(cx)
+                .display_path()
+                .map_or_else(super::home, Path::to_path_buf);
+            self.split_pane_in_direction(super::DockAxis::Horizontal, Some(path), window, cx);
+            return;
+        }
         if self.beside(spot).is_some() {
             self.unsplit(spot.tab, spot.pane, window, cx);
             return;
@@ -277,47 +287,61 @@ impl Workspace {
         // A side in the column view previews in its own last column instead, so none is drawn
         // then: it would only say so, in a panel taking room from the columns (#806).
         let active = self.active_view().read(cx);
-        let shared =
-            if split && !covered(in_use) && active.display.preview_pane && !active.columns_active()
-            {
-                let mins = [0, 1].map(|i| views[i].read(cx).bare_list_width());
-                let wants = [0, 1].map(|i| views[i].read(cx).comfy_list_width());
-                crate::explorer::shared_preview(
-                    self.last_viewport_width,
-                    self.panes_width_hint(),
-                    ratio,
-                    mins,
-                    wants,
-                    crate::prefs::preview_width(),
-                    crate::prefs::preview_room(),
-                )
-            } else {
-                None
-            };
+        let shared = if self.dock.is_none()
+            && split
+            && views.len() == 2
+            && !covered(in_use)
+            && active.display.preview_pane
+            && !active.columns_active()
+        {
+            let mins = [0, 1].map(|i| views[i].read(cx).bare_list_width());
+            let wants = [0, 1].map(|i| views[i].read(cx).comfy_list_width());
+            crate::explorer::shared_preview(
+                self.last_viewport_width,
+                self.panes_width_hint(),
+                ratio,
+                mins,
+                wants,
+                crate::prefs::preview_width(),
+                crate::prefs::preview_room(),
+            )
+        } else {
+            None
+        };
         let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let paths: Vec<Option<PathBuf>> = views
             .iter()
             .map(|view| view.read(cx).current_path().map(Path::to_path_buf))
             .collect();
         let last = views.len() - 1;
+        let docked = self.dock.is_some();
         for (i, view) in views.iter().enumerate() {
+            let peer_ix = if views.len() > 1 {
+                (i + 1) % views.len()
+            } else {
+                0
+            };
             let info = PaneInfo {
                 split,
                 beside,
                 active: i == in_use,
-                peer: if beside && !covered(1 - i.min(1)) {
-                    paths[1 - i.min(1)].clone()
+                peer: if beside && views.len() > 1 && !covered(peer_ix) {
+                    paths[peer_ix].clone()
                 } else {
                     None
                 },
                 synced,
                 syncable,
                 comparing,
-                pair_toggles: beside && i == if split { last } else { in_use },
-                share: match (split, i) {
-                    (false, _) => 1.,
-                    (true, 0) => ratio,
-                    (true, _) => 1. - ratio,
+                pair_toggles: !docked && beside && i == if split { last } else { in_use },
+                share: if !split {
+                    1.
+                } else if docked {
+                    1. / views.len() as f32
+                } else if i == 0 {
+                    ratio
+                } else {
+                    1. - ratio
                 },
                 reserve,
                 trailing: shared.is_some() && i == last,
@@ -446,13 +470,21 @@ impl Workspace {
 
     fn render_pane_area(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drawn = self.drawn();
+        if self.dock.is_some() && drawn.is_two() {
+            return self.render_dock_area(window, cx);
+        }
         // While the layout editor is open a split tab shows both panes, the other one faded
         // (`edit_layout.rs`): one pane bar is arranged for both, and both draw it.
         let (Some(left_at), Some(right_at)) = (drawn.get(0), drawn.get(1)) else {
             return div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .child(super::dock::record_dock_bounds(
+                    &self.dock_bounds,
+                    |cache, bounds| cache.area = Some(bounds),
+                ))
                 .child(self.active_view().clone())
                 .into_any_element();
         };
@@ -519,6 +551,10 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .w_full()
+            .child(super::dock::record_dock_bounds(
+                &self.dock_bounds,
+                |cache, bounds| cache.area = Some(bounds),
+            ))
             .child(div().h_full().w(self.divider_at()).flex_none().child(left))
             .child(gutter)
             .child(self.render_split_right(self.view_at(right_at).entity_id(), right, window))
@@ -551,6 +587,9 @@ impl Workspace {
     /// on is. None where the split would show nothing of it: in a window too narrow for two
     /// folders, or with a page that takes the whole width.
     pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.dock.is_some() {
+            return None;
+        }
         let from = self.tab_drag.tab?;
         let into = self.active;
         let on_top = Self::horizontal_tabs(cx);

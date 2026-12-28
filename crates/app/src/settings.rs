@@ -170,7 +170,7 @@ mod lenient {
         )*};
     }
 
-    fields!(page, expanded, searches, scope, split);
+    fields!(page, expanded, searches, scope, split, dock);
 }
 
 /// 0.10 fails to parse a settings file whose `material` it doesn't know and then uses every
@@ -542,11 +542,51 @@ pub(crate) struct Session {
         deserialize_with = "lenient::split"
     )]
     pub(crate) split: Option<SessionSplit>,
+    /// Recursive binary docked pane layout, when the window uses docked panes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::dock"
+    )]
+    pub(crate) dock: Option<SessionDock>,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is. In a [`SessionWindow`] these are the window's own unknown
     /// keys too, since the session is flattened into it.
     #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A recursive binary docking layout saved with a window session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SessionDock {
+    pub(crate) root: SessionDockNode,
+    /// 0-based index of the active leaf in reading order (left-to-right, top-to-bottom).
+    #[serde(default)]
+    pub(crate) active_leaf: usize,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A node in a saved [`SessionDock`] tree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SessionDockNode {
+    Leaf {
+        /// Indices into [`Session::tabs`].
+        tabs: Vec<usize>,
+        /// 0-based index into this leaf's `tabs` list.
+        #[serde(default)]
+        active: usize,
+    },
+    Split {
+        axis: crate::workspace::DockAxis,
+        #[serde(default = "half")]
+        ratio: f32,
+        first: Box<Self>,
+        second: Box<Self>,
+    },
 }
 
 /// A window split into two sides, each with tabs of its own (tabs on top). The left side's tabs
@@ -609,11 +649,11 @@ impl SessionTab {
 }
 
 impl Session {
-    /// Whether the window showed two folders beside each other: its two sides, or its tab in
-    /// front was split.
+    /// Whether the window showed two or more folders beside each other: its docked panes, its two
+    /// sides, or its tab in front was split.
     pub(crate) fn shows_two(&self) -> bool {
         let front = self.tabs.get(self.active);
-        self.split.is_some() || front.is_some_and(|t| t.panes.len() > 1)
+        self.dock.is_some() || self.split.is_some() || front.is_some_and(|t| t.panes.len() > 1)
     }
 }
 
@@ -681,6 +721,9 @@ impl Session {
         if let Some(split) = &mut self.split {
             split.keep_unknown_keys_of(saved.split.as_ref());
         }
+        if let Some(dock) = &mut self.dock {
+            dock.keep_unknown_keys_of(saved.dock.as_ref());
+        }
         if let Some(workspace) = &mut self.workspace {
             workspace.keep_unknown_keys_of(
                 saved
@@ -723,6 +766,7 @@ keeps_unknown_keys!(
     SessionTab,
     SessionWorkspace,
     SessionSplit,
+    SessionDock,
     WindowPlace,
     PropertiesPlace,
     RemotePlace,

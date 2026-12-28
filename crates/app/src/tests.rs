@@ -49,6 +49,7 @@ mod confirm_keys;
 mod conflicts;
 mod dialog_keys;
 mod dividers;
+mod dock_panes;
 mod drag_threshold;
 mod drive_check;
 mod drive_icons;

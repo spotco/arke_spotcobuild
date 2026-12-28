@@ -723,6 +723,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
             other: serde_json::Map::new(),
         }),
         split: None,
+        dock: None,
         other: serde_json::Map::new(),
     };
     let services = Services {
@@ -4444,6 +4445,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
     let session = Session {
         workspace: None,
         split: None,
+        dock: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", false)],
         active: 0,
         other: serde_json::Map::new(),
@@ -4735,6 +4737,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
     let session = Session {
         workspace: None,
         split: None,
+        dock: None,
         tabs: vec![tab(r"C:\p", true), tab(r"C:\q", true), tab(r"C:\r", false)],
         active: 0,
         other: serde_json::Map::new(),
@@ -4796,6 +4799,7 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
     let session = Session {
         workspace: None,
         split: None,
+        dock: None,
         tabs: vec![
             tab(r"C:\p", None),
             tab(r"C:\p", Some(SessionPage::Settings)),

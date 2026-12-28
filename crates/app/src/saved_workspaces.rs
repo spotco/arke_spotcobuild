@@ -25,7 +25,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::json_store::{self, JsonFile, JsonStore, Parsed};
-use crate::settings::{Session, SessionSplit, SessionTab, SettingsStore};
+use crate::settings::{
+    Session, SessionDock, SessionDockNode, SessionSplit, SessionTab, SettingsStore,
+};
 use crate::workspace_icon::{self, WorkspaceIcon};
 
 /// A burst of changes (renaming twice, deleting a few) becomes one write.
@@ -47,6 +49,9 @@ pub(crate) struct SavedWorkspace {
     /// Tabs on top: the window's two sides, when it had them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) split: Option<SessionSplit>,
+    /// Recursive binary docked pane layout, when saved with docked panes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dock: Option<SessionDock>,
     /// It takes the tabs of the window that shows it as they change (#1064). Off for those saved
     /// before 0.15, which people open to get back to where they started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -103,6 +108,7 @@ impl SavedWorkspace {
                 other: serde_json::Map::new(),
             }),
             split: self.split.clone(),
+            dock: self.dock.clone(),
             other: serde_json::Map::new(),
         }
     }
@@ -114,14 +120,34 @@ impl SavedWorkspace {
 
     /// Takes the tabs of a window. Returns whether that changed anything.
     fn take_tabs(&mut self, session: &Session) -> bool {
-        if self.tabs == session.tabs && self.active == session.active && self.split == session.split
+        if self.tabs == session.tabs
+            && self.active == session.active
+            && self.split == session.split
+            && self.dock == session.dock
         {
             return false;
         }
         self.tabs.clone_from(&session.tabs);
         self.active = session.active;
         self.split.clone_from(&session.split);
+        self.dock.clone_from(&session.dock);
         true
+    }
+}
+
+fn shift_dock_indices(node: &mut SessionDockNode, from: usize, by: usize) {
+    match node {
+        SessionDockNode::Leaf { tabs, .. } => {
+            for ix in tabs {
+                if *ix >= from {
+                    *ix += by;
+                }
+            }
+        }
+        SessionDockNode::Split { first, second, .. } => {
+            shift_dock_indices(first, from, by);
+            shift_dock_indices(second, from, by);
+        }
     }
 }
 
@@ -134,6 +160,9 @@ fn put_in_front(tabs: Vec<SessionTab>, into: &mut SavedWorkspace) {
     if let Some(split) = into.split.as_mut() {
         split.right_from += by;
         split.shown = split.shown.map(|ix| ix + by);
+    }
+    if let Some(dock) = into.dock.as_mut() {
+        shift_dock_indices(&mut dock.root, 0, by);
     }
 }
 
@@ -204,6 +233,9 @@ impl Workspaces {
             if let Some(split) = kept.split.as_mut() {
                 split.right_from += 1;
                 split.shown = split.shown.map(moved);
+            }
+            if let Some(dock) = kept.dock.as_mut() {
+                shift_dock_indices(&mut dock.root, at, 1);
             }
             at += 1;
         }
@@ -322,6 +354,7 @@ impl Workspaces {
             name: name.clone(),
             tabs,
             split: None,
+            dock: None,
             auto: true,
             icon: None,
             color: Some(self.free_color()),
@@ -349,6 +382,7 @@ impl Workspaces {
         let name = self.save(name, session.tabs.clone(), session.active)?;
         if let Some(saved) = self.list.iter_mut().find(|w| same_name(&w.name, &name)) {
             saved.split.clone_from(&session.split);
+            saved.dock.clone_from(&session.dock);
         }
         Ok(name)
     }

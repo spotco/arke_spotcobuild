@@ -129,6 +129,7 @@ impl Workspace {
             tabs,
             workspace,
             split: self.saved_sides(&kept),
+            dock: self.saved_dock(&kept),
             other: serde_json::Map::new(),
         }
     }
@@ -192,7 +193,7 @@ impl Workspace {
             if shown.is_some_and(|s| s.has(tab.id)) {
                 shown_tabs.push(kept);
             }
-            if self.sides.is_some() {
+            if self.sides.is_some() || self.dock.is_some() {
                 ids.push(tab.id);
             }
             kept += 1;
@@ -208,6 +209,7 @@ impl Workspace {
                 .map(|w| (w.name.as_str(), w.tabs.as_slice()))
                 == workspace
             && saved.split == self.saved_sides(&ids)
+            && saved.dock == self.saved_dock(&ids)
     }
 
     /// Saves this window's tabs in the session whenever they change (open, close, reorder,

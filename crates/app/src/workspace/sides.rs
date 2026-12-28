@@ -89,53 +89,78 @@ pub(super) struct Spot {
     pub(super) pane: usize,
 }
 
-/// The panes the window shows, left to right.
-#[derive(Clone, Copy, Debug)]
+/// The panes the window shows, in reading order (left-to-right, top-to-bottom).
+#[derive(Clone, Debug)]
 pub(super) struct Shown {
-    left: Spot,
-    right: Option<Spot>,
+    spots: Vec<Spot>,
     /// Which of them is in use.
     active: usize,
 }
 
 impl Shown {
-    const fn one(spot: Spot) -> Self {
+    fn one(spot: Spot) -> Self {
         Self {
-            left: spot,
-            right: None,
+            spots: vec![spot],
             active: 0,
         }
     }
 
-    /// Two folders beside each other.
+    fn two(left: Spot, right: Spot, active: usize) -> Self {
+        Self {
+            spots: vec![left, right],
+            active: active.min(1),
+        }
+    }
+
+    pub(super) fn many(spots: Vec<Spot>, active: usize) -> Self {
+        let active = if spots.is_empty() {
+            0
+        } else {
+            active.min(spots.len() - 1)
+        };
+        Self { spots, active }
+    }
+
+    /// Two or more panes shown side by side or in a docked grid.
     pub(super) const fn is_two(&self) -> bool {
-        self.right.is_some()
+        self.spots.len() > 1
+    }
+
+    pub(super) const fn len(&self) -> usize {
+        self.spots.len()
     }
 
     pub(super) fn spots(&self) -> impl Iterator<Item = Spot> + use<> {
-        [Some(self.left), self.right].into_iter().flatten()
+        self.spots.clone().into_iter()
     }
 
-    /// The left one (0) or the right one (1).
+    /// The pane at reading-order position `side`.
     pub(super) fn get(&self, side: usize) -> Option<Spot> {
-        self.spots().nth(side)
+        self.spots.get(side).copied()
     }
 
     pub(super) fn position(&self, spot: Spot) -> Option<usize> {
-        self.spots().position(|s| s == spot)
+        self.spots.iter().position(|&s| s == spot)
     }
 
-    /// Which of them is in use: 0 the left one, 1 the right one.
+    /// Which of them is in use.
     pub(super) const fn active(&self) -> usize {
         self.active
     }
 
     /// The one in use alone.
     fn alone(&self) -> Self {
-        match self.right {
-            Some(right) if self.active == 1 => Self::one(right),
-            _ => Self::one(self.left),
-        }
+        self.spots
+            .get(self.active)
+            .or_else(|| self.spots.first())
+            .copied()
+            .map_or_else(
+                || Self {
+                    spots: Vec::new(),
+                    active: 0,
+                },
+                Self::one,
+            )
     }
 }
 
@@ -148,46 +173,60 @@ pub(super) struct Slot {
 
 /// What is shown.
 impl Workspace {
-    /// The panes shown: the active tab's, or with two sides the tab each of them shows. In a
-    /// narrow window only the one in use is drawn ([`Self::drawn`]).
+    /// The panes shown: the active tab's, with two sides the tab each of them shows, or with a
+    /// recursive dock tree the active tab of every docked leaf in reading order. In a narrow
+    /// legacy dual-pane window only the one in use is drawn ([`Self::drawn`]).
     pub(super) fn shown(&self) -> Shown {
+        if let Some(dock) = &self.dock {
+            let mut spots = Vec::new();
+            let mut active = 0;
+            for (leaf_id, tab_id) in dock.active_tabs() {
+                if let Some(tab_ix) = self.tabs.iter().position(|t| t.id == tab_id) {
+                    if leaf_id == dock.active_leaf {
+                        active = spots.len();
+                    }
+                    spots.push(Spot {
+                        tab: tab_ix,
+                        pane: 0,
+                    });
+                }
+            }
+            if !spots.is_empty() {
+                return Shown::many(spots, active);
+            }
+        }
         let tab = &self.tabs[self.active];
         let here = |pane| Spot {
             tab: self.active,
             pane,
         };
         if tab.is_split() {
-            return Shown {
-                left: here(0),
-                right: Some(here(1)),
-                active: tab.active_pane.min(1),
-            };
+            return Shown::two(here(0), here(1), tab.active_pane.min(1));
         }
         let Some(other) = self.beside_tab().map(|tab| Spot { tab, pane: 0 }) else {
             return Shown::one(here(0));
         };
         if tab.right {
-            Shown {
-                left: other,
-                right: Some(here(0)),
-                active: 1,
-            }
+            Shown::two(other, here(0), 1)
         } else {
-            Shown {
-                left: here(0),
-                right: Some(other),
-                active: 0,
-            }
+            Shown::two(here(0), other, 0)
         }
     }
 
-    /// The panes drawn: both, or only the one in use when the window is too narrow for two, or
-    /// when either shows a page that takes the whole width (Settings, the Recycle Bin). Home is
-    /// drawn in its side (#1031).
+    /// The panes drawn: all shown panes, or only the one in use when a legacy dual-pane window is
+    /// too narrow for two, or when a pane shows a page that takes the whole width (Settings, the
+    /// Recycle Bin). Home is drawn in its pane (#1031). In recursive dock mode, narrow windows
+    /// clamp split ratios safely instead of hiding panes.
     pub(super) fn drawn(&self) -> Shown {
         let shown = self.shown();
         let whole_width = |spot| self.takes_whole_width(self.view_at(spot).entity_id());
-        if !shown.is_two() || self.too_narrow() || shown.spots().any(whole_width) {
+        if self.dock.is_some() {
+            if !shown.is_two() || whole_width(self.spot_in_use()) {
+                shown.alone()
+            } else {
+                shown
+            }
+        } else if !shown.is_two() || self.too_narrow() || shown.spots().any(whole_width) {
             shown.alone()
         } else {
             shown
@@ -228,7 +267,8 @@ impl Workspace {
         &self.tabs[spot.tab].panes[spot.pane].view
     }
 
-    /// The pane shown beside `spot`: the other half of its tab, or what the other side shows.
+    /// The pane shown beside `spot`: the other half of its tab, what the other side shows, or
+    /// the next visible docked leaf in reading order.
     pub(super) fn beside(&self, spot: Spot) -> Option<Spot> {
         if self.tabs.get(spot.tab)?.is_split() {
             return Some(Spot {
@@ -238,7 +278,11 @@ impl Workspace {
         }
         let shown = self.shown();
         let at = shown.position(spot)?;
-        shown.get(1 - at)
+        if shown.len() > 1 {
+            shown.get((at + 1) % shown.len())
+        } else {
+            None
+        }
     }
 
     /// What the two panes shown share; `None` when only one is.
@@ -378,6 +422,7 @@ impl Workspace {
     /// Puts `tab` at `slot`, or as near as its side allows: after its pinned tabs, or for a
     /// pinned one among them. The active tab stays the same tab. Returns where it went.
     pub(super) fn put_tab(&mut self, mut tab: Tab, slot: Slot) -> usize {
+        let tab_id = tab.id;
         let side = self.side_range(slot.right);
         let pins = side.start + self.pins_in(side.clone());
         let at = if tab.pinned {
@@ -392,14 +437,28 @@ impl Workspace {
         if self.tabs.len() > 1 && at <= self.active {
             self.active += 1;
         }
+        if let Some(dock) = &mut self.dock
+            && dock.leaf_of_tab(tab_id).is_none()
+        {
+            dock.insert_tab_in_leaf(dock.active_leaf, tab_id, None, false);
+        }
         at
     }
 
     /// Takes tab `ix` out of the window. When it was the one its side showed, the next tab there
     /// comes forward, else the last one; with the side's last tab gone the window has one side
-    /// again.
+    /// again. In dock mode, removes the tab from its leaf and collapses empty leaves cleanly.
     pub(super) fn take_tab(&mut self, ix: usize, cx: &mut Context<Self>) -> Tab {
         let tab = self.tabs.remove(ix);
+        if let Some(dock) = &mut self.dock {
+            dock.remove_tab(tab.id);
+            self.collapse_dock_if_single();
+            self.sync_active_from_dock();
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len().saturating_sub(1);
+            }
+            return tab;
+        }
         let left = self.side_range(tab.right);
         let next = (!left.is_empty()).then(|| ix.clamp(left.start, left.end - 1));
         if ix == self.active {
@@ -780,8 +839,12 @@ impl Workspace {
     /// Before each frame: the tabs in the form their place has. On top every tab has one folder
     /// and the window two sides; in the sidebar one tab holds both. Whatever brought the other
     /// form (the setting changed, a session or workspace saved the other way, a tab from another
-    /// window) ends up here.
+    /// window) ends up here. Recursive dock mode preserves its tree across tab layout changes.
     pub(super) fn settle_tabs(&mut self, cx: &mut Context<Self>) {
+        if self.dock.is_some() {
+            self.settle_dock();
+            return;
+        }
         if Self::horizontal_tabs(cx) {
             if self.tabs.iter().any(Tab::is_split) {
                 self.part_split_tabs(cx);

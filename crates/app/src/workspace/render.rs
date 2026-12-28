@@ -79,6 +79,7 @@ impl Render for Workspace {
             s.pin_target.update(window, cx);
         });
         self.tab_layout.borrow_mut().clear();
+        self.dock_bounds.borrow_mut().begin_frame();
         self.settle_tabs(cx);
         self.sync_locks(cx);
         self.sync_panes(cx);
@@ -149,11 +150,14 @@ impl Render for Workspace {
             // Under everything else.
             .children(super::grain::frame_layer())
             .when(
-                self.dividers.panes || self.dividers.sidebar,
+                self.dividers.panes
+                    || self.dividers.sidebar
+                    || self.dragging_dock_axis() == Some(super::DockAxis::Horizontal),
                 gpui::Styled::cursor_col_resize,
             )
             .when(
-                self.sidebar.read(cx).places_divider.is_some(),
+                self.sidebar.read(cx).places_divider.is_some()
+                    || self.dragging_dock_axis() == Some(super::DockAxis::Vertical),
                 gpui::Styled::cursor_row_resize,
             )
             .on_action(cx.listener(Self::new_tab))
@@ -583,7 +587,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !Self::strip_own_row(cx) {
+        if !Self::strip_own_row(cx) || self.dock.is_some() {
             return None;
         }
         let (left, right) = self.strip_parts();

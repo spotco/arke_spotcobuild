@@ -308,7 +308,9 @@ impl Workspace {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
             ExplorerEvent::FocusOtherPane => {
-                if let Some(beside) = self.beside(Spot {
+                if self.dock.is_some() {
+                    self.focus_next_pane(true, window, cx);
+                } else if let Some(beside) = self.beside(Spot {
                     tab: tab_ix,
                     pane: pane_ix,
                 }) {
@@ -328,8 +330,8 @@ impl Workspace {
         }
     }
 
-    /// A copy or move from the pane `from` landed in `dir`: if the other side of the split shows
-    /// it, select the items there, so Copy to/Move to and drags across show their result.
+    /// A copy or move from the pane `from` landed in `dir`: if another visible pane shows it,
+    /// select the items there, so Copy to/Move to and drags across show their result.
     fn select_arrived_beside(
         &self,
         from: Spot,
@@ -337,6 +339,18 @@ impl Workspace {
         names: &[std::sync::Arc<str>],
         cx: &mut Context<Self>,
     ) {
+        if self.dock.is_some() {
+            for spot in self.shown().spots() {
+                if spot != from {
+                    self.view_at(spot).update(cx, |e, cx| {
+                        if e.current_path() == Some(dir) {
+                            e.select_arrived(names.to_vec(), cx);
+                        }
+                    });
+                }
+            }
+            return;
+        }
         if let Some(beside) = self.beside(from) {
             self.view_at(beside).update(cx, |e, cx| {
                 if e.current_path() == Some(dir) {

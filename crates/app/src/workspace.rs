@@ -32,6 +32,7 @@ use crate::theme::{self, UiFont as _};
 
 mod arrange;
 mod dialogs;
+pub(crate) mod dock;
 mod drag_watch;
 mod edit_layout;
 mod events;
@@ -84,6 +85,9 @@ pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
 mod workspace_card;
+pub(crate) use dock::{DockAxis, DockBoundsCache, DockSplitId, DockTree};
+#[cfg(test)]
+pub(crate) use dock::{DockNode, DockZone};
 pub(crate) use follow_rename::{
     Renames, folder_gone_everywhere, follow_own_renames, follow_rename_everywhere,
 };
@@ -402,6 +406,8 @@ pub(crate) struct Dividers {
     sidebar_from: f32,
     /// Dragging the divider between the panes.
     panes: bool,
+    /// Dragging a nested dock split divider (`workspace/dock.rs`).
+    pub(crate) dragging_split: Option<DockSplitId>,
 }
 
 /// The Ctrl+T palette over the window: the one open (and the window's subscription to it), and
@@ -452,6 +458,10 @@ pub(crate) struct Workspace {
     pub(crate) active: usize,
     /// Tabs on top, the window split: its two sides, each with tabs of its own (`sides.rs`).
     sides: Option<sides::Sides>,
+    /// Recursive binary dock layout tree when the window has arbitrarily docked panes (`dock.rs`).
+    dock: Option<DockTree>,
+    /// Painted bounds of the pane area and every docked leaf / split container (`dock.rs`).
+    dock_bounds: Rc<std::cell::RefCell<DockBoundsCache>>,
     /// The split tabs taken apart when the tabs moved to the top (`sides.rs`).
     parted: Option<sides::Parted>,
     /// Recently closed tabs, newest last (Ctrl+Shift+T).
@@ -752,6 +762,8 @@ impl Workspace {
             tabs: Vec::new(),
             active: 0,
             sides: None,
+            dock: None,
+            dock_bounds: Rc::default(),
             parted: None,
             sidebar,
             menu: None,

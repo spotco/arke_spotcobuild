@@ -496,6 +496,7 @@ fn the_tab_comes_back_with_the_session(cx: &mut TestAppContext) {
     let session = Session {
         workspace: None,
         split: None,
+        dock: None,
         tabs: vec![saved_tab(r"C:\dest", false), shelf],
         active: 1,
         other: serde_json::Map::new(),

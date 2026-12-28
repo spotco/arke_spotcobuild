@@ -370,6 +370,9 @@ impl Workspace {
                 self.opener_run = None;
             }
             self.active = ix;
+            if let Some(dock) = &mut self.dock {
+                dock.activate_tab(self.tabs[ix].id);
+            }
             self.focus_active(window, cx);
             cx.notify();
         }
@@ -387,7 +390,11 @@ impl Workspace {
         };
         if pane_ix < tab.panes.len() {
             tab.active_pane = pane_ix;
+            let id = tab.id;
             self.active = tab_ix;
+            if let Some(dock) = &mut self.dock {
+                dock.activate_tab(id);
+            }
             self.focus_active(window, cx);
             cx.notify();
         }
@@ -1049,15 +1056,26 @@ impl Workspace {
         self.step_tab(false, window, cx);
     }
 
-    /// The next or previous tab, around the ends, of the strip in use.
+    /// The next or previous tab, around the ends, of the strip (or docked leaf) in use.
     fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(indices) = self.active_dock_leaf_tab_indices() {
+            let pos = indices
+                .iter()
+                .position(|&ix| ix == self.active)
+                .unwrap_or(0);
+            let step = if forward { 1 } else { indices.len() - 1 };
+            let ix = indices[(pos + step) % indices.len()];
+            self.activate(ix, window, cx);
+            return;
+        }
         let lane = self.lane();
         let step = if forward { 1 } else { lane.len() - 1 };
         let ix = lane.start + (self.active - lane.start + step) % lane.len();
         self.activate(ix, window, cx);
     }
 
-    /// Ctrl+1..8 switches to tab N of the strip in use, Ctrl+9 to its last tab, as in browsers.
+    /// Ctrl+1..8 switches to tab N of the strip (or docked leaf) in use, Ctrl+9 to its last tab,
+    /// as in browsers.
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1071,11 +1089,19 @@ impl Workspace {
         let Ok(n) = ks.key.parse::<usize>() else {
             return;
         };
-        let mut lane = self.lane();
-        let ix = match n {
-            1..=8 => lane.nth(n - 1),
-            9 => lane.last(),
-            _ => return,
+        let ix = if let Some(indices) = self.active_dock_leaf_tab_indices() {
+            match n {
+                1..=8 => indices.get(n - 1).copied(),
+                9 => indices.last().copied(),
+                _ => return,
+            }
+        } else {
+            let mut lane = self.lane();
+            match n {
+                1..=8 => lane.nth(n - 1),
+                9 => lane.last(),
+                _ => return,
+            }
         };
         if let Some(ix) = ix {
             self.activate(ix, window, cx);
