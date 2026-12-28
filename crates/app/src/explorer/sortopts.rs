@@ -1136,7 +1136,7 @@ mod tests {
         // folders go, a line, the subfolders.
         assert_eq!(
             children(sort_choices(&columns, true)),
-            [0, 0, 1, 1, 3, 3, 3, 5, 5, 5, 7]
+            [0, 0, 1, 1, 3, 3, 3, 5, 5, 5, 5, 7]
         );
         // The columns, a line, folders apart.
         assert_eq!(
@@ -1153,6 +1153,6 @@ mod tests {
         let starts: Vec<usize> = (0..choices.len())
             .map(|at| super::super::sort_flyout::row_start(&choices, at))
             .collect();
-        assert_eq!(starts, [0, 0, 2, 2, 4, 5, 5, 5, 8, 8, 8]);
+        assert_eq!(starts, [0, 0, 2, 2, 4, 5, 5, 5, 8, 8, 8, 8]);
     }
 }

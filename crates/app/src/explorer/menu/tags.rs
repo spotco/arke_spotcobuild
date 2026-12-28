@@ -521,7 +521,7 @@ impl Explorer {
             item(label, None, MenuCommand::TurnTags(true))
         };
         rows.push(tags_row);
-        if self.status_total_available() {
+        if self.display.status_chip && self.status_total_available() {
             let size_label = if self.status_total_shown() {
                 lab("size_hide", t!("info.size_hide"))
             } else {

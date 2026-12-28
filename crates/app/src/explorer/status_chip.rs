@@ -437,7 +437,10 @@ impl Explorer {
         if self.display.status_chip || !self.tag_corner_shown(cx) {
             return Pixels::ZERO;
         }
-        theme::s_8() + super::layout::list_gutter() - super::view::list::scrollbar_gutter()
+        // Keep the trailing corner clear even when `list_inset()` is tightened below 20 px.
+        let inset_delta = (theme::s_20() - theme::list_inset()).max(Pixels::ZERO);
+        inset_delta + theme::s_8() + super::layout::list_gutter()
+            - super::view::list::scrollbar_gutter()
     }
 
     /// Whether the row offers to work out the selected folders' size (`asked_sizes.rs`).
