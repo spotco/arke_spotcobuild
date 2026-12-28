@@ -765,11 +765,11 @@ mod tests {
         }
     }
 
-    /// The path bar's room outside its crumbs, at 100 %: its line and padding, the leading and
-    /// trailing › and the blank end (`Explorer::path_chrome`).
-    const CHROME: f32 = 90.;
+    /// The path bar's room outside its crumbs, at 100 %: its line and padding, the recent
+    /// button (`v`), and the blank end (`Explorer::path_chrome`).
+    const CHROME: f32 = 70.;
     /// The collapsed "…" with its ›.
-    const MORE: f32 = 42.;
+    const MORE: f32 = 34.;
 
     /// The widths of a path's crumbs, each with the › before it, `depth` levels deep.
     fn crumbs(depth: Range<usize>) -> impl Strategy<Value = Vec<f32>> {

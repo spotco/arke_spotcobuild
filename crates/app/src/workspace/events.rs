@@ -260,7 +260,6 @@ impl Workspace {
                     self.recycle_reload(source, cx);
                 }
             }
-            ExplorerEvent::OpenHome => self.open_home(false, window, cx),
             ExplorerEvent::UpToHome(drive) => self.open_home_from_drive(drive, window, cx),
             ExplorerEvent::PathFromHome(path) => self.path_from_home(source, path, window, cx),
             ExplorerEvent::Navigated {

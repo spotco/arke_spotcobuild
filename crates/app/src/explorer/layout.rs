@@ -443,7 +443,10 @@ pub(super) fn collapse_crumbs(
         return None;
     }
     if n == 2 {
-        return Some(0..1);
+        // Only hide segment 0 behind bare "…" when doing so actually saves width; on Linux,
+        // "/" is narrower than "…", so replacing it would both hide the root and shrink room.
+        let bare_more = (more - super::path_bar::crumb_chevron_w()).max(px(0.));
+        return (widths[0] > bare_more).then_some(0..1);
     }
     let shown = |hidden: &Range<usize>| {
         let hidden_w = widths[hidden.clone()]
@@ -485,24 +488,60 @@ pub(super) struct CrumbPlan {
     pub(super) caps: Vec<Option<Pixels>>,
 }
 
+/// Water-fills `extra` pixels evenly across shown ancestor segments (`i < last`) up to `target[i]`,
+/// returning whatever budget remains after every ancestor reaches its target.
+fn water_fill_ancestors(
+    shown: &[usize],
+    last: usize,
+    alloc: &mut [Pixels],
+    target: &[Pixels],
+    mut extra: Pixels,
+) -> Pixels {
+    while extra > px(0.01) {
+        let unsatisfied: Vec<usize> = shown
+            .iter()
+            .copied()
+            .filter(|&i| i < last && alloc[i] < target[i] - px(0.01))
+            .collect();
+        if unsatisfied.is_empty() {
+            break;
+        }
+        let share = extra / (unsatisfied.len() as f32);
+        let mut spent = px(0.);
+        for i in unsatisfied {
+            let give = share.min((target[i] - alloc[i]).max(px(0.)));
+            alloc[i] += give;
+            spent += give;
+        }
+        if spent <= px(0.001) {
+            break;
+        }
+        extra -= spent;
+    }
+    extra
+}
+
 /// Plans which breadcrumb segments collapse behind `"…"` and how remaining segments truncate to
 /// fit `avail` (#366):
 ///
 /// - If all segments fit at `full` widths, nothing truncates or collapses.
-/// - Otherwise, segments stay visible and shrink down to `min` widths (parents first, keeping the
-///   current folder at full width or down to its 16-char floor) before anything collapses into
-///   `"…"`.
+/// - Otherwise, every segment starts at its `min` width (compact truncated buttons for ancestors,
+///   and up to 16 chars for the current folder) so the full hierarchy stays clickable before
+///   anything collapses into `"…"`.
 /// - Only when even `min` widths exceed `avail` does [`collapse_crumbs`] hide middle ancestors.
-/// - Remaining room above `min` goes to the current folder first (up to `full[last]`), then
-///   water-fills evenly across shown ancestors (so short ancestors stay untruncated while long
-///   ones share truncation).
+/// - Remaining room above `min` is distributed in strict priority order:
+///   1. Current folder expands up to `full[last]`.
+///   2. Shown ancestors water-fill evenly up to `cap16[i]` (16-char cap).
+///   3. Any leftover room water-fills shown ancestors from `cap16[i]` up to `full[i]`.
 pub(super) fn plan_crumbs(
     full: &[Pixels],
+    cap16: &[Pixels],
     min: &[Pixels],
     avail: Pixels,
     more: Pixels,
 ) -> CrumbPlan {
     let n = full.len();
+    debug_assert_eq!(n, cap16.len());
     debug_assert_eq!(n, min.len());
     if n == 0 {
         return CrumbPlan {
@@ -521,7 +560,7 @@ pub(super) fn plan_crumbs(
     let more_w = match &hidden {
         None => px(0.),
         // When segment 0 is collapsed, "…" sits at pos 0 and has no leading › chevron.
-        Some(h) if h.start == 0 => (more - theme::s_20()).max(px(0.)),
+        Some(h) if h.start == 0 => (more - super::path_bar::crumb_chevron_w()).max(px(0.)),
         Some(_) => more,
     };
     let budget = (avail - more_w).max(px(0.));
@@ -534,79 +573,58 @@ pub(super) fn plan_crumbs(
     for &i in &shown {
         alloc[i] = min[i];
     }
-    if budget < min_sum {
-        // Extremely narrow bar: clamp the current folder to what remains.
-        let others = min_sum - min[last];
-        alloc[last] = (budget - others).max(px(0.)).min(full[last]);
-    } else {
-        let mut extra = budget - min_sum;
-        // Current folder expands up to its full width before ancestors expand above minimum.
-        let current_need = (full[last] - alloc[last]).max(px(0.));
-        let current_give = extra.min(current_need);
-        alloc[last] += current_give;
-        extra -= current_give;
-        // Water-fill remaining room evenly across shown ancestors so short names stay full.
-        while extra > px(0.01) {
-            let unsatisfied: Vec<usize> = shown
-                .iter()
-                .copied()
-                .filter(|&i| i < last && alloc[i] < full[i] - px(0.01))
-                .collect();
-            if unsatisfied.is_empty() {
-                break;
-            }
-            let share = extra / (unsatisfied.len() as f32);
-            let mut spent = px(0.);
-            for i in unsatisfied {
-                let give = share.min((full[i] - alloc[i]).max(px(0.)));
-                alloc[i] += give;
-                spent += give;
-            }
-            if spent <= px(0.001) {
-                break;
-            }
-            extra -= spent;
-        }
-    }
     let mut caps = vec![None; n];
+    if budget < min_sum {
+        // Extremely narrow bar (or a bar sharing space with a shrinkable search/filter tag):
+        // leave the current folder uncapped so GPUI flexbox shares remaining pixels smoothly
+        // instead of hard-clamping the current folder down to 0 px (#366).
+        for &i in &shown {
+            if i < last && alloc[i] < full[i] - px(0.05) {
+                caps[i] = Some(alloc[i].floor());
+            }
+        }
+        return CrumbPlan { hidden, caps };
+    }
+    let mut extra = budget - min_sum;
+    // Priority 1: current folder expands up to its full width before ancestors grow above min.
+    let current_need = (full[last] - alloc[last]).max(px(0.));
+    let current_give = extra.min(current_need);
+    alloc[last] += current_give;
+    extra -= current_give;
+    // Priority 2: water-fill shown ancestors up to 16 chars (`cap16`).
+    extra = water_fill_ancestors(&shown, last, &mut alloc, cap16, extra);
+    // Priority 3: use any remaining room to expand >16-char ancestors toward full width.
+    let _ = water_fill_ancestors(&shown, last, &mut alloc, full, extra);
     for &i in &shown {
-        if alloc[i] < full[i] - px(0.5) {
+        if alloc[i] < full[i] - px(0.05) {
             caps[i] = Some(alloc[i].floor());
         }
     }
     CrumbPlan { hidden, caps }
 }
 
-/// Least room the current folder's name should have when it is cut short.
-fn crumb_name_min() -> Pixels {
-    crate::theme::scaled_px(100.)
-}
-
-/// [`plan_crumbs`] in a bar whose blank end can give up `spare`, and whether it does: only when
-/// the current folder would otherwise fall short of its minimum floor (or collapse into a very
-/// narrow box in a split pane, D#620). In a wider bar the blank end stays.
+/// [`plan_crumbs`] in a bar whose blank end can give up `spare`, and whether it does: whenever
+/// the full untruncated path would overflow `avail`, the blank end shrinks to its tight margin so
+/// breadcrumbs can use the full bar width aggressively (#366).
 pub(super) fn fit_crumbs(
     full: &[Pixels],
+    cap16: &[Pixels],
     min: &[Pixels],
     avail: Pixels,
     more: Pixels,
     spare: Pixels,
 ) -> (CrumbPlan, bool) {
-    let base = plan_crumbs(full, min, avail, more);
-    let Some(&last_min) = min.last() else {
-        return (base, false);
-    };
-    let hidden = base.hidden.clone().unwrap_or_default();
-    let before = if base.hidden.is_some() { more } else { px(0.) };
-    let shown_min = min
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !hidden.contains(i))
-        .fold(before, |sum, (_, w)| sum + *w);
-    if shown_min <= avail || (avail - before >= last_min.max(crumb_name_min())) {
-        return (base, false);
+    let total_full = full.iter().fold(px(0.), |sum, w| sum + *w);
+    if full.is_empty() || total_full <= avail {
+        return (
+            CrumbPlan {
+                hidden: None,
+                caps: vec![None; full.len()],
+            },
+            false,
+        );
     }
-    (plan_crumbs(full, min, avail + spare, more), true)
+    (plan_crumbs(full, cap16, min, avail + spare, more), true)
 }
 
 /// Narrowest search box that still shows its text field. Below it, an empty search box that isn't
@@ -1211,55 +1229,84 @@ mod tests {
         assert_eq!(fit(20.), Some(0..1));
     }
 
-    /// The blank end gives way before the current folder's name is unreadable, and only then.
+    /// The blank end gives up its spare width whenever the full path would otherwise truncate or
+    /// collapse, and stays full width when the path already fits untruncated (#366).
     #[test]
     fn the_blank_end_gives_way_to_a_short_name() {
-        let fit = |full: &[f32], min: &[f32], avail| {
+        let fit = |full: &[f32], cap16: &[f32], min: &[f32], avail| {
             let (plan, tight) = fit_crumbs(
                 &crumbs(full),
+                &crumbs(cap16),
                 &crumbs(min),
                 crate::theme::scaled_px(avail),
-                crate::theme::scaled_px(46.),
+                crate::theme::scaled_px(36.),
                 crate::theme::scaled_px(32.),
             );
             (plan.hidden, tight)
         };
-        // C: › Game (short current folder, min == full)
-        assert_eq!(fit(&[29., 72.], &[29., 72.], 101.), (None, false));
+        // C: › Game (short current folder, min == cap16 == full)
         assert_eq!(
-            fit(&[29., 72.], &[29., 72.], 76.),
+            fit(&[29., 72.], &[29., 72.], &[29., 72.], 101.),
+            (None, false)
+        );
+        assert_eq!(
+            fit(&[29., 72.], &[29., 72.], &[29., 72.], 76.),
             (None, true),
-            "both fit in its room"
+            "both fit once the blank end gives up its spare"
         );
-        assert_eq!(fit(&[29., 72.], &[29., 72.], 60.), (Some(0..1), true));
-        // "… › Game" of a deep path fits without taking the blank end.
         assert_eq!(
-            fit(&[29., 90., 90., 72.], &[29., 58., 58., 72.], 120.),
-            (Some(0..3), false)
+            fit(&[29., 72.], &[29., 72.], &[29., 72.], 60.),
+            (Some(0..1), true)
         );
-        // A long name in a wide bar truncates above its 16-char floor and the blank end stays.
-        assert_eq!(fit(&[29., 900.], &[29., 160.], 400.), (None, false));
+        // A path that overflows `avail` always reclaims the blank end so parents get full room.
+        assert_eq!(
+            fit(
+                &[29., 90., 90., 72.],
+                &[29., 90., 90., 72.],
+                &[29., 46., 46., 72.],
+                180.,
+            ),
+            (None, true),
+            "parents stay visible instead of collapsing once spare is reclaimed"
+        );
+        // A long current folder that truncates reclaims the blank end too.
+        assert_eq!(
+            fit(&[29., 900.], &[29., 160.], &[29., 160.], 400.),
+            (None, true)
+        );
     }
 
-    /// Parents shrink to keep the full hierarchy visible before collapsing into "…"; short
-    /// parents stay untruncated while long ones share truncation, and the current folder keeps
-    /// its full width (down to its floor) ahead of ancestors (#366).
+    /// Parents truncate cleanly before collapsing into "…"; short parents stay untruncated while
+    /// long ones share truncation up to their 16-char cap before expanding past 16 chars, and the
+    /// current folder always expands to full width ahead of ancestors (#366).
     #[test]
     fn parents_truncate_before_collapsing_and_protect_current_floor() {
-        // C: (28), very_long_a (160, min 58), dev (52, min 52), long_b (110, min 58),
-        // current_long_folder (220, 16-char floor 150)
-        let full = crumbs(&[28., 160., 52., 110., 220.]);
-        let min = crumbs(&[28., 58., 52., 58., 150.]);
-        let more = px(46.);
+        // C: (24), very_long_parent_a (210, cap16=140, min=46), dev (44, cap16=44, min=44),
+        // medium_parent_b (110, cap16=110, min=46), current_long_folder (220, cap16=150, min=150)
+        let full = crumbs(&[24., 210., 44., 110., 220.]);
+        let cap16 = crumbs(&[24., 140., 44., 110., 150.]);
+        let min = crumbs(&[24., 46., 44., 46., 150.]);
+        let more = px(36.);
 
-        // Total full = 570: fits completely -> no hidden, no caps.
-        let p = plan_crumbs(&full, &min, px(570.), more);
+        // Total full = 608: fits completely -> no hidden, no caps.
+        let p = plan_crumbs(&full, &cap16, &min, px(608.), more);
         assert_eq!(p.hidden, None);
         assert_eq!(p.caps, vec![None; 5]);
 
-        // Avail = 460: current stays full (220), C: stays full (28), dev stays full (52);
-        // remaining 160 goes to very_long_a and long_b via water-fill (80 each).
-        let p = plan_crumbs(&full, &min, px(460.), more);
+        // Avail = 560: Priority 1 gives full current (220), Priority 2 reaches cap16 on every
+        // parent (24+140+44+110=318, total 538), Priority 3 gives leftover 22px to >16-char
+        // very_long_parent_a (140 -> 162) while medium_parent_b stays full (110).
+        let p = plan_crumbs(&full, &cap16, &min, px(560.), more);
+        assert_eq!(p.hidden, None);
+        assert_eq!(p.caps[0], None);
+        assert_eq!(p.caps[1], Some(px(162.)));
+        assert_eq!(p.caps[2], None);
+        assert_eq!(p.caps[3], None, "110px parent fits in full within cap16");
+        assert_eq!(p.caps[4], None, "current folder stays full");
+
+        // Avail = 460: Priority 1 gives full current (220), C: (24) & dev (44) stay full;
+        // remaining 172 splits evenly between very_long_parent_a and medium_parent_b (86 each).
+        let p = plan_crumbs(&full, &cap16, &min, px(460.), more);
         assert_eq!(p.hidden, None, "full hierarchy visible without ellipsis");
         assert_eq!(p.caps[0], None, "drive untruncated");
         assert_eq!(p.caps[2], None, "short ancestor dev stays untruncated");
@@ -1267,22 +1314,21 @@ mod tests {
             p.caps[4], None,
             "current folder stays full while ancestors shrink"
         );
-        assert!(p.caps[1].is_some_and(|w| w >= px(58.) && w < px(160.)));
-        assert!(p.caps[3].is_some_and(|w| w >= px(58.) && w < px(110.)));
+        assert_eq!(p.caps[1], Some(px(86.)));
+        assert_eq!(p.caps[3], Some(px(86.)));
 
-        // Avail = 360 (between sum(min)=346 and sum(min_ancestors)+full_last=416):
-        // all ancestors at min, current folder shrinks smoothly above its 16-char floor (150),
-        // still zero "…" collapse!
-        let p = plan_crumbs(&full, &min, px(360.), more);
+        // Avail = 340 (between sum(min)=310 and sum(min_ancestors)+full_last=380):
+        // all ancestors at min, current folder expands to 180 (> 16-char floor 150), zero "…" collapse.
+        let p = plan_crumbs(&full, &cap16, &min, px(340.), more);
         assert_eq!(p.hidden, None);
-        assert_eq!(p.caps[1], Some(px(58.)));
+        assert_eq!(p.caps[1], Some(px(46.)));
         assert_eq!(p.caps[2], None);
-        assert_eq!(p.caps[3], Some(px(58.)));
-        assert_eq!(p.caps[4], Some(px(164.)));
+        assert_eq!(p.caps[3], Some(px(46.)));
+        assert_eq!(p.caps[4], Some(px(180.)));
 
-        // Avail = 320 (< sum(min)=346): only now collapses a middle parent into "…", keeping
+        // Avail = 290 (< sum(min)=310): only now collapses a middle parent into "…", keeping
         // the current folder >= its 16-char floor (150).
-        let p = plan_crumbs(&full, &min, px(320.), more);
+        let p = plan_crumbs(&full, &cap16, &min, px(290.), more);
         assert!(
             p.hidden.is_some(),
             "collapses only when min widths overflow"
@@ -1292,6 +1338,78 @@ mod tests {
             "current folder respects 16-char floor: {:?}",
             p.caps[4]
         );
+    }
+
+    /// Priority 2 water-fills every `>16`-char parent up to `cap16` before Priority 3 expands any
+    /// parent past 16 chars (#366).
+    #[test]
+    fn priority_two_caps_all_long_parents_at_16_before_expanding_past() {
+        // C: (24), long_a (220, cap16=140, min=46), long_b (260, cap16=140, min=46), cur (80)
+        let full = crumbs(&[24., 220., 260., 80.]);
+        let cap16 = crumbs(&[24., 140., 140., 80.]);
+        let min = crumbs(&[24., 46., 46., 80.]);
+        let more = px(36.);
+
+        // Avail = 384: C:(24) + cur(80) = 104, remaining 280 splits 140/140 (exact cap16).
+        let p = plan_crumbs(&full, &cap16, &min, px(384.), more);
+        assert_eq!(p.hidden, None);
+        assert_eq!(p.caps[1], Some(px(140.)));
+        assert_eq!(p.caps[2], Some(px(140.)));
+        assert_eq!(p.caps[3], None);
+
+        // Avail = 424: Priority 2 fills both to 140 first, then Priority 3 splits the extra 40
+        // evenly (160/160).
+        let p = plan_crumbs(&full, &cap16, &min, px(424.), more);
+        assert_eq!(p.hidden, None);
+        assert_eq!(p.caps[1], Some(px(160.)));
+        assert_eq!(p.caps[2], Some(px(160.)));
+        assert_eq!(p.caps[3], None);
+    }
+
+    /// Edge cases: ultra-narrow/negative budget leaves the current folder uncapped for flexbox,
+    /// `hidden.start == 0` deducts the omitted leading chevron from `"…"`, and a 2-segment path
+    /// with a root narrower than bare `"…"` (e.g. Linux `"/"`) keeps the root visible (#366).
+    #[test]
+    fn crumb_plan_handles_narrow_budgets_root_collapse_and_short_root() {
+        let chev = super::super::path_bar::crumb_chevron_w();
+        let more = chev + px(22.);
+
+        // Single segment overflowing avail: left uncapped for flexbox instead of clamping to 0.
+        let p = plan_crumbs(
+            &crumbs(&[200.]),
+            &crumbs(&[140.]),
+            &crumbs(&[140.]),
+            px(0.),
+            more,
+        );
+        assert_eq!(p.hidden, None);
+        assert_eq!(p.caps, vec![None]);
+
+        // Deep path with negative avail (e.g. narrow bar with search tag): collapses ancestors
+        // and leaves current folder uncapped so flexbox shares space with the tag.
+        let full = crumbs(&[24., 90., 90., 120.]);
+        let min = crumbs(&[24., 46., 46., 120.]);
+        let p = plan_crumbs(&full, &full, &min, px(-40.), more);
+        assert_eq!(p.hidden, Some(0..3));
+        assert_eq!(p.caps[3], None);
+
+        // `hidden.start == 0`: bare "…" takes `more - chev` (= 22 px), so avail = 162 leaves
+        // 140 px for the current folder (between min 120 and full 200).
+        let full = crumbs(&[24., 90., 90., 200.]);
+        let cap16 = crumbs(&[24., 90., 90., 120.]);
+        let min = crumbs(&[24., 46., 46., 120.]);
+        let p = plan_crumbs(&full, &cap16, &min, px(162.), more);
+        assert_eq!(p.hidden, Some(0..3));
+        assert_eq!(p.caps[3], Some(px(140.)));
+
+        // 2-segment path where root (13 px, like "/") is narrower than bare "…" (22 px):
+        // do not replace "/" with wider "…".
+        let full = crumbs(&[13., 200.]);
+        let min = crumbs(&[13., 140.]);
+        assert_eq!(collapse_crumbs(&min, px(120.), more), None);
+        let p = plan_crumbs(&full, &min, &min, px(120.), more);
+        assert_eq!(p.hidden, None);
+        assert_eq!(p.caps, vec![None, None]);
     }
 
     /// Too narrow: levels collapse from the middle, keeping the drive and the current folder.

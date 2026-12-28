@@ -191,6 +191,8 @@ pub(crate) use ops::{
 };
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
+#[cfg(test)]
+pub(crate) use path_bar::crumb_chevron_w;
 pub(crate) use view::buttons::{
     caption_buttons, ghost_button, ghost_button_signal, vertical_divider, view_segment,
 };
@@ -863,8 +865,6 @@ pub(crate) enum ExplorerEvent {
     /// Refresh was asked (the button, F5, the menu) while the pane is on `page`: the workspace
     /// refreshes what the tab shows, the page, as well as the folder under it.
     RefreshPage(NavPage),
-    /// Home picked from the path bar's drive menu: the workspace shows the Home page.
-    OpenHome,
     /// Up from a drive's root (#878): the workspace shows Home in this tab with the keyboard on
     /// this drive's card.
     UpToHome(PathBuf),

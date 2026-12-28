@@ -1169,7 +1169,11 @@ fn a_folder_under_the_drive_keeps_its_name(cx: &mut TestAppContext) {
         let name = bounds(cx, "crumb-1");
         // Alone in the bar it has no › before it.
         let alone = cx.debug_bounds("crumb-0").is_none() && cx.debug_bounds("crumb-more").is_none();
-        let needs = if alone { whole - theme::s_20() } else { whole };
+        let needs = if alone {
+            whole - crate::explorer::crumb_chevron_w()
+        } else {
+            whole
+        };
         assert!(
             near(name.size.width, needs, 0.5),
             "{width} px: the name is {name:?} of {needs:?}, in {bar:?}"

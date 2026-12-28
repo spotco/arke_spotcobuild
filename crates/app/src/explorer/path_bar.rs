@@ -9,12 +9,12 @@
 //!   `explorer/fold.rs`); a path too long for it collapses levels into "…", the drive and the
 //!   current folder staying. It is always drawn as a field, the search box's (#646), so it
 //!   reads as one box apart from the buttons beside it.
-//! - A segment navigates; a click on the blank end of the bar starts editing (also Ctrl+L, Alt+D).
+//! - A segment navigates; clicking the current folder or the blank end of the bar starts editing
+//!   (also Ctrl+L, Alt+D).
 //! - A › between segments lists the folders in the level to its left (current one in bold) for
-//!   jumping to siblings, and the archive the path goes through; the trailing › lists subfolders.
-//!   The collapsed "…" lists the hidden levels. The › before the first segment lists Home,
-//!   Documents, every drive with its free space and the network shares opened before (#354). The
-//!   menu opens under the bar, or above it when there is no room below.
+//!   jumping to siblings, and the archive the path goes through. The collapsed "…" lists the
+//!   hidden levels. Neither outer › chevron is drawn (#366). The menu opens under the bar, or
+//!   above it when there is no room below.
 //! - While typing, matching folders show below: Up/Down to pick, Tab to complete, Enter to go.
 //! - A ⌄ button ends the bar (Alt+Down or F4 in the box): the folders visited or typed lately,
 //!   newest first, each once, up to 20, from the settings' `recent`; its last row clears them.
@@ -61,12 +61,19 @@ actions!(
     [PathUp, PathDown, PathAccept, PathClose, PathRecent]
 );
 
-/// Empty space kept at the end of the path bar so there's always somewhere to click to edit the
-/// path (the breadcrumbs collapse before eating into it).
+/// Compact width of the › separator chevron between breadcrumb segments (#366).
+pub(crate) fn crumb_chevron_w() -> gpui::Pixels {
+    crate::theme::scaled_px(14.)
+}
+/// Compact horizontal padding of each breadcrumb button (#366).
+fn crumb_pad_x() -> gpui::Pixels {
+    theme::s_4()
+}
+/// Empty space kept at the end of the path bar when the full path fits untruncated.
 fn path_blank_min() -> gpui::Pixels {
     crate::theme::scaled_px(40.)
 }
-/// The blank end of a bar too narrow for the current folder's name beside all of it.
+/// Tight trailing space before the recent button (`v`) when breadcrumbs need the bar's full width.
 fn path_blank_tight() -> gpui::Pixels {
     theme::s_8()
 }
@@ -80,16 +87,16 @@ fn path_field(editing: bool) -> (gpui::Rgba, gpui::Rgba) {
 /// How much more readily the levels above the current folder shrink than the current folder
 /// itself, once collapsing levels into "…" isn't enough (a single very long name).
 const CRUMBS_GIVE_WAY: f32 = 1000.;
-/// Leading characters kept visible on the current (rightmost) folder button before truncating
-/// further (full name if at most this many characters, #366).
-const CURRENT_CRUMB_FLOOR_CHARS: usize = 16;
+/// Leading characters kept visible on a breadcrumb segment before truncating further (used as
+/// the hard floor for the current folder and the Priority 2 target cap for parents, #366).
+const CRUMB_CAP_CHARS: usize = 16;
 
-/// If `label` is longer than [`CURRENT_CRUMB_FLOOR_CHARS`] characters, returns its first 16
-/// characters followed by `"…"` so measuring its floor width accounts for the ellipsis; `None`
-/// when the whole label fits within 16 characters.
-fn current_crumb_floor_text(label: &str) -> Option<String> {
+/// If `label` is longer than [`CRUMB_CAP_CHARS`] characters, returns its first 16 characters
+/// followed by `"…"` so measuring its capped width accounts for the ellipsis; `None` when the
+/// whole label fits within 16 characters.
+fn crumb_16_text(label: &str) -> Option<String> {
     let mut chars = label.chars();
-    let prefix: String = chars.by_ref().take(CURRENT_CRUMB_FLOOR_CHARS).collect();
+    let prefix: String = chars.by_ref().take(CRUMB_CAP_CHARS).collect();
     chars.next()?;
     Some(format!("{prefix}…"))
 }
@@ -99,8 +106,8 @@ const MAX_SUGGESTIONS: usize = 8;
 fn popup_w() -> gpui::Pixels {
     crate::theme::width_for_text(260.)
 }
-/// The drive menu is wider: its rows also show free space.
-fn roots_popup_w() -> gpui::Pixels {
+/// Recent locations menu is wider than a folder menu to fit elided paths.
+fn recent_popup_w() -> gpui::Pixels {
     crate::theme::width_for_text(320.)
 }
 fn popup_max_h() -> gpui::Pixels {
@@ -129,10 +136,6 @@ pub(super) fn bind_keys(cx: &mut App) {
 enum Menu {
     /// A › between segments (the folders of a level), or "…" (the collapsed levels).
     Levels,
-    /// The trailing › (subfolders of the current folder).
-    Tail,
-    /// The › before the first segment: Home, Documents, the drives and network shares (#354).
-    Roots,
     /// The button at the bar's end: the locations visited or typed lately, newest first.
     Recent,
 }
@@ -141,8 +144,6 @@ enum Menu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Go {
     Folder(PathBuf),
-    /// Arke's Home page (the workspace opens it).
-    Home,
     /// Not a place: forgets the recent locations.
     ClearHistory,
 }
@@ -228,8 +229,6 @@ struct PopupItem {
     go: Go,
     /// `None`: the folder icon.
     icon: Option<Icon>,
-    /// Muted text at the end of the row (a drive's free space).
-    detail: Option<String>,
     /// Starts a group: a line above it.
     group: bool,
 }
@@ -241,7 +240,6 @@ impl PopupItem {
             short: None,
             go: Go::Folder(path),
             icon: None,
-            detail: None,
             group: false,
         }
     }
@@ -266,7 +264,7 @@ impl PopupItem {
     fn path(&self) -> Option<&Path> {
         match &self.go {
             Go::Folder(path) => Some(path),
-            Go::Home | Go::ClearHistory => None,
+            Go::ClearHistory => None,
         }
     }
 }
@@ -610,117 +608,8 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let menu = if current.is_none() {
-            Menu::Tail
-        } else {
-            Menu::Levels
-        };
-        let request = self.open_path_popup(None, current, menu, at, keys, window, cx);
+        let request = self.open_path_popup(None, current, Menu::Levels, at, keys, window, cx);
         self.list_folders(dir, request);
-    }
-
-    /// The first segment of the current path (the drive, or `\\server`). None on Home, which is
-    /// on no drive.
-    fn current_root(&self) -> Option<PathBuf> {
-        if self.path_bar.on_home() {
-            return None;
-        }
-        self.display_path()
-            .map_or_default(arke_core::path::breadcrumbs)
-            .into_iter()
-            .next()
-            .map(|(_, path)| path)
-    }
-
-    /// The › before the first segment clicked (with the keys: `keys`): Home unless it is off,
-    /// Documents, every drive with its free space, and the network shares opened before, the drive
-    /// the path is on in bold. All of it is already loaded (the sidebar's places), so nothing is
-    /// read here.
-    pub(crate) fn show_roots(
-        &mut self,
-        at: Pixels,
-        keys: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let items = self.root_items(cx);
-        let current = self.current_root();
-        self.open_path_popup(Some(items), current, Menu::Roots, at, keys, window, cx);
-    }
-
-    fn root_items(&self, cx: &mut App) -> Vec<PopupItem> {
-        use crate::shell::{KnownFolder, PlaceKind};
-        let mut items = Vec::new();
-        if crate::workspace::home_on(cx) {
-            items.push(PopupItem {
-                name: t!("home.title").into_owned(),
-                short: None,
-                go: Go::Home,
-                icon: Some(Icon::KfHome),
-                detail: None,
-                group: false,
-            });
-        }
-        if let Some(docs) = self
-            .places
-            .iter()
-            .find(|p| p.kind == PlaceKind::Folder(KnownFolder::Documents))
-        {
-            items.push(PopupItem {
-                icon: Some(Icon::KfDocuments),
-                ..PopupItem::folder(docs.label.clone(), docs.path.clone())
-            });
-        }
-        let mut group = true;
-        // In the order arranged in the sidebar (#1262).
-        let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;
-        for place in crate::layout::places::arranged(&self.places, settings) {
-            let PlaceKind::Drive { remote, space } = place.kind else {
-                continue;
-            };
-            let detail = crate::drive_looks::state_text(&place.path).or_else(|| {
-                let (free, total) = space.filter(|&(_, total)| total > 0)?;
-                Some(
-                    t!(
-                        "home.space",
-                        free = arke_core::format::format_size(free),
-                        total = arke_core::format::format_size(total)
-                    )
-                    .into_owned(),
-                )
-            });
-            items.push(PopupItem {
-                icon: Some(if remote { Icon::NetDrive } else { Icon::Drive }),
-                detail,
-                group: std::mem::take(&mut group),
-                ..PopupItem::folder(
-                    crate::place_names::place_label(&self.display.place_names, place),
-                    place.path.clone(),
-                )
-            });
-        }
-        // Network: the shares opened before, by name, as the sidebar's Network lists them.
-        let mut shares: Vec<std::path::PathBuf> = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .state
-            .get()
-            .net_places
-            .iter()
-            .filter(|s| !crate::place_names::listed_among(&self.places, s))
-            .cloned()
-            .collect();
-        shares.sort_by_cached_key(|s| arke_core::sort::NameKey::new(&s.to_string_lossy()));
-        let mut group = true;
-        for share in shares {
-            let name = crate::place_names::shown_name(&self.display.place_names, &share)
-                .unwrap_or_else(|| crate::place_names::share_label(&share));
-            items.push(PopupItem {
-                icon: Some(Icon::NetDrive),
-                group: std::mem::take(&mut group),
-                ..PopupItem::folder(name, share)
-            });
-        }
-        items
     }
 
     /// Whether click `e` on the button of the menu (`menu`, `current`) releases the press that
@@ -802,7 +691,6 @@ impl Explorer {
         self.close_path_popup(window, cx);
         match target {
             Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
-            Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
             // The same history "Clear history" in the bar's right-click menu forgets.
             Some(Go::ClearHistory) => crate::session_state::clear_recent_folders(cx),
             None => {}
@@ -847,7 +735,6 @@ impl Explorer {
                 short: None,
                 go: Go::ClearHistory,
                 icon: Some(Icon::Trash),
-                detail: None,
                 group: true,
             });
         }
@@ -1035,21 +922,22 @@ impl Explorer {
         crumbs
     }
 
-    /// Full and minimum truncated drawn widths of each breadcrumb (with its leading ›), and of the
-    /// "…" piece (#366).
+    /// Full, 16-char-capped, and minimum truncated drawn widths of each breadcrumb (with its
+    /// leading ›), and of the "…" piece (#366).
     fn crumb_widths(
         crumbs: &[(String, PathBuf)],
         window: &Window,
-    ) -> (Vec<Pixels>, Vec<Pixels>, Pixels) {
+    ) -> (Vec<Pixels>, Vec<Pixels>, Vec<Pixels>, Pixels) {
         // Laid out rounded up to whole pixels, as every text is.
         let text_w = |text: &str, size: Pixels, weight: gpui::FontWeight| {
             super::top_bar::text_width(text, size, weight, window).ceil()
         };
-        let pad = theme::s_6() * 2.;
+        let pad = crumb_pad_x() * 2.;
         let last = crumbs.len().saturating_sub(1);
         // Minimum readable truncated ancestor label (~2 chars + ellipsis) before collapsing to "…".
         let parent_text_min = text_w("aa…", theme::fs_14(), gpui::FontWeight::NORMAL);
         let mut full = Vec::with_capacity(crumbs.len());
+        let mut cap16 = Vec::with_capacity(crumbs.len());
         let mut min = Vec::with_capacity(crumbs.len());
         for (i, (label, _)) in crumbs.iter().enumerate() {
             // Same sizes as `crumb_piece`: the current folder is larger and semibold.
@@ -1058,23 +946,24 @@ impl Explorer {
             } else {
                 (theme::fs_14(), gpui::FontWeight::NORMAL)
             };
-            let chevron = if i > 0 { theme::s_20() } else { px(0.) };
+            let chevron = if i > 0 { crumb_chevron_w() } else { px(0.) };
             let full_w = chevron + text_w(label, size, weight) + pad;
+            let cap16_w = crumb_16_text(label).map_or(full_w, |t16| {
+                full_w.min(chevron + text_w(&t16, size, weight) + pad)
+            });
             let min_w = if i == last {
-                current_crumb_floor_text(label).map_or(full_w, |floor| {
-                    full_w.min(chevron + text_w(&floor, size, weight) + pad)
-                })
-            } else if i == 0 {
-                // Keep the root/drive segment whole while shown (#538).
-                full_w
+                cap16_w
             } else {
-                full_w.min(chevron + parent_text_min + pad)
+                // Short roots like `Z:` / `C:` / `/` stay whole automatically because
+                // `cap16_w <= parent_text_min + pad`; long roots and ancestors truncate cleanly.
+                cap16_w.min(chevron + parent_text_min + pad)
             };
             full.push(full_w);
+            cap16.push(cap16_w);
             min.push(min_w);
         }
-        let more = theme::s_20() + text_w("…", theme::fs_14(), gpui::FontWeight::NORMAL) + pad;
-        (full, min, more)
+        let more = crumb_chevron_w() + text_w("…", theme::fs_14(), gpui::FontWeight::NORMAL) + pad;
+        (full, cap16, min, more)
     }
 
     /// The tag after the breadcrumbs, and whether it is a filter's. While search results show in
@@ -1109,17 +998,16 @@ impl Explorer {
         })
     }
 
-    /// The path bar's room outside its breadcrumbs: the bar's line and padding, the leading and
-    /// trailing › and the blank area for clicking to edit, and with the search in the path box
-    /// (tabs in the title bar) its magnifier.
+    /// The path bar's room outside its breadcrumbs: the bar's line and padding, the recent
+    /// locations button (`v`), the blank area for clicking to edit, and with the search in the
+    /// path box (tabs in the title bar) its magnifier. Neither outer › chevron is drawn (#366).
     fn path_chrome(&self) -> Pixels {
         let magnifier = if self.display.search_in_path {
             theme::h_ctl_xs()
         } else {
             Pixels::ZERO
         };
-        // The two ›, and the button of the recent locations.
-        px(2.) + theme::s_4() * 2. + theme::s_20() * 3. + path_blank_min() + magnifier
+        px(2.) + theme::s_4() * 2. + theme::s_20() + path_blank_min() + magnifier
     }
 
     /// Segments to draw (index, name/path, and optional max width cap; `None` entry is the
@@ -1217,9 +1105,10 @@ impl Explorer {
         // every folder (`Explorer::row_layout`, #528): parents truncate before collapsing into "…"
         // (#366). Search results shown here take the room of their tag too (#562).
         let avail = slot - self.path_chrome() - self.search_tag_width(window);
-        let (full, min, more) = Self::crumb_widths(crumbs, window);
+        let (full, cap16, min, more) = Self::crumb_widths(crumbs, window);
         super::layout::fit_crumbs(
             &full,
+            &cap16,
             &min,
             avail,
             more,
@@ -1271,45 +1160,6 @@ impl Explorer {
             .child(capture)
             .child(content)
             .into_any_element()
-    }
-
-    /// The › before the first segment: Home, Documents, the drives and network shares (#354).
-    fn roots_chevron(open: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        chevron("crumb-roots", open, t!("a11y.roots"))
-            .debug_selector(|| "crumb-roots".to_owned())
-            .a11y_on_expand(crumb_roots(cx.entity().downgrade()))
-            .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                let root = this.current_root();
-                if this.reopens_dismissed(Menu::Roots, root.as_deref(), e) {
-                    return;
-                }
-                this.show_roots(e.position().x, e.is_keyboard(), window, cx);
-            }))
-    }
-
-    /// The › after the last segment: the subfolders of the folder shown.
-    fn tail_chevron(dir: PathBuf, open: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        chevron_button("crumb-tail", open, Some(&dir))
-            .a11y_on_expand(crumb_folders(
-                cx.entity().downgrade(),
-                Some(dir.clone()),
-                None,
-            ))
-            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if this.reopens_dismissed(Menu::Tail, None, e) {
-                    return;
-                }
-                this.show_folders(
-                    dir.clone(),
-                    None,
-                    e.position().x,
-                    e.is_keyboard(),
-                    window,
-                    cx,
-                );
-            }))
     }
 
     #[expect(
@@ -1378,8 +1228,7 @@ impl Explorer {
                 .child(Self::recent_button(false, cx))
                 .into_any_element();
         }
-        // On Home (#479) the bar reads "Home": no folder, so no levels, no trailing › and no
-        // tag; the leading › still lists the drives and places to jump to. So it does for the
+        // On Home (#479) the bar reads "Home": no folder, so no levels and no tag. Same for the
         // shelf's list, which has a search box as a folder does.
         let on_home = self.path_bar.on_home();
         let no_folder = on_home || self.shows_shelf();
@@ -1392,26 +1241,13 @@ impl Explorer {
         } else {
             self.crumb_elements(compact, window, cx)
         };
-        let current_dir = self
-            .display_path()
-            .filter(|_| !on_home)
-            .map(Path::to_path_buf);
         let open_menu = self.path_bar.popup.as_ref().map(|p| p.menu);
-        // Leading ›: Home, Documents, the drives and network shares (left out while the bar is
-        // shrunk).
-        let lead = ((no_folder || current_dir.is_some()) && !compact)
-            .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
-        // Search results shown in place of the folder: a tag saying so takes the place of the
-        // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
+        // Search results shown in place of the folder: a tag saying so (#562), as File Explorer's
+        // address bar ends in "Search results in …".
         let search_tag = self
             .path_tag()
             .filter(|_| !on_home)
             .map(|(label, filter)| path_tag_element(label, filter, cx));
-        // Trailing ›: subfolders of the current folder (left out while the bar is shrunk).
-        let tail_open = open_menu == Some(Menu::Tail);
-        let tail = current_dir
-            .filter(|_| !compact && search_tag.is_none())
-            .map(|dir| Self::tail_chevron(dir, tail_open, cx));
         // Tabs in the title bar: the magnifier at the bar's end turns it into the search box.
         let magnifier =
             (self.display.search_in_path && !on_home).then(|| Self::path_search_magnifier(cx));
@@ -1434,10 +1270,8 @@ impl Explorer {
                     }),
                 )
             })
-            .children(lead)
             .child(div().flex().items_center().min_w_0().children(crumbs))
             .children(search_tag)
-            .children(tail)
             // The blank end: a click edits the path. Tooltip only here, so it doesn't cover the
             // menus from segments and ›.
             .child(
@@ -1492,7 +1326,7 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// Path segments, each preceded by ›, and the least blank end after them.
+    /// Path segments (with › separators between them) and the least blank end after them.
     fn crumb_elements(
         &self,
         compact: bool,
@@ -1526,7 +1360,7 @@ impl Explorer {
                         open,
                         here.as_deref().and_then(folder_of).as_deref(),
                     )
-                    .a11y_on_expand(crumb_folders(cx.entity().downgrade(), None, here.clone()))
+                    .a11y_on_expand(crumb_folders(cx.entity().downgrade(), here.clone()))
                     .on_click(cx.listener({
                         let here = here.clone();
                         move |this, e: &ClickEvent, window, cx| {
@@ -1549,18 +1383,17 @@ impl Explorer {
                 });
                 // Every level can shrink, so a name too long for the bar truncates instead of
                 // running over what's next to it; the current folder gives way last. The "…"
-                // never shrinks: squeezed, it would leave a stray ›. Nor does the drive (the
-                // first level), which stays only while it fits whole (`collapse_crumbs`): the
-                // levels are decided from the bar's width on the frame before, so while the bar
-                // narrows (a resize, the preview pane sliding in) they come out a few pixels
-                // over, and the drive's short name, squeezed by them, blinked out (#538).
+                // never shrinks: squeezed, it would leave a stray ›. An uncapped root (`i == 0 &&
+                // cap.is_none()`) stays whole too: levels are decided from the bar's width on the
+                // frame before, so while the bar narrows it won't blink out (#538); a long root
+                // with an explicit cap truncates cleanly alongside other ancestors.
                 let shrink = match crumb {
                     None => 0.,
                     Some(_) if is_last => 1.,
-                    Some(_) if i == 0 => 0.,
+                    Some(_) if i == 0 && cap.is_none() => 0.,
                     Some(_) => CRUMBS_GIVE_WAY,
                 };
-                let chevron_w = if pos > 0 { theme::s_20() } else { px(0.) };
+                let chevron_w = if pos > 0 { crumb_chevron_w() } else { px(0.) };
                 let piece_cap = cap.map(|w| (w - chevron_w).max(px(0.)));
                 let piece = match crumb {
                     // Collapsed levels: list them for direct jumps.
@@ -1758,7 +1591,6 @@ impl Explorer {
                     });
                     let row = MenuRow::new(("path-popup-row", ix), item.name.clone())
                         .icon_element(icon)
-                        .when_some(item.detail.clone(), MenuRow::detail)
                         .when_some(item.short.clone(), MenuRow::label_element)
                         .highlighted(popup.keyboard && popup.highlighted == Some(ix))
                         .bold(current)
@@ -1785,15 +1617,14 @@ impl Explorer {
                 ))
                 .into_any_element(),
         };
-        // The drives and the recent locations list wider names than a folder's.
-        let wide = matches!(popup.menu, Menu::Roots | Menu::Recent);
+        // The recent locations list wider names than a folder's.
+        let wide = popup.menu == Menu::Recent;
         let panel = menu_panel("path-popup")
             .aria_label(match popup.menu {
-                Menu::Roots => t!("a11y.roots"),
                 Menu::Recent => t!("path.history"),
-                Menu::Levels | Menu::Tail => t!("a11y.subfolders"),
+                Menu::Levels => t!("a11y.subfolders"),
             })
-            .w(if wide { roots_popup_w() } else { popup_w() })
+            .w(if wide { recent_popup_w() } else { popup_w() })
             .child(body);
         // A menu: a short fade where it is, as the context menus.
         if !crate::motion::enabled() {
@@ -1869,7 +1700,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
         .a11y_button(t!("a11y.more_folders"))
         .relative()
         .flex_none()
-        .px(theme::s_6())
+        .px(crumb_pad_x())
         .rounded(theme::r_4())
         .cursor_pointer()
         .text_color(theme::text_subtle())
@@ -2031,7 +1862,7 @@ fn crumb_piece(
         .id(("crumb", i))
         .a11y_lazy(gpui::Role::Link, || label.clone())
         .relative()
-        .px(theme::s_6())
+        .px(crumb_pad_x())
         .py(theme::s_2())
         .rounded(theme::r_4())
         .cursor_pointer()
@@ -2104,39 +1935,20 @@ fn edit_path(view: gpui::WeakEntity<super::Explorer>) -> impl Fn(&mut Window, &m
     }
 }
 
-/// What a screen reader's expand and collapse do on a ›: list the folders in `dir` (the trailing
-/// ›), or next to `here` (the › before it), or close the list.
+/// What a screen reader's expand and collapse do on a ›: list the folders next to `here`, or close
+/// the list.
 fn crumb_folders(
     view: gpui::WeakEntity<super::Explorer>,
-    dir: Option<PathBuf>,
     here: Option<PathBuf>,
 ) -> impl Fn(bool, &mut Window, &mut App) + 'static {
     move |want, window, cx| {
         let _ = view.update(cx, |this, cx| {
             if !want {
                 this.close_path_popup(window, cx);
-            } else if let Some(dir) = dir.clone() {
-                this.show_folders(dir, None, px(0.), true, window, cx);
             } else if let Some(here) = here.clone()
                 && let Some(parent) = folder_of(&here)
             {
                 this.show_folders(parent, Some(here), px(0.), true, window, cx);
-            }
-        });
-    }
-}
-
-/// What a screen reader's expand and collapse do on the leading ›: list the drives and places,
-/// or close the list.
-fn crumb_roots(
-    view: gpui::WeakEntity<super::Explorer>,
-) -> impl Fn(bool, &mut Window, &mut App) + 'static {
-    move |want, window, cx| {
-        let _ = view.update(cx, |this, cx| {
-            if want {
-                this.show_roots(px(0.), true, window, cx);
-            } else {
-                this.close_path_popup(window, cx);
             }
         });
     }
@@ -2176,7 +1988,7 @@ fn chevron_button(
     chevron(id, open, label)
 }
 
-/// A › of the path bar: rotates to ⌄ while its menu is open.
+/// A › separator of the path bar: compact width (`crumb_chevron_w`) and rotates to ⌄ while open.
 fn chevron(
     id: impl Into<gpui::ElementId>,
     open: bool,
@@ -2194,6 +2006,7 @@ fn chevron(
             0.
         })
         .into_div()
+        .w(crumb_chevron_w())
 }
 
 fn menu_panel(id: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -2272,7 +2085,7 @@ impl Explorer {
                 .iter()
                 .map(|item| {
                     let bold = current.is_some() && item.path() == current;
-                    (item.name.clone(), item.detail.clone(), bold)
+                    (item.name.clone(), None, bold)
                 })
                 .collect(),
         )
