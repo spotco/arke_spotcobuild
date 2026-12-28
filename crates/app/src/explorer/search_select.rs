@@ -382,6 +382,12 @@ impl Explorer {
         }
         let top = before.as_ref().and_then(|_| self.search_top());
         let results = self.arrange_results(results);
+        self.search.unfiltered = Some(results.clone());
+        let results = super::footer::filter_search_results(
+            results,
+            self.footer.show_folders,
+            self.footer.show_files,
+        );
         let len = results.hits.len();
         let moves = before.map(|shown| Moves::new(&shown, &results.hits));
         self.search.cursor = match (self.search.cursor, &moves) {

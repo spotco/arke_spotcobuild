@@ -99,6 +99,7 @@ mod open_many;
 mod ops_panel;
 mod own_commands;
 mod page_filter;
+mod pane_footer;
 mod paste_data;
 mod phone_writes;
 mod photo_wall;

@@ -39,8 +39,11 @@ pub(crate) struct Search {
     /// The search a restored tab was left with, until the pane is shown and runs it
     /// (`kept_search.rs`). Typing, or going to another folder, drops it.
     pub(super) kept: Option<crate::settings::SessionSearch>,
-    /// What the search found, in the order shown.
+    /// What the search found, in the order shown (after pane-footer category toggles).
     pub(crate) results: Option<SearchResults>,
+    /// What the search found before applying pane-footer folder/file toggles (#377), so counts
+    /// and toggling categories back on need no extra search walk.
+    pub(super) unfiltered: Option<SearchResults>,
     /// The order a header click chose for the results (#55); `None` keeps the relevance order.
     /// Ends with search mode.
     pub(crate) sort: Option<SearchSort>,
@@ -78,6 +81,7 @@ impl Search {
             within: None,
             kept: None,
             results: None,
+            unfiltered: None,
             sort: None,
             relevance: None,
             gone: Vec::new(),
@@ -97,6 +101,7 @@ impl Search {
         self.root = None;
         self.within = None;
         self.results = None;
+        self.unfiltered = None;
         self.sort = None;
         self.relevance = None;
         self.gone.clear();
@@ -158,6 +163,7 @@ impl Explorer {
             // No query means no walk; keep an existing walk so typing again doesn't restart it.
             self.search.tagged = None;
             self.search.results = None;
+            self.search.unfiltered = None;
             self.search.cursor = None;
             if self.search.root.is_some() {
                 self.search
@@ -226,6 +232,7 @@ impl Explorer {
         }
         if self.fall_back_to_similar(&results) {
             self.search.results = None;
+            self.search.unfiltered = None;
             self.search.cursor = None;
             self.reset_search_pick();
             cx.notify();
@@ -255,14 +262,21 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.search.sort = arke_core::SearchSort::after_click(self.search.sort, column);
-        let Some(results) = self.search.results.as_mut() else {
+        let at = self.search.cursor.and_then(|ix| {
+            self.search
+                .results
+                .as_ref()
+                .and_then(|r| r.hits.get(ix).cloned())
+        });
+        let Some(mut results) = self
+            .search
+            .unfiltered
+            .take()
+            .or_else(|| self.search.results.take())
+        else {
             cx.notify();
             return;
         };
-        let at = self
-            .search
-            .cursor
-            .and_then(|ix| results.hits.get(ix).cloned());
         let relevance = self
             .search
             .relevance
@@ -275,6 +289,12 @@ impl Explorer {
             }
             None => results.hits = relevance,
         }
+        self.search.unfiltered = Some(results.clone());
+        let results = super::footer::filter_search_results(
+            results,
+            self.footer.show_folders,
+            self.footer.show_files,
+        );
         if let Some(hit) = at
             && let Some(ix) = results.hits.iter().position(|h| Arc::ptr_eq(h, &hit))
         {
@@ -286,6 +306,7 @@ impl Explorer {
         } else {
             self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
+        self.search.results = Some(results);
         self.pc_sorted(cx);
         cx.notify();
     }
@@ -335,7 +356,12 @@ impl Explorer {
         }
         self.search.gone.extend(removed.iter().cloned());
         self.pc_query.leave_out(removed);
-        if let Some(results) = self.search.results.take() {
+        if let Some(results) = self
+            .search
+            .unfiltered
+            .take()
+            .or_else(|| self.search.results.take())
+        {
             let results = self.without_gone(results);
             // The relevance order loses them too.
             if let Some(relevance) = self.search.relevance.take() {
@@ -346,14 +372,8 @@ impl Explorer {
                     .collect();
                 self.search.relevance = Some(Arc::new(kept));
             }
-            let len = results.hits.len();
-            self.search.cursor = self
-                .search
-                .cursor
-                .filter(|_| len > 0)
-                .map(|ix| ix.min(len.saturating_sub(1)));
-            self.search.results = Some(results);
-            self.sync_search_pick();
+            self.search.unfiltered = Some(results);
+            self.apply_search_category_filter();
         }
         cx.notify();
     }

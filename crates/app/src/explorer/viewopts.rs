@@ -128,6 +128,7 @@ impl Explorer {
         if !self.close_view_options(cx) {
             // One flyout at a time.
             self.close_sort_options(cx);
+            self.close_footer_view_menu(None, cx);
             self.view_options.open = true;
             self.view_options.closing = None;
             cx.notify();

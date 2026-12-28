@@ -61,6 +61,7 @@ mod filters;
 mod flow;
 mod fold;
 mod folder_view;
+mod footer;
 mod frame;
 mod fresh;
 mod get_access;
@@ -1248,6 +1249,8 @@ pub(crate) struct Explorer {
     pub(crate) view_options: viewopts::ViewOptions,
     /// The sort flyout (`sortopts.rs` keeps it).
     pub(crate) sort_options: sortopts::SortOptions,
+    /// Pane footer category visibility toggles and upward view-mode flyout (`footer.rs`).
+    pub(crate) footer: footer::PaneFooter,
     /// Details view tree: expanded folders and their listings (`explorer/tree.rs`).
     tree: tree::Tree,
     pub(crate) media: Entity<MediaStore>,
@@ -1719,6 +1722,7 @@ impl Explorer {
             list_flow: flow::FlowState::default(),
             view_options: viewopts::ViewOptions::new(),
             sort_options: sortopts::SortOptions::new(),
+            footer: footer::PaneFooter::new(cx),
             tree: tree::Tree::new(settings.read(cx).settings.details_tree),
             media,
             owner: Self::owner_from(window),

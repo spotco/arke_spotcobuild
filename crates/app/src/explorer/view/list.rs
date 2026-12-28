@@ -1310,7 +1310,7 @@ impl Explorer {
         Self::empty_state_with(icon, title, hint, None)
     }
 
-    fn empty_state_with(
+    pub(in crate::explorer) fn empty_state_with(
         icon: AnyElement,
         title: String,
         hint: Option<String>,
@@ -1834,6 +1834,18 @@ impl Explorer {
                         cx,
                     )
                 }
+                Some(r)
+                    if r.hits.is_empty()
+                        && !r.searching
+                        && self.category_filtering()
+                        && self
+                            .search
+                            .unfiltered
+                            .as_ref()
+                            .is_some_and(|u| !u.hits.is_empty()) =>
+                {
+                    Self::category_empty_state(cx)
+                }
                 Some(r) if r.hits.is_empty() && !r.searching => {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                 }
@@ -1866,6 +1878,13 @@ impl Explorer {
                 _ if self.show_loading => message(t!("info.loading").to_string().into()),
                 Some(_) if view_len == Some(0) && self.content_searching() => {
                     message(t!("list.searching_contents").to_string().into())
+                }
+                Some(_)
+                    if view_len == Some(0)
+                        && self.category_filtering()
+                        && self.base_view().is_some_and(|b| !b.is_empty()) =>
+                {
+                    Self::category_empty_state(cx)
                 }
                 Some(_) if view_len == Some(0) && self.is_filtering() => self.no_match_state(
                     t!("list.no_filter_match").into_owned(),

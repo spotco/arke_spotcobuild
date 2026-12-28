@@ -154,6 +154,8 @@ impl Explorer {
         }
         let (info, selection) = texts.unwrap_or_default();
         let corner = self.render_tag_corner(window, cx);
+        let controls = self.render_footer_controls(window, cx);
+        let has_trailing = corner.is_some() || controls.is_some();
         // A click on the count shows or hides the folder's size; the tooltip says so.
         let toggle = self.status_total_available().then(|| {
             (
@@ -174,10 +176,10 @@ impl Explorer {
                 .h(theme::s_24())
                 .flex()
                 .items_center()
-                .gap(theme::s_16())
+                .gap(theme::s_8())
                 // Where the Name column starts (the list's inset and the row's padding).
                 .pl(theme::list_inset() + super::layout::row_pad_l())
-                .pr(if corner.is_some() {
+                .pr(if has_trailing {
                     theme::s_8()
                 } else {
                     theme::s_16()
@@ -199,9 +201,12 @@ impl Explorer {
                         div()
                             .id("status-row-count")
                             .debug_selector(|| "status-row-info".to_owned())
-                            // The selection's details give way first: "8 items" is short, and
-                            // cut to "8 …" it says nothing.
-                            .flex_shrink_0()
+                            // When a selection is shown, keep the count whole and let the
+                            // selection truncate first; without a selection, let long info
+                            // strings (e.g. "5 items · 1 hidden") truncate before pushing the
+                            // trailing footer controls out of narrow panes.
+                            .when(selection.is_some(), gpui::Styled::flex_shrink_0)
+                            .when(selection.is_none(), gpui::Styled::min_w_0)
                             .truncate()
                             .when_some(toggle, |d, (on_click, hint)| {
                                 d.cursor_pointer()
@@ -212,7 +217,7 @@ impl Explorer {
                     )
                 })
                 .children(selection.map(|selection| {
-                    // In a narrow pane it is cut short, not the tags' corner pushed out.
+                    // In a narrow pane it is cut short, not the trailing controls pushed out.
                     div()
                         .min_w_0()
                         .flex()
@@ -243,7 +248,18 @@ impl Explorer {
                             )
                         })
                 }))
-                .children(corner)
+                .when(has_trailing, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_4())
+                            .children(corner)
+                            .children(controls),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -263,6 +279,7 @@ impl Explorer {
                 .h(theme::s_24())
                 .flex()
                 .items_center()
+                .justify_end()
                 .map(|d| {
                     if beside {
                         // Clear of the scrollbar, whose end can still be taken hold of.

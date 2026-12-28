@@ -753,7 +753,6 @@ impl Explorer {
                 .id("tag-corner")
                 .a11y_announce_each(said.0, || said.1)
                 .flex_none()
-                .ml_auto()
                 .flex()
                 .items_center()
                 .gap(theme::s_8())

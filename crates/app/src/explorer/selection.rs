@@ -645,8 +645,11 @@ impl Explorer {
     }
 
     /// Esc: clears the filter first, then the selection.
-    pub(super) fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.close_view_options(cx) || self.escape_sort_options(cx) || self.close_photo_jump(cx)
+    pub(super) fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_view_options(cx)
+            || self.close_footer_view_menu(Some(window), cx)
+            || self.escape_sort_options(cx)
+            || self.close_photo_jump(cx)
         {
             return;
         }

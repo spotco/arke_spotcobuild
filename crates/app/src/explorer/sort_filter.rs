@@ -337,18 +337,35 @@ impl Explorer {
 
     // ───────────────────────── Filter and search ─────────────────────────
 
-    /// The displayed list: filter results when there's a query, otherwise the whole folder.
-    pub(crate) fn view(&self) -> Option<Arc<Vec<Entry>>> {
+    /// Eligible entries before applying the pane footer's folder/file visibility toggles (#377):
+    /// text/facet filter results when a query is active, otherwise the folder (or Details tree).
+    pub(super) fn base_view(&self) -> Option<Arc<Vec<Entry>>> {
         let model = self.model.as_ref()?;
         if let Some(f) = self.shown_filter() {
             // Keep the previous result while the filter recomputes so the full list doesn't flash
             // back.
             return Some(Arc::clone(&f.entries));
         }
-        if let Some(tree) = self.tree_view() {
+        if self.footer.both_on()
+            && let Some(tree) = self.tree_view()
+        {
             return Some(tree);
         }
         Some(Arc::clone(&model.entries))
+    }
+
+    /// The displayed list: filter results when there's a query, otherwise the whole folder,
+    /// composed with the pane footer's folder/file visibility toggles (#377).
+    pub(crate) fn view(&self) -> Option<Arc<Vec<Entry>>> {
+        let model = self.model.as_ref()?;
+        let base = self.base_view()?;
+        if self.footer.both_on() {
+            return Some(base);
+        }
+        Some(
+            self.footer
+                .filter_cached(model.generation, model.version, &base),
+        )
     }
 
     /// No name and no filters to search for (blank, or `content:""` still being typed).
@@ -418,7 +435,7 @@ impl Explorer {
     /// the selection bar, the preview and every action (delete, cut, drag, ...) only ever see
     /// visible items. They don't come back when the filter is cleared.
     pub(super) fn drop_filtered_out(&mut self) {
-        if !self.is_filtering() {
+        if !self.is_filtering() && !self.category_filtering() {
             return;
         }
         if let Some(view) = self.view() {

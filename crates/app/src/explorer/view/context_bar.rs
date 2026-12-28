@@ -1134,7 +1134,7 @@ impl Explorer {
         // Once the list says "Loading", the old folder's counts would read as the new one's.
         if let Some(model) = self.model.as_ref().filter(|_| !self.show_loading) {
             let total = format_count(model.entries.len());
-            parts.push(if self.is_filtering() {
+            parts.push(if self.is_filtering() || self.category_filtering() {
                 let shown = self.view().map_or(0, |v| v.len());
                 t!("info.filtered", shown = format_count(shown), total = total).into_owned()
             } else {
