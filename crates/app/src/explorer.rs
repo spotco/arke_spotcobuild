@@ -1858,6 +1858,7 @@ impl Explorer {
     fn on_settings_changed(&mut self, settings: Entity<SettingsStore>, cx: &mut Context<Self>) {
         // Every pane of every window runs this at each change: what it needs is read from the
         // shared settings, which are not copied (only the names map, when it changed).
+        let was_status_chip = self.display.status_chip;
         let (bar, group, language, remember_views, defaults, show_hidden, hidden_rules) = {
             let settings = &settings.read(cx).settings;
             // Saved SFTP locations may sign in with a key file (settings load after startup).
@@ -1887,6 +1888,10 @@ impl Explorer {
                 (settings.hide_dotfiles, settings.show_protected),
             )
         };
+        if was_status_chip && !self.display.status_chip {
+            self.close_footer_view_menu(None, cx);
+            self.restore_categories(cx);
+        }
         if !crate::tags::on(cx) {
             self.stop_filling_tags();
         }

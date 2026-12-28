@@ -80,6 +80,7 @@ impl Explorer {
     }
 
     pub(super) fn start_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_footer_view_menu(None, cx);
         // Home is no folder: its box starts empty rather than with the folder under it.
         let text = self
             .display_path()

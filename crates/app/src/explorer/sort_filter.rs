@@ -661,6 +661,7 @@ impl Explorer {
     }
 
     pub(super) fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_footer_view_menu(None, cx);
         self.panel.dismissed = false;
         self.filter_input.update(cx, TextInput::select_all_text);
         let focus = self.filter_input.read(cx).focus_handle(cx);

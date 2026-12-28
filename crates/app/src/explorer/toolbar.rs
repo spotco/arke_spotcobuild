@@ -367,7 +367,10 @@ impl Explorer {
         }
         match event.keystroke.key.as_str() {
             "escape" => {
-                if !self.close_view_options(cx) && !self.escape_sort_options(cx) {
+                if !self.close_view_options(cx)
+                    && !self.escape_sort_options(cx)
+                    && !self.close_footer_view_menu(Some(window), cx)
+                {
                     window.focus(&self.list_focus, cx);
                 }
             }

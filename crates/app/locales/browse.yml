@@ -7407,7 +7407,7 @@ footer.hidden_hint:
   pl: "Przełącz Foldery lub Pliki w stopce, aby ponownie wyświetlić elementy"
   uk: "Увімкніть «Папки» або «Файли» унизу, щоб знову показати елементи"
   sk: "Prepnutím Priečinkov alebo Súborov v päte položky znova zobrazíte"
-  cs: "Přepnutím Složeк nebo Souborů v patičce položky znovu zobrazíte"
+  cs: "Přepnutím složek nebo souborů v patičce položky znovu zobrazíte"
 footer.show_all:
   en: "Show folders and files"
   zh-TW: "顯示資料夾與檔案"

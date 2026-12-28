@@ -429,6 +429,7 @@ impl Explorer {
             // Subfolders <-> this PC: old results can't stay.
             self.search.service.stop();
             self.search.root = None;
+            self.search.unfiltered = None;
             self.search.results = None;
             self.search.cursor = None;
             self.reset_search_pick();
@@ -789,7 +790,13 @@ impl Explorer {
         // Similar names (#396) only once asked for, or when none match as typed. Listed because
         // none did, they stay when a change brings one that does.
         let similar = self.similar_opened()
-            || (ask == Ask::Changed && self.search.results.as_ref().is_some_and(|r| r.similar > 0));
+            || (ask == Ask::Changed
+                && self
+                    .search
+                    .unfiltered
+                    .as_ref()
+                    .or(self.search.results.as_ref())
+                    .is_some_and(|r| r.similar > 0));
         let global = GlobalSearch::global(cx).filter(|_| !query.is_empty());
         let on = global.as_ref().is_some_and(|g| g.read(cx).enabled());
         let best = iq::BestBy::from(self.search.sort);
@@ -800,6 +807,7 @@ impl Explorer {
         let Some(search) = search else {
             // The index is being started again: what it found stays until it can be asked.
             if ask == Ask::Typed || !on {
+                self.search.unfiltered = None;
                 self.search.results = None;
                 self.search.cursor = None;
                 self.reset_search_pick();
@@ -899,7 +907,11 @@ impl Explorer {
         if self.pc_query.task.is_some() {
             return;
         }
-        let results = self.search.results.as_ref();
+        let results = self
+            .search
+            .unfiltered
+            .as_ref()
+            .or(self.search.results.as_ref());
         open.search.found(Listed {
             hits: results.map_or_default(|r| Arc::clone(&r.hits)),
             // Opened, or looked for as nothing matched as typed.
@@ -977,10 +989,12 @@ impl Explorer {
         let mut parts = Vec::new();
         if let Some(r) = &self.search.results {
             // The index returns only the top matches, so the total is unknown. Exact and similar
-            // matches are capped apart.
-            let exact = r.hits.len() - r.similar;
+            // matches are capped apart; check the unfiltered result so category hiding doesn't
+            // mask that hits were capped.
+            let raw = self.search.unfiltered.as_ref().unwrap_or(r);
+            let raw_exact = raw.hits.len().saturating_sub(raw.similar);
             parts.push(
-                if exact >= MAX_COMPUTER_HITS || r.similar >= MAX_COMPUTER_HITS {
+                if raw_exact >= MAX_COMPUTER_HITS || raw.similar >= MAX_COMPUTER_HITS {
                     t!("scope.top_hits", count = format_count(MAX_COMPUTER_HITS)).into_owned()
                 } else {
                     tn!("info.matched", r.hits.len()).into_owned()
@@ -992,8 +1006,9 @@ impl Explorer {
         }
         if self
             .search
-            .results
+            .unfiltered
             .as_ref()
+            .or(self.search.results.as_ref())
             .is_some_and(|r| !r.hits.is_empty())
             && index_incomplete(cx)
         {
@@ -1010,8 +1025,9 @@ impl Explorer {
             && index_incomplete(cx)
             && self
                 .search
-                .results
+                .unfiltered
                 .as_ref()
+                .or(self.search.results.as_ref())
                 .is_none_or(|r| r.hits.is_empty() && !r.searching)
     }
 

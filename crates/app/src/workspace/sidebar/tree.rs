@@ -508,19 +508,21 @@ impl Sidebar {
         let hover_tip: Option<SharedString> = if renaming.is_some() {
             None
         } else {
-            let path_text = arke_core::path::shown_text(path);
+            let mut lines = vec![arke_core::path::shown_text(path)];
             if let Some((free, total)) = space_tip {
-                let space_text = t!(
-                    "home.space",
-                    free = arke_core::format::format_size(free),
-                    total = arke_core::format::format_size(total)
+                lines.push(
+                    t!(
+                        "home.space",
+                        free = arke_core::format::format_size(free),
+                        total = arke_core::format::format_size(total)
+                    )
+                    .into_owned(),
                 );
-                Some(SharedString::from(format!("{path_text}\n{space_text}")))
-            } else if let Some(state_text) = state.as_deref() {
-                Some(SharedString::from(format!("{path_text}\n{state_text}")))
-            } else {
-                Some(SharedString::from(path_text))
             }
+            if let Some(state_text) = state.as_deref() {
+                lines.push(state_text.to_owned());
+            }
+            Some(SharedString::from(lines.join("\n")))
         };
         let key = tree_key(favorite, depth, path);
         if !here

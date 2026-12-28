@@ -349,6 +349,7 @@ impl Explorer {
 
             // So does Quick Look: left open, it would pop up again over the new folder.
             self.close_quick_look(cx);
+            self.close_footer_view_menu(None, cx);
         }
         self.probe_disc(&path, cx);
         self.watch_held_up(generation, path.clone(), cx);

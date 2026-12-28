@@ -1816,6 +1816,18 @@ impl Explorer {
         }
         if self.search.mode {
             match &self.search.results {
+                Some(r)
+                    if r.hits.is_empty()
+                        && !r.searching
+                        && self.category_filtering()
+                        && self
+                            .search
+                            .unfiltered
+                            .as_ref()
+                            .is_some_and(|u| !u.hits.is_empty()) =>
+                {
+                    Self::category_empty_state(cx)
+                }
                 Some(r) if self.shows_shelf() && r.hits.is_empty() && !r.searching => {
                     self.empty_shelf_state(cx)
                 }
@@ -1833,18 +1845,6 @@ impl Explorer {
                         Some(t!("list.search_failed_hint").into_owned()),
                         cx,
                     )
-                }
-                Some(r)
-                    if r.hits.is_empty()
-                        && !r.searching
-                        && self.category_filtering()
-                        && self
-                            .search
-                            .unfiltered
-                            .as_ref()
-                            .is_some_and(|u| !u.hits.is_empty()) =>
-                {
-                    Self::category_empty_state(cx)
                 }
                 Some(r) if r.hits.is_empty() && !r.searching => {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
@@ -1872,7 +1872,7 @@ impl Explorer {
         } else {
             let view_len = self.view().map(|v| v.len());
             let body = match &self.model {
-                _ if self.blank_disc.is_some() && view_len.unwrap_or(0) == 0 => {
+                _ if self.blank_disc.is_some() && self.base_view().is_none_or(|b| b.is_empty()) => {
                     Self::blank_disc_page(cx)
                 }
                 _ if self.show_loading => message(t!("info.loading").to_string().into()),

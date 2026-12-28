@@ -422,6 +422,7 @@ impl Explorer {
         if !self.close_sort_options(cx) {
             // One flyout at a time.
             self.close_view_options(cx);
+            self.close_footer_view_menu(None, cx);
             let options = &mut self.sort_options;
             options.open = true;
             options.closing = None;

@@ -450,6 +450,22 @@ impl Explorer {
 
     /// Takes the similar hits off the results on screen (closing them needs no search).
     fn drop_similar_hits(&mut self) {
+        if let Some(unfiltered) = self.search.unfiltered.as_mut() {
+            if unfiltered.similar == 0 {
+                return;
+            }
+            let exact = unfiltered.hits.len().saturating_sub(unfiltered.similar);
+            unfiltered.hits = Arc::new(unfiltered.hits[..exact].to_vec());
+            unfiltered.matched = u32::try_from(exact).unwrap_or(u32::MAX);
+            unfiltered.similar = 0;
+            // The relevance order has the exact ones first too.
+            if let Some(relevance) = self.search.relevance.take() {
+                let kept = relevance[..exact.min(relevance.len())].to_vec();
+                self.search.relevance = Some(Arc::new(kept));
+            }
+            self.apply_search_category_filter();
+            return;
+        }
         let Some(results) = self.search.results.as_mut() else {
             return;
         };

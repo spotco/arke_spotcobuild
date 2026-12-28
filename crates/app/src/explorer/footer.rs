@@ -149,11 +149,41 @@ impl ViewChoice {
     const fn starts_group(self) -> bool {
         matches!(self, Self::IconsSmall)
     }
+
+    /// Initial keyboard highlight index for `(mode, icon_size)`: matches the active preset, or
+    /// the nearest `Icons*` preset when Icons view uses an intermediate slider/zoom size.
+    fn initial_index(mode: ViewMode, icon_size: IconSize) -> usize {
+        if let Some(ix) = VIEW_CHOICES
+            .iter()
+            .position(|c| c.is_active(mode, icon_size))
+        {
+            return ix;
+        }
+        if matches!(mode, ViewMode::Icons) {
+            let presets = [
+                (Self::IconsSmall, IconSize::SMALL),
+                (Self::IconsMedium, IconSize::MEDIUM),
+                (Self::IconsLarge, IconSize::LARGE),
+                (Self::IconsExtraLarge, IconSize::EXTRA_LARGE),
+            ];
+            let nearest = presets
+                .into_iter()
+                .min_by(|(_, a), (_, b)| {
+                    (icon_size.fraction() - a.fraction())
+                        .abs()
+                        .total_cmp(&(icon_size.fraction() - b.fraction()).abs())
+                })
+                .map_or(Self::IconsLarge, |(choice, _)| choice);
+            return VIEW_CHOICES.iter().position(|&c| c == nearest).unwrap_or(0);
+        }
+        0
+    }
 }
 
 /// Cached result of filtering a base listing by `(show_folders, show_files)`.
 struct CategoryCache {
-    key: (Gen, u64, usize, usize, bool, bool),
+    list: super::groups::ListOf,
+    key: (Gen, u64, bool, bool),
     entries: Arc<Vec<Entry>>,
 }
 
@@ -172,8 +202,6 @@ pub(crate) struct PaneFooter {
     view_menu_focus: FocusHandle,
     view_menu_at: usize,
     view_menu_keyboard: bool,
-    controls_focus: FocusHandle,
-    controls_at: usize,
 }
 
 impl PaneFooter {
@@ -187,8 +215,6 @@ impl PaneFooter {
             view_menu_focus: cx.focus_handle(),
             view_menu_at: 0,
             view_menu_keyboard: false,
-            controls_focus: cx.focus_handle(),
-            controls_at: 0,
         }
     }
 
@@ -219,15 +245,13 @@ impl PaneFooter {
         if self.both_on() {
             return Arc::clone(base);
         }
-        let key = (
-            generation,
-            version,
-            Arc::as_ptr(base) as usize,
-            base.len(),
-            self.show_folders,
-            self.show_files,
-        );
-        if let Some(cached) = self.cache.borrow().as_ref().filter(|c| c.key == key) {
+        let key = (generation, version, self.show_folders, self.show_files);
+        if let Some(cached) = self
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|c| c.key == key && c.list.is(base))
+        {
             return Arc::clone(&cached.entries);
         }
         let entries: Vec<Entry> = base
@@ -237,6 +261,7 @@ impl PaneFooter {
             .collect();
         let entries = Arc::new(entries);
         *self.cache.borrow_mut() = Some(CategoryCache {
+            list: super::groups::ListOf::new(base),
             key,
             entries: Arc::clone(&entries),
         });
@@ -264,10 +289,17 @@ pub(super) fn filter_search_results(
     let split = results.hits.len().saturating_sub(results.similar);
     results.similar = results.hits[split..].iter().filter(|h| keep(h)).count();
     let kept: Vec<_> = results.hits.iter().filter(|h| keep(h)).cloned().collect();
-    let dropped = results.hits.len() - kept.len();
-    results.matched = results
-        .matched
-        .saturating_sub(u32::try_from(dropped).unwrap_or(u32::MAX));
+    let total = results.hits.len();
+    let dropped = total - kept.len();
+    if kept.is_empty() {
+        results.matched = 0;
+    } else if (results.matched as usize) <= total {
+        results.matched = results
+            .matched
+            .saturating_sub(u32::try_from(dropped).unwrap_or(u32::MAX));
+    } else {
+        results.matched = u32::try_from(kept.len()).unwrap_or(u32::MAX);
+    }
     results.hits = Arc::new(kept);
     results
 }
@@ -301,9 +333,6 @@ impl Explorer {
     /// Eligible `(folder_count, file_count)` in the current listing *before* applying the footer
     /// folder/file toggles. Reuses already-loaded listing or search data with zero extra I/O.
     pub(crate) fn category_counts(&self) -> Option<(usize, usize)> {
-        if self.failed.is_some() || self.show_loading {
-            return None;
-        }
         if self.search.mode {
             let results = self
                 .search
@@ -316,6 +345,9 @@ impl Explorer {
                 .filter(|h| h.entry.is_dir_like())
                 .count();
             return Some((folders, results.hits.len() - folders));
+        }
+        if self.failed.is_some() || self.show_loading {
+            return None;
         }
         let entries = self.base_view()?;
         let folders = entries.iter().filter(|e| e.is_dir_like()).count();
@@ -400,9 +432,6 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if self.close_footer_view_menu(Some(window), cx) {
-            if by_key {
-                window.focus(&self.footer.controls_focus, cx);
-            }
             return;
         }
         self.close_view_options(cx);
@@ -410,10 +439,7 @@ impl Explorer {
         self.footer.view_menu_open = true;
         self.footer.view_menu_closing = None;
         self.footer.view_menu_keyboard = by_key;
-        self.footer.view_menu_at = VIEW_CHOICES
-            .iter()
-            .position(|c| c.is_active(self.view_mode, self.icons.size))
-            .unwrap_or(0);
+        self.footer.view_menu_at = ViewChoice::initial_index(self.view_mode, self.icons.size);
         if by_key {
             window.focus(&self.footer.view_menu_focus, cx);
         }
@@ -428,7 +454,6 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let return_focus = self.footer.view_menu_keyboard;
         self.close_footer_view_menu(Some(window), cx);
         match choice {
             ViewChoice::Details => self.view_details(&ViewDetails, window, cx),
@@ -441,9 +466,6 @@ impl Explorer {
             ViewChoice::IconsExtraLarge => {
                 self.view_icons_xl(&ViewIconsExtraLarge, window, cx);
             }
-        }
-        if return_focus {
-            window.focus(&self.footer.controls_focus, cx);
         }
     }
 
@@ -464,7 +486,6 @@ impl Explorer {
         match event.keystroke.key.as_str() {
             "escape" => {
                 self.close_footer_view_menu(Some(window), cx);
-                window.focus(&self.footer.controls_focus, cx);
                 cx.stop_propagation();
             }
             "up" => {
@@ -511,55 +532,6 @@ impl Explorer {
         }
     }
 
-    /// Keyboard navigation across the 3 footer controls (Folders, Files, View mode).
-    fn footer_controls_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.modifiers.modified() {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "left" => {
-                self.footer.controls_at = self.footer.controls_at.saturating_sub(1);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "right" => {
-                self.footer.controls_at = (self.footer.controls_at + 1).min(2);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "home" => {
-                self.footer.controls_at = 0;
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "end" => {
-                self.footer.controls_at = 2;
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "enter" | "space" => {
-                match self.footer.controls_at {
-                    0 => self.toggle_show_folders(cx),
-                    1 => self.toggle_show_files(cx),
-                    _ => self.toggle_footer_view_menu(true, window, cx),
-                }
-                cx.stop_propagation();
-            }
-            "escape" => {
-                if !self.close_footer_view_menu(Some(window), cx) {
-                    window.focus(&self.list_focus, cx);
-                }
-                cx.stop_propagation();
-            }
-            _ => {}
-        }
-    }
-
     /// Empty state shown when items exist in the listing (or search results) but are hidden by the
     /// footer folder/file toggles. Keeps controls accessible and clearly distinguishes filtering
     /// from an actually empty folder.
@@ -590,14 +562,20 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.failed.is_some() {
+        let blank_disc = !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty());
+        if (!self.search.mode && self.failed.is_some()) || blank_disc {
             return None;
         }
         let counts = self.category_counts();
-        let focused = self.footer.controls_focus.is_focused(window);
-        let ring = focused && window.last_input_was_keyboard();
         let compact =
             self.measured.paper_width > px(0.) && self.measured.paper_width < compact_trigger_w();
+        let view_trigger =
+            (!self.search.mode).then(|| self.render_view_trigger(compact, window, cx));
+        if counts.is_none() && view_trigger.is_none() {
+            return None;
+        }
 
         let folders_item = counts.map(|(folders, _)| {
             let active = self.footer.show_folders;
@@ -615,7 +593,6 @@ impl Explorer {
                 count_text,
                 active,
                 tip,
-                (focused && self.footer.controls_at == 0, ring),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_folders(cx)),
                 move |_, cx| {
                     let _ = weak.update(cx, Self::toggle_show_folders);
@@ -639,7 +616,6 @@ impl Explorer {
                 count_text,
                 active,
                 tip,
-                (focused && self.footer.controls_at == 1, ring),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_files(cx)),
                 move |_, cx| {
                     let _ = weak.update(cx, Self::toggle_show_files);
@@ -647,30 +623,17 @@ impl Explorer {
             )
         });
 
-        let view_trigger = self.render_view_trigger(
-            compact,
-            (focused && self.footer.controls_at == 2, ring),
-            window,
-            cx,
-        );
-
         Some(
             div()
                 .id("pane-footer-controls")
                 .debug_selector(|| "pane-footer-controls".to_owned())
-                // Track focus only while the footer controls hold the keyboard so mouse clicks
-                // leave focus in the file list (same invariant as `toolbar.rs`).
-                .when(focused, |d| {
-                    d.track_focus(&self.footer.controls_focus)
-                        .on_key_down(cx.listener(Self::footer_controls_key))
-                })
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
                 .children(folders_item)
                 .children(files_item)
-                .child(view_trigger)
+                .children(view_trigger)
                 .into_any_element(),
         )
     }
@@ -681,7 +644,6 @@ impl Explorer {
         count: String,
         active: bool,
         tip: String,
-        (claim, ring): (bool, bool),
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
@@ -697,10 +659,6 @@ impl Explorer {
             .a11y(gpui::Role::Button, label)
             .aria_toggled(crate::a11y::toggled(active))
             .a11y_on_click(on_a11y_click)
-            .when(
-                claim,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
             .h(theme::s_20())
             .px(theme::s_4())
             .flex_none()
@@ -721,7 +679,6 @@ impl Explorer {
                     .opacity(0.6)
                     .hover(|s| s.bg(theme::wash()).opacity(1.))
             })
-            .when(claim && ring, |d| d.shadow(theme::focus_ring()))
             .tooltip(crate::workspace::tooltip(tip))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(on_click)
@@ -743,7 +700,6 @@ impl Explorer {
     fn render_view_trigger(
         &self,
         compact: bool,
-        (claim, ring): (bool, bool),
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -771,10 +727,6 @@ impl Explorer {
             .a11y_open_close(open, cx.entity().downgrade(), |this, window, cx| {
                 this.toggle_footer_view_menu(true, window, cx);
             })
-            .when(
-                claim,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
             .h(theme::s_20())
             .px(theme::s_4())
             .flex_none()
@@ -792,7 +744,6 @@ impl Explorer {
                     .text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
             })
-            .when(claim && ring, |d| d.shadow(theme::focus_ring()))
             .when(!open, |d| d.tooltip(crate::workspace::tooltip(tip)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -885,6 +836,7 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let open = self.footer.view_menu_open;
         let mode = self.view_mode;
         let icon_size = self.icons.size;
         let kb = self.footer.view_menu_keyboard;
@@ -909,18 +861,20 @@ impl Explorer {
                     .marks(true)
                     .checked(active)
                     .bold(active)
-                    .highlighted(kb && at == ix)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .highlighted(open && kb && at == ix);
+                if open {
+                    row = row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.pick_footer_view_choice(choice, window, cx);
                     }));
+                }
                 if let Some(shortcut) = choice.shortcut(cx) {
                     row = row.shortcut(shortcut);
                 }
                 let row_el = row
                     .into_div()
                     .when(
-                        kb && at == ix,
+                        open && kb && at == ix,
                         gpui::StatefulInteractiveElement::a11y_focus_override,
                     )
                     .into_any_element();
@@ -932,11 +886,11 @@ impl Explorer {
             .role(gpui::Role::Menu)
             .aria_label(t!("view.layout"))
             // Only track focus when opened from the keyboard; mouse opens leave focus in the list.
-            .when(self.footer.view_menu_open && menu_focused, |d| {
+            .when(open && menu_focused, |d| {
                 d.track_focus(&self.footer.view_menu_focus)
                     .on_key_down(cx.listener(Self::footer_view_menu_key))
             })
-            .occlude()
+            .when(open, gpui::InteractiveElement::occlude)
             .w(flyout_w())
             .flex()
             .flex_col()
@@ -948,5 +902,73 @@ impl Explorer {
             .text_size(theme::fs_14())
             .text_color(theme::text())
             .children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use arke_core::{Entry, EntryKind, SearchHit, SearchResults};
+
+    use super::*;
+
+    fn hit(rel: &str, is_dir: bool) -> Arc<SearchHit> {
+        let kind = if is_dir {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        let name = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
+        Arc::new(SearchHit {
+            rel: Arc::from(rel),
+            entry: Entry::new(name, kind, 1, None, 0),
+            snippet: None,
+        })
+    }
+
+    /// Regression (Nit #15): when `results.matched > results.hits.len()` (capped hits) and
+    /// category filtering drops all visible hits, `matched` must drop to 0 instead of remaining at
+    /// `matched - hits.len()`.
+    #[test]
+    fn filter_search_results_handles_capped_matched_count() {
+        let raw = SearchResults {
+            generation: 1,
+            root: PathBuf::from("."),
+            hits: Arc::new(vec![hit("dir_a", true), hit("dir_b", true)]),
+            matched: 20_000,
+            similar: 0,
+            scanned: 20_000,
+            errors: 0,
+            searching: false,
+            contents: false,
+            read: 0,
+            truncated: false,
+        };
+        let filtered = filter_search_results(raw, false, true);
+        assert!(filtered.hits.is_empty());
+        assert_eq!(filtered.matched, 0);
+    }
+
+    /// Regression (Major #7): `CategoryCache` holds a weak `ListOf` reference so replacing an
+    /// `Arc<Vec<Entry>>` (even if the allocator reuses the same address) never serves stale items.
+    #[test]
+    fn category_cache_distinguishes_replaced_arc_at_same_generation_and_version() {
+        let cache = CategoryCache {
+            list: super::super::groups::ListOf::new(&Arc::new(vec![Entry::new(
+                "old.txt",
+                EntryKind::File,
+                1,
+                None,
+                0,
+            )])),
+            key: (1, 1, false, true),
+            entries: Arc::new(vec![Entry::new("old.txt", EntryKind::File, 1, None, 0)]),
+        };
+        // The original Arc was dropped, so its weak `ListOf` must never match a newly allocated
+        // Arc even with the same generation, version, and length.
+        let fresh = Arc::new(vec![Entry::new("new.txt", EntryKind::File, 1, None, 0)]);
+        assert!(!cache.list.is(&fresh));
     }
 }

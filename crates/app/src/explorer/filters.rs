@@ -895,7 +895,20 @@ impl Explorer {
 
     /// The extra row of the folder's filtered list, with the item it comes before.
     pub(super) fn filter_similar_row(&self) -> Option<(usize, SimilarRow)> {
-        self.shown_filter()?.similar_row()
+        let f = self.shown_filter()?;
+        if self.footer.both_on() {
+            return f.similar_row();
+        }
+        let split = f.entries.len().saturating_sub(f.similar);
+        let exact = f.entries[..split]
+            .iter()
+            .filter(|e| self.footer.allows(e.is_dir_like()))
+            .count();
+        let similar = f.entries[split..]
+            .iter()
+            .filter(|e| self.footer.allows(e.is_dir_like()))
+            .count();
+        SimilarRow::of(exact + similar, similar, f.key.4, || f.possible)
     }
 
     /// Starts reading this folder's files for `query`'s content text; matches stream into the

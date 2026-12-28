@@ -1860,7 +1860,10 @@ fn crumb_piece(
     let spring_bar = place.spring_bar(cx);
     let tip = shown_text(&target);
     div()
-        .id(("crumb", i))
+        .id(gpui::SharedString::from(format!(
+            "crumb-{i}:{}",
+            target.display()
+        )))
         .a11y_lazy(gpui::Role::Link, || label.clone())
         .relative()
         .px(crumb_pad_x())

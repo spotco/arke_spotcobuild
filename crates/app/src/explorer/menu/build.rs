@@ -234,6 +234,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_footer_view_menu(None, cx);
         self.cancel_early_menu();
         self.context_menu.pane_menu_closed_serial = None;
         self.context_menu.pane_menu_suppress_click = false;
@@ -430,6 +431,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_footer_view_menu(None, cx);
         let targets = self.menu_targets();
         // Beside its items the shelf's list has no folder to offer anything for.
         if targets.is_empty() && self.shows_shelf() {

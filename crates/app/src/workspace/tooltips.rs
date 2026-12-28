@@ -172,7 +172,7 @@ pub(crate) fn tooltip_text(text: &SharedString) -> AnyElement {
 /// Tooltips lay out at minimum size (`max_w` has no effect), so a card with a line this long gets
 /// an explicit width to wrap in.
 pub(crate) fn wraps_in_tooltip(line: &str) -> bool {
-    line.chars().count() > 48
+    line.lines().any(|l| l.chars().count() > 48)
 }
 
 /// The tooltip bubble itself; `long` as [`wraps_in_tooltip`] says of its longest line. It fades in

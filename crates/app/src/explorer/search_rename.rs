@@ -103,7 +103,13 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.level_pick_follow(renames);
-        let Some(results) = self.search.results.as_ref().filter(|_| self.search.mode) else {
+        let Some(results) = self
+            .search
+            .unfiltered
+            .as_ref()
+            .or(self.search.results.as_ref())
+            .filter(|_| self.search.mode)
+        else {
             return;
         };
         let root = results.root.clone();
@@ -161,6 +167,9 @@ impl Explorer {
                 .map(|hit| Arc::clone(now.get(&hit.rel).unwrap_or(hit)));
             Arc::new(hits.collect::<Vec<_>>())
         };
+        if let Some(unfiltered) = self.search.unfiltered.as_mut() {
+            unfiltered.hits = hits_now(&unfiltered.hits);
+        }
         if let Some(results) = self.search.results.as_mut() {
             results.hits = hits_now(&results.hits);
         }

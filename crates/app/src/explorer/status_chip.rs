@@ -42,9 +42,10 @@ impl Explorer {
     /// "1 selected · 12 B". `None` where no list is shown for it to count (a folder that failed to
     /// open, an empty disc).
     fn status_texts(&self, cx: &App) -> Option<(String, Option<String>)> {
-        let blank_disc =
-            self.blank_disc.is_some() && self.view().is_none_or(|entries| entries.is_empty());
-        if self.failed.is_some() || blank_disc {
+        let blank_disc = !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty());
+        if (!self.search.mode && self.failed.is_some()) || blank_disc {
             return None;
         }
         // The folder's size follows the count once it was asked for (`status_total.rs`).
@@ -149,7 +150,7 @@ impl Explorer {
                     .into_any_element(),
             );
         }
-        if self.failed.is_some() {
+        if !self.search.mode && self.failed.is_some() {
             return None;
         }
         let (info, selection) = texts.unwrap_or_default();
@@ -196,63 +197,71 @@ impl Explorer {
                         window.prevent_default();
                     }),
                 )
-                .when(!info.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id("status-row-count")
-                            .debug_selector(|| "status-row-info".to_owned())
-                            // When a selection is shown, keep the count whole and let the
-                            // selection truncate first; without a selection, let long info
-                            // strings (e.g. "5 items · 1 hidden") truncate before pushing the
-                            // trailing footer controls out of narrow panes.
-                            .when(selection.is_some(), gpui::Styled::flex_shrink_0)
-                            .when(selection.is_none(), gpui::Styled::min_w_0)
-                            .truncate()
-                            .when_some(toggle, |d, (on_click, hint)| {
-                                d.cursor_pointer()
-                                    .on_click(on_click)
-                                    .tooltip(crate::workspace::tooltip(hint))
-                            })
-                            .child(info),
-                    )
-                })
-                .children(selection.map(|selection| {
-                    // In a narrow pane it is cut short, not the trailing controls pushed out.
+                .child(
                     div()
+                        .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .gap(theme::s_8())
-                        .child(
-                            div()
-                                .debug_selector(|| "status-row-selection".to_owned())
-                                .min_w_0()
-                                .truncate()
-                                .child(selection),
-                        )
-                        // Selected folders with no size: worked out on a click (#991).
-                        .when(self.offers_selected_sizes(), |d| {
+                        .when(!info.is_empty(), |d| {
                             d.child(
                                 div()
-                                    .id("status-row-calculate")
-                                    .debug_selector(|| "status-row-calculate".to_owned())
-                                    .a11y(gpui::Role::Button, t!("sel.calculate_size"))
-                                    .cursor_pointer()
-                                    .text_color(theme::text_muted())
-                                    .underline()
-                                    .hover(|s| s.text_color(theme::text()))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.calculate_selected_sizes(cx);
-                                    }))
-                                    .child(t!("sel.calculate_size")),
+                                    .id("status-row-count")
+                                    .debug_selector(|| "status-row-info".to_owned())
+                                    // When a selection is shown, keep the count whole and let the
+                                    // selection truncate first; without a selection, let long info
+                                    // strings (e.g. "5 items · 1 hidden") truncate cleanly.
+                                    .when(selection.is_some(), gpui::Styled::flex_shrink_0)
+                                    .when(selection.is_none(), gpui::Styled::min_w_0)
+                                    .truncate()
+                                    .when_some(toggle, |d, (on_click, hint)| {
+                                        d.cursor_pointer()
+                                            .on_click(on_click)
+                                            .tooltip(crate::workspace::tooltip(hint))
+                                    })
+                                    .child(info),
                             )
                         })
-                }))
+                        .children(selection.map(|selection| {
+                            // In a narrow pane it is cut short, not the trailing controls pushed
+                            // out.
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(theme::s_8())
+                                .child(
+                                    div()
+                                        .debug_selector(|| "status-row-selection".to_owned())
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(selection),
+                                )
+                                // Selected folders with no size: worked out on a click (#991).
+                                .when(self.offers_selected_sizes(), |d| {
+                                    d.child(
+                                        div()
+                                            .id("status-row-calculate")
+                                            .debug_selector(|| "status-row-calculate".to_owned())
+                                            .a11y(gpui::Role::Button, t!("sel.calculate_size"))
+                                            .cursor_pointer()
+                                            .text_color(theme::text_muted())
+                                            .underline()
+                                            .hover(|s| s.text_color(theme::text()))
+                                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.calculate_selected_sizes(cx);
+                                            }))
+                                            .child(t!("sel.calculate_size")),
+                                    )
+                                })
+                        })),
+                )
                 .when(has_trailing, |d| {
                     d.child(
                         div()
                             .flex_none()
-                            .ml_auto()
                             .flex()
                             .items_center()
                             .gap(theme::s_4())

@@ -367,20 +367,28 @@ impl Explorer {
     /// still there. Returns whether anything is shown otherwise than before.
     pub(super) fn show_search_results(&mut self, results: SearchResults, why: Fresh) -> bool {
         let mut results = self.with_renamed(self.without_gone(results));
-        // The hits shown until now, when these are the same query's.
-        let before = self
+        // Compare against unfiltered hits (when available) so hidden categories don't break
+        // `keep_same_hits` / `already_lists`, while cursor & scroll tracking follow visible hits.
+        let before_unfiltered = self
             .search
-            .results
+            .unfiltered
             .as_ref()
+            .or(self.search.results.as_ref())
             .filter(|_| why == Fresh::Changed)
             .map(|shown| Arc::clone(&shown.hits));
-        if let Some(shown) = &before {
+        if let Some(shown) = &before_unfiltered {
             keep_same_hits(shown, &mut results);
             if self.already_lists(&results) {
                 return false;
             }
         }
-        let top = before.as_ref().and_then(|_| self.search_top());
+        let before_visible = self
+            .search
+            .results
+            .as_ref()
+            .filter(|_| why == Fresh::Changed)
+            .map(|shown| Arc::clone(&shown.hits));
+        let top = before_visible.as_ref().and_then(|_| self.search_top());
         let results = self.arrange_results(results);
         self.search.unfiltered = Some(results.clone());
         let results = super::footer::filter_search_results(
@@ -389,7 +397,7 @@ impl Explorer {
             self.footer.show_files,
         );
         let len = results.hits.len();
-        let moves = before.map(|shown| Moves::new(&shown, &results.hits));
+        let moves = before_visible.map(|shown| Moves::new(&shown, &results.hits));
         self.search.cursor = match (self.search.cursor, &moves) {
             _ if len == 0 => None,
             // On its hit, or on the one now in its place.
@@ -417,15 +425,19 @@ impl Explorer {
     /// Whether `results`, in relevance order and with the hits shown now in place of their equals
     /// ([`keep_same_hits`]), are what is listed.
     fn already_lists(&self, results: &SearchResults) -> bool {
-        self.search.results.as_ref().is_some_and(|shown| {
-            let hits = self.search.relevance.as_ref().unwrap_or(&shown.hits);
-            shown.similar == results.similar
-                && hits.len() == results.hits.len()
-                && hits
-                    .iter()
-                    .zip(results.hits.iter())
-                    .all(|(a, b)| Arc::ptr_eq(a, b))
-        })
+        self.search
+            .unfiltered
+            .as_ref()
+            .or(self.search.results.as_ref())
+            .is_some_and(|shown| {
+                let hits = self.search.relevance.as_ref().unwrap_or(&shown.hits);
+                shown.similar == results.similar
+                    && hits.len() == results.hits.len()
+                    && hits
+                        .iter()
+                        .zip(results.hits.iter())
+                        .all(|(a, b)| Arc::ptr_eq(a, b))
+            })
     }
 
     /// What a press left for its release goes on to its hit's new place.

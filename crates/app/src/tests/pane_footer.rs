@@ -6,13 +6,23 @@
 //! composition with text filtering, hidden-item visibility, sorting, and search results,
 //! per-pane isolation in split view, and the upward view-mode flyout.
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, px, size};
+use gpui::{Bounds, Focusable as _, Modifiers, MouseButton, Pixels, px, size};
 
 use super::*;
-use crate::explorer::{IconSize, ViewMode};
+use crate::explorer::scope::Scope;
+use crate::explorer::{IconSize, ViewDetails, ViewIcons, ViewMode};
+use crate::global_search::{GlobalSearch, Roots};
+use crate::settings::{SettingsStore, SidebarSection};
+use crate::shelf::ShelfStore;
 
+#[cfg(windows)]
 const DIR: &str = r"C:\footer";
+#[cfg(not(windows))]
+const DIR: &str = "/footer";
+#[cfg(windows)]
 const OTHER: &str = r"C:\other_footer";
+#[cfg(not(windows))]
+const OTHER: &str = "/other_footer";
 
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -394,5 +404,548 @@ fn toggles_compose_with_search_results(cx: &mut TestAppContext) {
             .as_ref()
             .map_or(0, |r| r.hits.len())),
         4
+    );
+}
+
+/// Regression (Critical #1): text filter with similar results + category toggle OFF in Icons view
+/// and grouped Details view must never slice out of bounds or panic.
+#[gpui::test]
+fn text_filter_with_similar_row_and_category_toggle_does_not_panic(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            dir("validrive_dir"),
+            file("validrive_exact.txt", 10),
+            file("vacation_list_drive.txt", 10),
+            file("valid_drive_notes.md", 20),
+        ],
+    );
+    fs.insert_dir(Path::new(DIR).join("validrive_dir"), vec![]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // Icons view with text filter ("validrive" -> 2 exact items + closed similar row), then hide
+    // folders so visible view shrinks to 1 while unfiltered filter result still has 2 entries.
+    cx.dispatch_action(ViewIcons);
+    settle(cx);
+    cx.dispatch_action(FocusFilter);
+    cx.run_until_parked();
+    cx.simulate_input("validrive");
+    wait_until(cx, &view, "filter applied", |v| {
+        v.view().is_some_and(|e| e.len() == 2)
+    });
+    settle(cx);
+
+    click_sel(cx, "footer-toggle-folders");
+    assert_eq!(visible_names(cx, &view), ["validrive_exact.txt"]);
+    view.read_with(cx, |v, _| {
+        let len = v.view().map_or(0, |e| e.len());
+        assert_eq!(v.similar_row().map(|(at, _)| at), Some(1));
+        assert!(1 <= len);
+    });
+
+    // Open similar results (1 exact file + 2 similar files visible), still in Icons view.
+    view.update(cx, Explorer::toggle_similar);
+    settle(cx);
+    assert_eq!(visible_names(cx, &view).len(), 3);
+
+    // Also exercise grouped Details view with folders hidden and exact + similar items present.
+    cx.dispatch_action(ViewDetails);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = true, cx));
+    });
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        let len = v.view().map_or(0, |e| e.len());
+        if let Some((at, _)) = v.similar_row() {
+            assert!(at <= len, "grouped similar row index {at} exceeds {len}");
+        }
+    });
+}
+
+/// Regression (Critical #2): enabling footer category filtering must disable Details Tree mode
+/// so `tree_active()` / `tree_flat()` never desync from `view()`.
+#[gpui::test]
+fn details_tree_disables_while_category_filter_is_active(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.details_tree = true, cx));
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.tree_active()));
+
+    // Expand `alpha_dir` via right arrow on row 0 so the tree is actively flattening children.
+    let row0 = bounds(cx, "row-0").center();
+    cx.simulate_click(row0, Modifiers::none());
+    cx.simulate_keystrokes("right");
+    wait_until(cx, &view, "tree expanded", |v| {
+        v.tree_expanding() && v.view().is_some_and(|e| e.len() == 6)
+    });
+    settle(cx);
+
+    // Hiding files disables tree mode cleanly instead of desyncing `tree_flat()` from `view()`.
+    click_sel(cx, "footer-toggle-files");
+    view.read_with(cx, |v, _| {
+        assert!(
+            !v.tree_active(),
+            "tree_active must be false while category filtering"
+        );
+        assert!(!v.tree_expanding());
+    });
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "beta_dir"]);
+
+    // Restoring categories brings Details Tree back.
+    click_sel(cx, "footer-toggle-files");
+    assert!(view.read_with(cx, |v, _| v.tree_active()));
+}
+
+/// Regression (Critical #3): `search.unfiltered` must stay in sync when closing Similar results,
+/// switching search scopes, and renaming hits while a category filter is active.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn search_unfiltered_stays_in_sync_across_similar_close_scope_switch_and_rename(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            dir("validrive_dir"),
+            file("validrive.txt", 10),
+            file("valid_drive_notes.md", 20),
+        ],
+    );
+    fs.insert_dir(Path::new(DIR).join("validrive_dir"), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    *shell.disk.lock() = Some(Arc::clone(&fs));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    // 3a: Open similar results, hide folders, close similar results, then restore folders:
+    // the dropped similar hit must NOT come back from stale `search.unfiltered`.
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("validrive");
+    wait_until(cx, &view, "exact hits", |v| final_hits(v).len() == 2);
+    view.update(cx, Explorer::toggle_similar);
+    wait_until(cx, &view, "with similar", |v| final_hits(v).len() == 3);
+    settle(cx);
+
+    click_sel(cx, "footer-toggle-folders");
+    assert_eq!(view.read_with(cx, |v, _| final_hits(v).len()), 2);
+
+    view.update(cx, Explorer::toggle_similar);
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| final_hits(v).len()),
+        1,
+        "similar hit dropped while folders hidden"
+    );
+
+    click_sel(cx, "footer-toggle-folders");
+    assert_eq!(
+        view.read_with(cx, |v, _| final_hits(v).len()),
+        2,
+        "restoring folders must not resurrect dropped similar hit"
+    );
+
+    // 3c: Hide folders, rename `validrive.txt` -> `kept_name.txt`, then restore folders:
+    // `search.unfiltered` must carry the renamed hit rather than reverting to `validrive.txt`.
+    click_sel(cx, "footer-toggle-folders");
+    let row0 = bounds(cx, "row-0").center();
+    cx.simulate_click(row0, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f2 ctrl-a");
+    cx.simulate_input("kept_name.txt");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "renamed hit", |v| {
+        final_hits(v).iter().any(|h| h.ends_with("kept_name.txt"))
+    });
+    settle(cx);
+
+    click_sel(cx, "footer-toggle-folders");
+    let restored = view.read_with(cx, |v, _| final_hits(v));
+    assert!(
+        restored.iter().any(|h| h.ends_with("kept_name.txt")),
+        "restoring categories kept renamed hit: {restored:?}"
+    );
+    assert!(
+        !restored.iter().any(|h| h.ends_with("validrive.txt")),
+        "old pre-rename hit must not reappear: {restored:?}"
+    );
+
+    // 3b: Switching to Computer scope when global search is unavailable must clear
+    // `search.unfiltered` so stale subfolder counts do not linger.
+    view.update(cx, |v, cx| v.set_scope(Scope::Computer, cx));
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.category_counts()),
+        None,
+        "scope switch cleared stale unfiltered counts"
+    );
+}
+
+/// Regression (Major #4): opening the footer view-mode flyout via accessibility / keyboard and
+/// dismissing with Escape (or picking a view) must return focus to the file list rather than
+/// stranding focus on an unreachable handle.
+#[gpui::test]
+fn keyboard_footer_view_menu_returns_focus_to_list(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    screen::connect(cx);
+
+    let tip = t!("footer.view_mode_tip", mode = t!("menu.view_details")).into_owned();
+    screen::expand(cx, &tip);
+    settle(cx);
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-view-menu").is_none());
+    let list_focused = cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window));
+    assert!(list_focused, "Escape returns focus to the file list");
+
+    // Open again via a11y, move down to List, press Enter -> applies List and focuses file list.
+    screen::expand(cx, &tip);
+    settle(cx);
+    cx.simulate_keystrokes("down enter");
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.view_mode), ViewMode::List);
+    let list_focused = cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window));
+    assert!(
+        list_focused,
+        "picking a view returns focus to the file list"
+    );
+}
+
+/// Regression (Major #5): competing overlays, inputs, and navigation dismiss an open footer
+/// view-mode flyout so its scrim never stays up over another modal or text box.
+#[gpui::test]
+fn footer_view_menu_dismisses_on_inputs_navigation_and_menus(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+
+    // Path bar edit (Ctrl+L) closes flyout.
+    click_sel(cx, "footer-view-mode");
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+    cx.dispatch_action(FocusPathBar);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "FocusPathBar closes footer flyout"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // Search/filter box focus (Ctrl+F) closes flyout.
+    click_sel(cx, "footer-view-mode");
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+    cx.dispatch_action(FocusFilter);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "FocusFilter closes footer flyout"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // Navigation closes flyout.
+    click_sel(cx, "footer-view-mode");
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "navigated", loaded(OTHER));
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "navigation closes footer flyout"
+    );
+
+    // Opening pane menu closes flyout.
+    click_sel(cx, "footer-view-mode");
+    assert!(cx.debug_bounds("footer-view-menu").is_some());
+    view.update_in(cx, |v, window, cx| {
+        v.open_pane_menu(gpui::point(px(200.), px(60.)), window, cx);
+    });
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "pane menu closes footer flyout"
+    );
+}
+
+/// Regression (Major #6): hiding all items in a Shelf tab via footer toggles shows the category
+/// filtered empty state with restore button, not "Shelf is empty".
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn shelf_with_items_hidden_by_footer_shows_category_empty_state(cx: &mut TestAppContext) {
+    let (ws, _view, _fs, cx) = open_mixed(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    for section in [
+                        SidebarSection::Favorites,
+                        SidebarSection::ThisPc,
+                        SidebarSection::Network,
+                    ] {
+                        st.set_hidden(section, true);
+                    }
+                },
+                cx,
+            );
+        });
+        ShelfStore::global(cx).update(cx, |s, cx| {
+            s.add([(Path::new(DIR).join("alpha.txt"), false)], cx);
+        });
+    });
+    settle(cx);
+
+    click_sel(cx, "shelf-row");
+    click_sel(cx, "shelf-open-tab");
+    let shelf_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &shelf_view, "shelf hits", |v| {
+        v.shows_shelf() && v.search.results.as_ref().is_some_and(|r| r.hits.len() == 1)
+    });
+    settle(cx);
+
+    click_sel(cx, "footer-toggle-files");
+    assert!(
+        cx.debug_bounds("footer-restore-all").is_some(),
+        "hiding shelf items shows filtered empty state with restore button"
+    );
+}
+
+/// Regression (Major #10): turning off `status_chip` in Settings restores any active footer
+/// category filters and closes an open view-mode flyout so items are never stranded hidden.
+#[gpui::test]
+fn disabling_status_chip_restores_categories_and_closes_flyout(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    click_sel(cx, "footer-toggle-folders");
+    click_sel(cx, "footer-view-mode");
+    assert!(view.read_with(cx, |v, _| v.category_filtering()));
+    assert!(view.read_with(cx, |v, _| v.footer.view_menu_open));
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    settle(cx);
+
+    assert!(
+        !view.read_with(cx, |v, _| v.category_filtering()),
+        "hiding status row restores both categories"
+    );
+    assert!(
+        !view.read_with(cx, |v, _| v.footer.view_menu_open),
+        "hiding status row closes footer view flyout"
+    );
+    assert_eq!(visible_names(cx, &view).len(), 5);
+}
+
+/// Regression (Minor #11): in a narrow window with an active selection showing dates and size,
+/// trailing `pane-footer-controls` stay fully inside `status-row` without clipping off-screen.
+#[gpui::test]
+fn narrow_status_row_with_selection_keeps_footer_controls_visible(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 460.);
+    view.update(cx, |v, cx| {
+        v.selection.select_names([
+            Arc::<str>::from("alpha.txt"),
+            Arc::<str>::from("beta.txt"),
+            Arc::<str>::from("gamma.rs"),
+        ]);
+        cx.notify();
+    });
+    settle(cx);
+
+    let row = bounds(cx, "status-row");
+    let controls = bounds(cx, "pane-footer-controls");
+    assert!(
+        controls.right() <= row.right() + px(1.),
+        "controls must not clip past status row right edge: controls={controls:?}, row={row:?}"
+    );
+    assert!(
+        controls.left() >= row.left(),
+        "controls remain inside row: controls={controls:?}, row={row:?}"
+    );
+}
+
+/// Regression (Minor #12): search mode omits the folder view-mode flyout trigger because view
+/// mode does not apply to search result rows.
+#[gpui::test]
+fn search_mode_omits_footer_view_mode_trigger(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    assert!(cx.debug_bounds("footer-view-mode").is_some());
+
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "search mode hits", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && !r.hits.is_empty())
+    });
+    settle(cx);
+
+    assert!(
+        cx.debug_bounds("footer-view-mode").is_none(),
+        "view-mode trigger hidden in search mode"
+    );
+    assert!(cx.debug_bounds("footer-toggle-folders").is_some());
+    assert!(cx.debug_bounds("footer-toggle-files").is_some());
+}
+
+/// Regression (Minor #13): when Icons view uses a custom intermediate size between presets,
+/// opening the flyout from keyboard highlights the nearest `Icons*` preset instead of Details.
+#[gpui::test]
+fn custom_icon_size_flyout_defaults_to_nearest_icons_preset(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_mixed(cx, 1200.);
+    screen::connect(cx);
+
+    cx.dispatch_action(ViewIcons);
+    view.update(cx, |v, cx| {
+        v.icons.size = IconSize::from_px(180.);
+        cx.notify();
+    });
+    settle(cx);
+
+    let tip = t!("footer.view_mode_tip", mode = t!("view.icons")).into_owned();
+    screen::expand(cx, &tip);
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    assert_eq!(
+        view.read_with(cx, |v, _| v.view_mode),
+        ViewMode::Icons,
+        "Enter on initial choice must stay in Icons, not jump to Details"
+    );
+    assert_eq!(
+        view.read_with(cx, |v, _| v.icons.size),
+        IconSize::EXTRA_LARGE,
+        "180px is nearest to Extra Large (192px)"
+    );
+}
+
+/// Regression (Major #9): Czech `footer.hidden_hint` must use Latin characters only (no Cyrillic
+/// homoglyph `к`).
+#[test]
+fn czech_footer_hidden_hint_uses_latin_script_only() {
+    let hint = t!("footer.hidden_hint", locale = "cs");
+    assert!(
+        !hint.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+        "Czech locale string contains Cyrillic character: {hint:?}"
+    );
+}
+
+/// Regression (Minor #14): multiline tooltips wrap based on the longest individual line rather
+/// than total character count across lines.
+#[test]
+fn multiline_tooltip_wraps_per_line() {
+    let tip = "C:\\short\\folder\\path\n10 GB free of 50 GB\nDisconnected";
+    assert!(tip.chars().count() > 48);
+    assert!(
+        !crate::workspace::wraps_in_tooltip(tip),
+        "short multiline tooltip should not force max width"
+    );
+    let long_line = "C:\\very\\long\\folder\\path\\that\\exceeds\\forty_eight_characters\nShort";
+    assert!(crate::workspace::wraps_in_tooltip(long_line));
+}
+
+/// Regression (Major #8): live "This PC" search inspects unfiltered results rather than
+/// category-filtered `search.results`, so hiding folders while auto-opened similar folder hits
+/// exist does not drop those similar hits when a live disk change adds an exact match.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn live_pc_search_uses_unfiltered_hits_when_category_filtered(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![]);
+    fs.insert_dir(
+        r"C:\tools",
+        vec![dir("valid_drive_sub"), file("unrelated.txt", 10)],
+    );
+    fs.insert_dir(r"C:\tools\valid_drive_sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\t");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\t"));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    cx.update(|_, cx| {
+        GlobalSearch::init(
+            Arc::clone(&fs) as Arc<dyn arke_core::Fs>,
+            shell as Arc<dyn Shell>,
+            Roots::Fixed(vec![PathBuf::from(r"C:\")]),
+            None,
+            cx,
+        );
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.global_search = true, cx));
+    });
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("validrive");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_scope(Scope::Computer, cx);
+            v.keep_filter_focus(window, cx);
+        });
+    });
+
+    let wait_settled = |cx: &mut VisualTestContext, view: &Entity<Explorer>| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            let built = cx.update(|_, cx| {
+                let global = GlobalSearch::global(cx).unwrap();
+                let global = global.read(cx);
+                global.status.count.is_some() && global.status.scanning.is_none()
+            });
+            if built && view.update(cx, |v, _| v.pc_settled()) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "pc search settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_settled(cx, &view);
+    settle(cx);
+
+    // Only the similar folder `valid_drive_sub` matched (auto-opened as `SimilarRow::Only`).
+    assert_eq!(
+        view.read_with(cx, |v, _| final_hits(v)),
+        [r"C:\tools\valid_drive_sub"]
+    );
+
+    // Hide folders: visible hits become empty, while unfiltered still has `similar == 1`.
+    click_sel(cx, "footer-toggle-folders");
+    assert!(view.read_with(cx, |v, _| final_hits(v).is_empty()));
+
+    // A live disk change adds an exact file match `validrive_exact.txt`.
+    fs.add_file(Path::new(r"C:\tools"), "validrive_exact.txt", 1);
+    fs.emit(
+        Path::new(r"C:\"),
+        &arke_core::fs::WatchEvent::Changed(vec![PathBuf::from(r"C:\tools\validrive_exact.txt")]),
+    );
+    wait_until(cx, &view, "exact file arrived live", |v| {
+        v.pc_settled() && final_hits(v) == [r"C:\tools\validrive_exact.txt"]
+    });
+    settle(cx);
+
+    // Restoring folders must still include the similar folder hit `valid_drive_sub` (the live
+    // re-query kept requesting similar hits because unfiltered `similar > 0`).
+    click_sel(cx, "footer-toggle-folders");
+    let hits = view.read_with(cx, |v, _| final_hits(v));
+    assert!(
+        hits.iter().any(|h| h.ends_with("validrive_exact.txt")),
+        "exact file present: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|h| h.ends_with("valid_drive_sub")),
+        "similar folder preserved across live PC update: {hits:?}"
     );
 }
