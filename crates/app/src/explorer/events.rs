@@ -449,7 +449,7 @@ impl Explorer {
                         let top = name.split(arke_core::tree::SEP).next().unwrap_or(name);
                         removed.iter().any(|r| {
                             if cfg!(windows) {
-                                r.eq_ignore_ascii_case(top)
+                                r.to_lowercase() == top.to_lowercase()
                             } else {
                                 r.as_ref() == top
                             }

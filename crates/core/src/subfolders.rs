@@ -306,6 +306,25 @@ impl Drop for SubfolderService {
     }
 }
 
+/// Mutations that arrive while a non-collapsing `Msg::Refresh` walk is populating `Staging`.
+/// Each is applied immediately to the live on-screen `Active` entries and recorded here in order
+/// so it is replayed onto the swapped listing when `Msg::Done` lands.
+enum StagingOp {
+    RootDelta {
+        show_hidden: bool,
+        delta: Delta,
+    },
+    SubtreeReady {
+        rel_dirs: Vec<String>,
+        entries: Vec<Entry>,
+        hidden_dirs: Vec<Arc<str>>,
+        errors: u32,
+        truncated: bool,
+    },
+    Remove(Vec<PathBuf>),
+    Rename(Vec<(PathBuf, PathBuf)>),
+}
+
 /// Accumulation buffer for a non-collapsing full refresh (`Msg::Refresh`). Existing `Active`
 /// entries stay visible until `Done` atomically swaps the refreshed listing in.
 #[derive(Default)]
@@ -315,6 +334,7 @@ struct Staging {
     scanned_dirs: u64,
     errors: u32,
     truncated: bool,
+    replay: Vec<StagingOp>,
 }
 
 struct Active {
@@ -494,6 +514,12 @@ fn coordinator(
                             .filter(|a| crate::path::same(&a.root, &root))
                         {
                             flush_pending(a, &mut pending_batch, &mut pending_hidden);
+                            if let Some(staging) = a.staging.as_mut() {
+                                staging.replay.push(StagingOp::RootDelta {
+                                    show_hidden,
+                                    delta: delta.clone(),
+                                });
+                            }
                             let new_dirs = apply_root_delta_to_active(a, show_hidden, delta, limit);
                             a.version += 1;
                             a.dirty = false;
@@ -519,6 +545,9 @@ fn coordinator(
                     Msg::Rename(renames) => {
                         if let Some(a) = active.as_mut() {
                             flush_pending(a, &mut pending_batch, &mut pending_hidden);
+                            if let Some(staging) = a.staging.as_mut() {
+                                staging.replay.push(StagingOp::Rename(renames.clone()));
+                            }
                             if apply_renames_to_active(a, &renames) {
                                 a.version += 1;
                                 a.dirty = false;
@@ -579,6 +608,12 @@ fn coordinator(
                             flush_pending(a, &mut pending_batch, &mut pending_hidden);
                             let delta = diff_root_entries(&a.entries, entries);
                             if !delta.is_empty() {
+                                if let Some(staging) = a.staging.as_mut() {
+                                    staging.replay.push(StagingOp::RootDelta {
+                                        show_hidden,
+                                        delta: delta.clone(),
+                                    });
+                                }
                                 let new_dirs =
                                     apply_root_delta_to_active(a, show_hidden, delta, limit);
                                 a.version += 1;
@@ -613,6 +648,15 @@ fn coordinator(
                     } => {
                         if let Some(a) = active.as_mut().filter(|a| a.generation == generation) {
                             flush_pending(a, &mut pending_batch, &mut pending_hidden);
+                            if let Some(staging) = a.staging.as_mut() {
+                                staging.replay.push(StagingOp::SubtreeReady {
+                                    rel_dirs: rel_dirs.clone(),
+                                    entries: entries.clone(),
+                                    hidden_dirs: hidden_dirs.clone(),
+                                    errors,
+                                    truncated,
+                                });
+                            }
                             apply_subtree_ready(
                                 a,
                                 &rel_dirs,
@@ -646,6 +690,9 @@ fn coordinator(
                     Msg::Remove(paths) => {
                         if let Some(a) = active.as_mut() {
                             flush_pending(a, &mut pending_batch, &mut pending_hidden);
+                            if let Some(staging) = a.staging.as_mut() {
+                                staging.replay.push(StagingOp::Remove(paths.clone()));
+                            }
                             if remove_paths_from_active(a, &paths) {
                                 a.version += 1;
                                 a.dirty = false;
@@ -690,6 +737,7 @@ fn coordinator(
                         truncated,
                     } => {
                         if let Some(a) = active.as_mut().filter(|a| a.generation == generation) {
+                            let mut follow_up_dirs: Vec<(bool, Vec<(PathBuf, bool)>)> = Vec::new();
                             if let Some(mut staging) = a.staging.take() {
                                 staging.errors = staging.errors.saturating_add(errors);
                                 staging.truncated |= truncated;
@@ -699,6 +747,62 @@ fn coordinator(
                                 a.scanned_dirs = staging.scanned_dirs;
                                 a.errors = staging.errors;
                                 a.truncated = staging.truncated;
+                                let replayed_subtrees: HashSet<String> = staging
+                                    .replay
+                                    .iter()
+                                    .flat_map(|op| match op {
+                                        StagingOp::SubtreeReady { rel_dirs, .. } => {
+                                            rel_dirs.as_slice()
+                                        }
+                                        _ => &[],
+                                    })
+                                    .map(|d| rel_key(d))
+                                    .collect();
+                                for op in staging.replay {
+                                    match op {
+                                        StagingOp::RootDelta { show_hidden, delta } => {
+                                            let new_dirs: Vec<(PathBuf, bool)> =
+                                                apply_root_delta_to_active(
+                                                    a,
+                                                    show_hidden,
+                                                    delta,
+                                                    limit,
+                                                )
+                                                .into_iter()
+                                                .filter(|(dir, _)| {
+                                                    !replayed_subtrees
+                                                        .contains(&rel_key(&dir.to_string_lossy()))
+                                                })
+                                                .collect();
+                                            if !new_dirs.is_empty() {
+                                                follow_up_dirs.push((show_hidden, new_dirs));
+                                            }
+                                        }
+                                        StagingOp::SubtreeReady {
+                                            rel_dirs,
+                                            entries,
+                                            hidden_dirs,
+                                            errors,
+                                            truncated,
+                                        } => {
+                                            apply_subtree_ready(
+                                                a,
+                                                &rel_dirs,
+                                                entries,
+                                                hidden_dirs,
+                                                errors,
+                                                truncated,
+                                                limit,
+                                            );
+                                        }
+                                        StagingOp::Remove(paths) => {
+                                            remove_paths_from_active(a, &paths);
+                                        }
+                                        StagingOp::Rename(renames) => {
+                                            apply_renames_to_active(a, &renames);
+                                        }
+                                    }
+                                }
                             } else {
                                 flush_pending(a, &mut pending_batch, &mut pending_hidden);
                                 a.errors = a.errors.saturating_add(errors);
@@ -709,6 +813,23 @@ fn coordinator(
                             a.dirty = false;
                             a.last_sent = Some(Instant::now());
                             sink(a.snapshot());
+                            if !a.truncated {
+                                for (show_hidden, new_dirs) in follow_up_dirs {
+                                    let remaining = limit.saturating_sub(a.entries.len());
+                                    if remaining > 0 {
+                                        spawn_subtree_walk(
+                                            fs,
+                                            self_tx,
+                                            a.root.clone(),
+                                            show_hidden,
+                                            new_dirs,
+                                            remaining,
+                                            a.generation,
+                                            &a.cancel,
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -958,19 +1079,6 @@ fn remove_paths_from_active(active: &mut Active, paths: &[PathBuf]) -> bool {
     if !root_removed && removed_keys.is_empty() {
         return false;
     }
-    if let Some(staging) = active.staging.as_mut() {
-        if root_removed {
-            staging.entries.clear();
-            staging.hidden_ancestors.clear();
-        } else {
-            staging
-                .entries
-                .retain(|e| !matches_or_descends_from(&e.name, &removed_keys));
-            staging
-                .hidden_ancestors
-                .retain(|h| !matches_or_descends_from(h, &removed_keys));
-        }
-    }
     let before = active.entries.len();
     if root_removed {
         if before == 0 {
@@ -1016,6 +1124,19 @@ fn apply_root_delta_to_active(
             removed_keys.insert(rel_key(&entry.name));
         } else {
             visible_upserts.push(entry);
+        }
+    }
+    let old_shown: HashMap<String, Arc<str>> = active
+        .entries
+        .iter()
+        .filter(|e| !e.name.contains(crate::tree::SEP))
+        .filter_map(|e| e.shown.as_ref().map(|s| (rel_key(&e.name), Arc::clone(s))))
+        .collect();
+    for entry in &mut visible_upserts {
+        if entry.shown.is_none()
+            && let Some(shown) = old_shown.get(&rel_key(&entry.name))
+        {
+            *entry = entry.with_shown(Some(Arc::clone(shown)));
         }
     }
     let upsert_keys: HashSet<String> = visible_upserts.iter().map(|e| rel_key(&e.name)).collect();
@@ -1083,7 +1204,8 @@ fn apply_root_delta_to_active(
 }
 
 /// Diffs a fresh root directory listing against the existing root-level entries in `entries`,
-/// producing a `Delta` suitable for [`apply_root_delta_to_active`].
+/// producing a `Delta` suitable for [`apply_root_delta_to_active`] while preserving localized
+/// `shown` display names.
 fn diff_root_entries(existing: &[Entry], fresh: Vec<Entry>) -> Delta {
     let mut old_root: HashMap<String, &Entry> = HashMap::new();
     for e in existing {
@@ -1093,17 +1215,22 @@ fn diff_root_entries(existing: &[Entry], fresh: Vec<Entry>) -> Delta {
     }
     let mut fresh_keys: HashSet<String> = HashSet::with_capacity(fresh.len());
     let mut upserts: Vec<Entry> = Vec::new();
-    for e in fresh {
+    for mut e in fresh {
         let k = rel_key(&e.name);
         fresh_keys.insert(k.clone());
-        let unchanged = old_root.get(&k).is_some_and(|old| {
-            old.name == e.name
+        if let Some(old) = old_root.get(&k) {
+            if e.shown.is_none() && old.shown.is_some() {
+                e = e.with_shown(old.shown.clone());
+            }
+            let unchanged = old.name == e.name
                 && old.kind == e.kind
                 && old.size == e.size
                 && old.modified == e.modified
-                && old.attributes == e.attributes
-        });
-        if !unchanged {
+                && old.attributes == e.attributes;
+            if !unchanged {
+                upserts.push(e);
+            }
+        } else {
             upserts.push(e);
         }
     }
@@ -1198,14 +1325,6 @@ fn apply_renames_to_active(active: &mut Active, renames: &[(PathBuf, PathBuf)]) 
         }
         out
     };
-
-    if let Some(staging) = active.staging.as_mut() {
-        let (updated, s_changed) = apply_vec(&staging.entries);
-        if s_changed {
-            staging.entries = updated;
-            staging.hidden_ancestors = apply_hidden(&staging.hidden_ancestors);
-        }
-    }
 
     let (mut updated, changed) = apply_vec(&active.entries);
     if !changed {
@@ -2310,5 +2429,95 @@ mod tests {
                 .iter()
                 .any(|e| *e.name == rel(&["other", "keep.txt"]))
         );
+    }
+
+    #[test]
+    fn concurrent_root_delta_and_subdir_refresh_survive_in_flight_staging_swap() {
+        let fs = FakeFs::new();
+        let root = PathBuf::from(if cfg!(windows) { r"C:\stage" } else { "/stage" });
+        let slow = root.join("slow");
+        let fast = root.join("fast");
+        fs.insert_dir(
+            &root,
+            vec![
+                dir("fast"),
+                dir("slow"),
+                file("keep.txt", 1),
+                file("gone.txt", 2),
+            ],
+        );
+        fs.insert_dir(&fast, vec![file("old_nested.txt", 3)]);
+        fs.insert_dir(&slow, vec![file("deep.txt", 4)]);
+
+        let (tx, rx) = flume::unbounded();
+        let svc = SubfolderService::new(
+            Arc::clone(&fs) as Arc<dyn Fs>,
+            Arc::new(move |snap| {
+                let _ = tx.send(snap);
+            }),
+        );
+        let gen1 = svc.start(root.clone(), false, SortSpec::default(), None);
+        let _ = wait_done(&rx, gen1);
+
+        // Hang `slow` so `refresh` stays in staging after already reading `root` and `fast`.
+        fs.hang(&slow);
+        let gen2 = svc.refresh(root.clone(), false, SortSpec::default());
+        let scanning = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(scanning.generation, gen2);
+        assert!(scanning.scanning);
+        wait_listing(&fs, &slow);
+
+        // While staging is blocked on `slow`, mutate both root (via ApplyRootDelta) and `fast`
+        // (via targeted refresh_dirs) AFTER the walk already listed `root` and `fast`!
+        fs.add_file(&root, "concurrent_root.txt", 10);
+        fs.remove(&root, "gone.txt");
+        svc.apply_root_delta(
+            root.clone(),
+            false,
+            Delta {
+                upserts: vec![file("concurrent_root.txt", 10)],
+                removed: vec![Arc::from("gone.txt")],
+            },
+        );
+        let after_delta = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(after_delta.scanning);
+        assert!(
+            after_delta
+                .entries
+                .iter()
+                .any(|e| &*e.name == "concurrent_root.txt")
+        );
+        assert!(!after_delta.entries.iter().any(|e| &*e.name == "gone.txt"));
+
+        fs.remove(&fast, "old_nested.txt");
+        fs.add_file(&fast, "concurrent_nested.txt", 20);
+        svc.refresh_dirs(root, false, vec![fast]);
+        let after_sub = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(after_sub.scanning);
+        assert!(
+            after_sub
+                .entries
+                .iter()
+                .any(|e| *e.name == rel(&["fast", "concurrent_nested.txt"]))
+        );
+
+        // Release `slow` so `Done` swaps staging in and replays the concurrent updates.
+        fs.release(&slow);
+        let done = wait_done(&rx, gen2);
+        let names: Vec<String> = done.entries.iter().map(|e| e.name.to_string()).collect();
+        assert!(
+            names.contains(&"concurrent_root.txt".to_owned()),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"gone.txt".to_owned()), "{names:?}");
+        assert!(
+            names.contains(&rel(&["fast", "concurrent_nested.txt"])),
+            "{names:?}"
+        );
+        assert!(
+            !names.contains(&rel(&["fast", "old_nested.txt"])),
+            "{names:?}"
+        );
+        assert!(names.contains(&rel(&["slow", "deep.txt"])), "{names:?}");
     }
 }

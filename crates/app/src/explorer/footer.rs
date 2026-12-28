@@ -1020,7 +1020,7 @@ impl Explorer {
         let show_filter_actions = active && !collapsed;
         let show_edit_actions = show_filter_actions && focused && !compact && !ultra_compact;
 
-        let pin_item = (show_filter_actions && !compact && !ultra_compact).then(|| {
+        let pin_item = (show_filter_actions && !ultra_compact).then(|| {
             let pinned = self.footer.keep_filter_on_nav;
             let tip = if pinned {
                 t!("footer.filter_retain")

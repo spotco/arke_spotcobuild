@@ -223,9 +223,12 @@ impl Explorer {
         let corner = self.render_tag_corner(window, cx);
         let controls = self.render_footer_controls(window, cx);
         let has_trailing = corner.is_some() || controls.is_some();
-        // A click on the count or visible folder size shows or hides the folder's size; the
-        // tooltip says so.
-        let toggle = self.status_total_available().then(|| {
+        // A click on the count (when pane filter is absent) or on the visible folder size toggles
+        // the folder's size; avoid attaching the folder-size action/tooltip to unrelated active
+        // status indicators (scanning, truncation, content search, cached/loading).
+        let can_toggle_size =
+            self.status_total_available() && (!has_pane_filter || self.status_total_shown());
+        let toggle = can_toggle_size.then(|| {
             (
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_status_total(cx)),
                 if self.status_total_shown() {

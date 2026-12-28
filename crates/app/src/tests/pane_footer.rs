@@ -92,6 +92,16 @@ fn open_mixed(
 fn folders_and_files_toggles_filter_independently_and_keep_counts(cx: &mut TestAppContext) {
     let (_ws, view, fs, cx) = open_mixed(cx, 1200.);
     screen::connect(cx);
+    // Wait for initial folder-size reads to settle so read_dir counts are deterministic.
+    wait_until(cx, &view, "initial folder sizes settled", |v| {
+        matches!(
+            v.folder_size("alpha_dir"),
+            crate::explorer::FolderSize::Known { .. }
+        ) && matches!(
+            v.folder_size("beta_dir"),
+            crate::explorer::FolderSize::Known { .. }
+        )
+    });
     let initial_reads = fs.read_dir_calls();
 
     // Default: both on, hidden `.secret` excluded (2 folders, 3 files).

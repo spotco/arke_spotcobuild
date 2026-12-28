@@ -1235,9 +1235,11 @@ fn mid_scan_cancellation_on_search_mode_toggle_hidden_and_tab_close(cx: &mut Tes
     cx.run_until_parked();
     cx.simulate_input("alpha");
     wait_until(cx, &view, "entered search mode", |v| v.search.mode);
+    assert!(!view.read_with(cx, |v, _| v.footer.subfolders_on));
     assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
     fs.release(&deep);
     settle(cx);
+    assert!(!view.read_with(cx, |v, _| v.footer.subfolders_on));
     assert!(!view.read_with(cx, |v, _| v.subfolders_active()));
     cx.simulate_keystrokes("escape");
     settle(cx);
@@ -1263,19 +1265,36 @@ fn mid_scan_cancellation_on_search_mode_toggle_hidden_and_tab_close(cx: &mut Tes
     cx.dispatch_action(ToggleSubfolders);
     settle(cx);
 
-    // 3. Closing a tab mid-scan stops and drops SubfolderService cleanly with no hang/panic.
+    // 3. Closing a tab mid-scan stops and drops SubfolderService so the walker does not continue
+    // descending into child directories after the hung folder is released.
+    let after_deep = deep.join("after_deep");
+    fs.insert_dir(&after_deep, vec![file("never_scanned.txt", 1)]);
     cx.dispatch_action(NewTab);
     cx.run_until_parked();
     let tab2 = ws.update(cx, |ws, _| ws.active_view().clone());
+    let tab2_weak = tab2.downgrade();
     tab2.update(cx, |v, cx| v.navigate(PathBuf::from(DIR), NavKind::New, cx));
     wait_until(cx, &tab2, "tab2 loaded", loaded(DIR));
+    let deep_reads_before = fs.listings_of(&deep);
     fs.hang(&deep);
     cx.dispatch_action(ToggleSubfolders);
-    wait_until(cx, &tab2, "tab2 scanning", Explorer::subfolders_scanning);
+    wait_until(cx, &tab2, "tab2 scanning", |v| {
+        v.subfolders_scanning() && fs.listings_of(&deep) > deep_reads_before
+    });
+    drop(tab2);
     cx.dispatch_action(CloseTab);
     settle(cx);
+    assert!(
+        tab2_weak.upgrade().is_none(),
+        "closed tab Explorer dropped and stopped its SubfolderService"
+    );
     fs.release(&deep);
     settle(cx);
+    assert_eq!(
+        fs.listings_of(&after_deep),
+        0,
+        "cancelled walker must not descend further after tab close"
+    );
 }
 
 /// When `status_chip = false`, `Ctrl+F` falls back to the search popup, `Ctrl+Shift+F` opens the
