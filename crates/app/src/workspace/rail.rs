@@ -581,9 +581,21 @@ impl Sidebar {
         let (back_tip, forward_tip) = props.nav_tips.clone();
         let editing = marks::on();
         let here = Self::brand_row_items(editing, cx);
+        // Full-screen pages (Recycle Bin, Settings, What's New, Welcome) have no pane bar of
+        // their own: show Back in the sidebar top row while one is open so mouse users can still
+        // step back even when Back defaults to the pane bar.
+        let page_back = !editing
+            && (props.settings_open
+                || props.recycle_open
+                || props.whats_new_open
+                || props.welcome_open)
+            && !here.iter().any(|(i, _)| *i == crate::layout::Item::Back);
         // Where the layout editor finds the group's buttons and the row (`layout/marks.rs`).
         let mark = |item| marks::mark(div(), Mark::Item(item));
         let mut buttons: Vec<AnyElement> = Vec::new();
+        if page_back {
+            buttons.push(self.brand_back(can_back, back_tip.clone(), cx));
+        }
         for (item, hidden) in here {
             use crate::layout::Item;
             let el = match item {

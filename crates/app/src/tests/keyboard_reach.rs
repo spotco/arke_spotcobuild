@@ -548,6 +548,17 @@ const SURFACES: &[Surface] = &[
     },
     // Menus.
     Surface {
+        name: "footer view-mode flyout",
+        kind: Kind::Menu,
+        open: |ws, cx| {
+            on_a_file(ws, cx);
+            let tip = t!("footer.view_mode_tip", mode = t!("menu.view_details")).into_owned();
+            screen::expand(cx, &tip);
+            cx.run_until_parked();
+        },
+        sources: &["menu:explorer/footer.rs"],
+    },
+    Surface {
         name: "file menu",
         kind: Kind::Menu,
         open: |ws, cx| {
@@ -1465,6 +1476,7 @@ keyboard_reach_tests! {
     sort_flyout_by_keyboard => "sort flyout",
     recycle_sort_flyout_by_keyboard => "Recycle Bin sort flyout",
     view_options_by_keyboard => "view options flyout",
+    footer_view_mode_flyout_by_keyboard => "footer view-mode flyout",
     file_menu_by_keyboard => "file menu",
     home_menu_by_keyboard => "Home menu",
     recycle_menu_by_keyboard => "Recycle Bin menu",

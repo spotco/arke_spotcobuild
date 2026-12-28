@@ -274,6 +274,11 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\w", 3);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(crate::layout::show_all_pane_bar, cx);
+        });
+    });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));

@@ -380,7 +380,7 @@ impl Explorer {
                     continue;
                 }
                 let told = this.update(cx, |this, cx| {
-                    if this.show_search_results(results, why) {
+                    if this.show_search_results(results, why, cx) {
                         cx.notify();
                     }
                 });

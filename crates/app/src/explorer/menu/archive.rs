@@ -591,13 +591,13 @@ impl Explorer {
                 }
                 if dest.parent() == self.current_path() {
                     self.selection.select_name(Arc::from(name.as_str()));
-                    self.drop_filtered_out();
-                    self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
-                    self.resolve_cursor();
                     // Named in the render, where focus can be checked once it is listed (#409).
                     if !self.search.mode {
                         self.awaited.rename_archive(Arc::from(name.as_str()));
                     }
+                    self.drop_filtered_out();
+                    self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
+                    self.resolve_cursor();
                 }
             }
         }

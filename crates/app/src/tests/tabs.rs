@@ -3012,12 +3012,12 @@ fn the_history_menu_moves_the_navigation_group(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "a", loaded(r"C:\a"));
-    let to_pane = t!("layout.to_pane_bar").into_owned();
+    let to_sidebar = t!("layout.to_sidebar").into_owned();
     side_menus::right_click(cx, "forward");
     assert_eq!(
         side_menus::drawn(cx),
         Some(vec![
-            to_pane.clone(),
+            to_sidebar.clone(),
             "-".to_owned(),
             t!("layout.hide_item", name = t!("layout.forward")).into_owned()
         ]),
@@ -3030,15 +3030,18 @@ fn the_history_menu_moves_the_navigation_group(cx: &mut TestAppContext) {
         side_menus::right_click(cx, "back");
     }
     let rows = side_menus::drawn(cx).unwrap_or_default();
-    assert_eq!(rows[..3], ["a".to_owned(), "-".to_owned(), to_pane.clone()]);
-    side_menus::pick(cx, &to_pane);
+    assert_eq!(
+        rows[..3],
+        ["a".to_owned(), "-".to_owned(), to_sidebar.clone()]
+    );
+    side_menus::pick(cx, &to_sidebar);
     let place = cx.update(|_, cx| {
         crate::layout::nav_item_place(
             crate::layout::Item::Back,
             &crate::settings::SettingsStore::global(cx).read(cx).settings,
         )
     });
-    assert_eq!(place, crate::settings::NavPlace::PaneBar);
+    assert_eq!(place, crate::settings::NavPlace::SidebarTop);
 }
 
 fn pick_menu_row(cx: &mut VisualTestContext, ix: usize) {
@@ -3769,6 +3772,18 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
 fn a_history_jump_on_the_other_side_of_a_split(cx: &mut TestAppContext) {
     let fs = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    // Shared sidebar Back/Forward button serves whichever split pane is active.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.nav_sidebar_top = vec!["back".into(), "forward".into()];
+                    st.nav_pane_bar.clear();
+                },
+                cx,
+            );
+        });
+    });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "a", loaded(r"C:\a"));
     go(&left, cx, r"C:\b");

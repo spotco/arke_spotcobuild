@@ -833,7 +833,7 @@ impl Explorer {
                     full(found.similar.as_ref().map_or(0, Vec::len)),
                 );
                 let results = to_results(found, this.search.service.current_gen());
-                if this.show_search_results(results, why) {
+                if this.show_search_results(results, why, cx) {
                     cx.notify();
                 }
                 this.pc_sorted(cx);

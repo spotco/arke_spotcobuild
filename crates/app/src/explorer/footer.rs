@@ -382,16 +382,16 @@ impl Explorer {
 
     fn after_category_toggle(&mut self, cx: &mut Context<Self>) {
         if self.search.mode {
-            self.apply_search_category_filter();
+            self.apply_search_category_filter_for_toggle();
         }
         self.after_visibility_changed(None, cx);
         cx.notify();
     }
 
-    /// Re-derives visible `search.results` from `search.unfiltered` using the current category
-    /// toggles without re-running the search walk. Preserves the cursor on its hit if still
-    /// visible, and never auto-selects an unrelated visible hit when a selected hit is hidden.
-    pub(super) fn apply_search_category_filter(&mut self) {
+    /// Re-derives visible `search.results` from `search.unfiltered` after a footer category
+    /// toggle: keeps the cursor on the same hit if still visible, never auto-selects an unrelated
+    /// visible hit when a selected hit is hidden, and never conflicts with `similar_focused()`.
+    fn apply_search_category_filter_for_toggle(&mut self) {
         let Some(unfiltered) = self.search.unfiltered.clone() else {
             return;
         };
@@ -400,10 +400,36 @@ impl Explorer {
             .map(|h| Arc::clone(&h.rel));
         let filtered =
             filter_search_results(unfiltered, self.footer.show_folders, self.footer.show_files);
-        self.search.cursor =
-            prev_cursor_rel.and_then(|rel| filtered.hits.iter().position(|h| h.rel == rel));
+        self.search.cursor = if self.similar_focused() {
+            None
+        } else {
+            prev_cursor_rel.and_then(|rel| filtered.hits.iter().position(|h| h.rel == rel))
+        };
         self.search.results = Some(filtered);
         self.drop_hidden_search_selection();
+    }
+
+    /// Re-derives visible `search.results` from `search.unfiltered` after deleting hits or
+    /// closing "Similar results", preserving `sync_search_pick()` delete-reselect and
+    /// `similar_focused()` cursor invariants.
+    pub(super) fn apply_search_category_filter(&mut self) {
+        let Some(unfiltered) = self.search.unfiltered.clone() else {
+            return;
+        };
+        let filtered =
+            filter_search_results(unfiltered, self.footer.show_folders, self.footer.show_files);
+        let len = filtered.hits.len();
+        if !self.similar_focused() {
+            self.search.cursor = self.search.cursor.and_then(|ix| {
+                if ix < len {
+                    Some(ix)
+                } else {
+                    len.checked_sub(1)
+                }
+            });
+        }
+        self.search.results = Some(filtered);
+        self.sync_search_pick();
     }
 
     /// Restores keyboard focus to `list_focus` if a closed footer flyout or cancelled hidden

@@ -104,6 +104,32 @@ impl Explorer {
         }
     }
 
+    /// Back/Forward tooltip for the pane bar, naming the destination folder when available.
+    fn pane_nav_tip(&self, back: bool, enabled: bool, cx: &gpui::App) -> String {
+        let id = if back { "go_back" } else { "go_forward" };
+        let plain = crate::commands::with_key(
+            if back {
+                t!("nav.back")
+            } else {
+                t!("nav.forward")
+            },
+            id,
+            cx,
+        );
+        if !enabled {
+            return plain;
+        }
+        self.history_next(back).map_or(plain, |loc| {
+            let folder = crate::workspace::location_name(&loc);
+            let label = if back {
+                t!("nav.back_to", folder = folder)
+            } else {
+                t!("nav.forward_to", folder = folder)
+            };
+            crate::commands::with_key(label, id, cx)
+        })
+    }
+
     /// The navigation group's buttons put at the start of the pane bar, before Up (#707), in
     /// their order: Back and Forward for this pane's own history, Refresh and the pen, each
     /// unless hidden (while the layout editor is open the hidden ones too, faded). Their right
@@ -135,7 +161,7 @@ impl Explorer {
                             "back",
                             Icon::ArrowLeft,
                             can_back,
-                            crate::commands::with_key(t!("nav.back"), "go_back", cx),
+                            self.pane_nav_tip(true, can_back, cx),
                             cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.go_back(&GoBack, window, cx);
                             }),
@@ -148,7 +174,7 @@ impl Explorer {
                             "forward",
                             Icon::ArrowRight,
                             can_forward,
-                            crate::commands::with_key(t!("nav.forward"), "go_forward", cx),
+                            self.pane_nav_tip(false, can_forward, cx),
                             cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.go_forward(&GoForward, window, cx);
                             }),

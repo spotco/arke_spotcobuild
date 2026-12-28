@@ -365,7 +365,12 @@ impl Explorer {
     /// Fresh results on screen, less what was deleted or moved away and in the order the header
     /// chose; `why` says what stays where it is. A selection the user made keeps the hits that are
     /// still there. Returns whether anything is shown otherwise than before.
-    pub(super) fn show_search_results(&mut self, results: SearchResults, why: Fresh) -> bool {
+    pub(super) fn show_search_results(
+        &mut self,
+        results: SearchResults,
+        why: Fresh,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut results = self.with_renamed(self.without_gone(results));
         // Compare against unfiltered hits (when available) so hidden categories don't break
         // `keep_same_hits` / `already_lists`, while cursor & scroll tracking follow visible hits.
@@ -405,8 +410,9 @@ impl Explorer {
             (Some(ix), None) => Some(ix.min(len - 1)),
             // On "Similar results" (just opened): it stays there.
             (None, _) if self.similar_focused() => None,
-            // The user took the selection away: a change elsewhere doesn't bring one.
-            (None, Some(_)) if self.search_pick.picked => None,
+            // Explicit empty selection (user cleared or filter hid selected hits): neither a
+            // live change nor a streaming batch brings back an unwanted selection.
+            (None, _) if self.search_pick.picked => None,
             // Nothing is picked out of the whole shelf, as in a folder just opened.
             (None, _) if self.shows_shelf() && self.nothing_to_search() => None,
             (None, _) => Some(0),
@@ -419,6 +425,7 @@ impl Explorer {
             }
         }
         self.sync_search_pick();
+        self.cancel_hidden_rename(None, cx);
         true
     }
 
@@ -526,6 +533,9 @@ impl Explorer {
     /// Invariant: hiding hits via a filter removes hidden hits from the search selection without
     /// auto-selecting an unrelated visible hit (unlike deleting a hit in [`Self::sync_search_pick`]).
     pub(super) fn drop_hidden_search_selection(&mut self) {
+        if self.similar_focused() {
+            return;
+        }
         if !self.search_pick.picked {
             if self.search.cursor.is_none() {
                 // Implicitly-selected hit was hidden: mark explicit empty selection so nothing
@@ -542,7 +552,7 @@ impl Explorer {
             self.search.cursor = None;
             return;
         };
-        self.search_pick.selection.retain_existing(&keys);
+        self.search_pick.selection.retain_visible(&keys);
         if self.search_pick.selection.is_empty() {
             self.search_pick.selection.set_cursor_name(None);
             self.search.cursor = None;
@@ -554,13 +564,16 @@ impl Explorer {
             .cursor_index(&keys, self.search.cursor)
         {
             self.search.cursor = Some(ix);
-        } else if let Some(last) = keys.len().checked_sub(1) {
-            let ix = self.search.cursor.unwrap_or(0).min(last);
+        } else if let Some(ix) = keys
+            .iter()
+            .position(|e| self.search_pick.selection.contains(&e.name))
+        {
             self.search_pick
                 .selection
                 .set_cursor_name(Some(Arc::clone(&keys[ix].name)));
             self.search.cursor = Some(ix);
         } else {
+            self.search_pick.selection.set_cursor_name(None);
             self.search.cursor = None;
         }
     }

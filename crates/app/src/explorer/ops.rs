@@ -3603,8 +3603,14 @@ impl Explorer {
             return;
         }
         let select = if self.search.mode {
+            let visible_batch: Vec<Arc<str>> = renaming
+                .batch
+                .iter()
+                .filter(|n| view.iter().any(|e| &e.name == *n))
+                .cloned()
+                .collect();
             let selection = &mut self.search_pick.selection;
-            selection.select_names(renaming.batch.iter().cloned());
+            selection.select_names(visible_batch);
             selection.set_cursor_name(Some(Arc::clone(&renaming.name)));
             Vec::new()
         } else {

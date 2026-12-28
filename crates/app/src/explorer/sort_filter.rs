@@ -422,6 +422,7 @@ impl Explorer {
                 if this.is_filtering() && this.filter_key(cx).as_ref() == Some(&key) {
                     this.filter.result = Some(Filtered::new(key, &query, found));
                     this.drop_filtered_out();
+                    this.cancel_hidden_rename(None, cx);
                     this.resolve_cursor();
                     cx.notify();
                 }
@@ -450,29 +451,49 @@ impl Explorer {
         }
     }
 
-    /// Cancels an in-progress inline rename if the item being renamed is no longer visible under
-    /// the active filters. Returns keyboard focus to the file list if the rename box held focus.
+    /// Cancels an in-progress inline rename if the lead item is no longer visible under the
+    /// active filters, and prunes any hidden entries from a batch rename so hidden items are
+    /// never re-selected on commit. Returns keyboard focus to the file list if the rename box
+    /// held focus.
     pub(super) fn cancel_hidden_rename(
         &mut self,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let hidden = self
+        let Some(lead_hidden) = self
             .renaming
             .as_ref()
             .filter(|r| r.level.is_none())
-            .is_some_and(|r| !self.is_entry_visible_now(&r.name));
-        if !hidden {
+            .map(|r| !self.is_entry_visible_now(&r.name))
+        else {
+            return;
+        };
+        if lead_hidden {
+            if let Some(renaming) = self.renaming.take() {
+                let focus = renaming.input.read(cx).focus_handle(cx);
+                if let Some(window) = window {
+                    if focus.is_focused(window) {
+                        window.focus(&self.list_focus, cx);
+                    }
+                } else {
+                    self.footer.dropped_focus = Some(focus);
+                }
+            }
             return;
         }
-        if let Some(renaming) = self.renaming.take() {
-            let focus = renaming.input.read(cx).focus_handle(cx);
-            if let Some(window) = window {
-                if focus.is_focused(window) {
-                    window.focus(&self.list_focus, cx);
-                }
-            } else {
-                self.footer.dropped_focus = Some(focus);
+        // Lead item is still visible: prune any hidden items from a mixed batch rename so they
+        // cannot be resurrected in selection or renamed on commit.
+        let batch_len = self.renaming.as_ref().map_or(0, |r| r.batch.len());
+        if batch_len > 0 {
+            let kept: Vec<Arc<str>> = self.renaming.as_ref().map_or_default(|r| {
+                r.batch
+                    .iter()
+                    .filter(|n| self.is_entry_visible_now(n))
+                    .cloned()
+                    .collect()
+            });
+            if let Some(renaming) = self.renaming.as_mut() {
+                renaming.batch = if kept.len() > 1 { kept } else { Vec::new() };
             }
         }
     }

@@ -986,6 +986,7 @@ impl Explorer {
                             this.filter.inflight = None;
                         }
                         this.drop_filtered_out();
+                        this.cancel_hidden_rename(None, cx);
                         this.resolve_cursor();
                         cx.notify();
                         true

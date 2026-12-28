@@ -239,7 +239,7 @@ impl Explorer {
             cx.notify();
             return;
         }
-        self.show_search_results(results, Fresh::Query);
+        self.show_search_results(results, Fresh::Query, cx);
         cx.notify();
     }
 
@@ -375,6 +375,7 @@ impl Explorer {
             }
             self.search.unfiltered = Some(results);
             self.apply_search_category_filter();
+            self.cancel_hidden_rename(None, cx);
         }
         cx.notify();
     }

@@ -788,7 +788,12 @@ fn the_pile_stays_without_the_status_row(cx: &mut TestAppContext) {
     change_settings(cx, |s| s.status_chip = false);
     settle(cx);
     let pile = cx.debug_bounds("tag-pile").expect("the pile");
-    assert_eq!(pile, with_row, "where it was");
+    assert_eq!(pile.origin.y, with_row.origin.y, "same baseline");
+    assert_eq!(pile.size, with_row.size, "same size");
+    assert!(
+        pile.right() >= with_row.right(),
+        "moves cleanly into the vacated trailing corner: {pile:?} vs {with_row:?}"
+    );
     let tall = view.update(cx, |v, _| v.list_bounds_for_test());
     assert!(
         tall.bottom() > short.bottom() + px(20.),

@@ -968,7 +968,7 @@ pub(super) fn display_name(path: &Path) -> String {
 }
 
 /// Name of a history entry: its folder's name, or the page's title.
-pub(super) fn location_name(loc: &arke_core::Location) -> String {
+pub(crate) fn location_name(loc: &arke_core::Location) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
         arke_core::Location::Page(arke_core::NavPage::Home) => {

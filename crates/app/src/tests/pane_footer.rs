@@ -1142,3 +1142,166 @@ fn footer_view_menu_escape_in_filter_box_keeps_query_and_search_closes_flyout(
         "entering search mode closes footer view flyout"
     );
 }
+
+/// Regression (Part 2 Critical #2): in search mode with mixed multi-selection (a file and a
+/// folder, cursor on the folder), hiding folders keeps the cursor on the remaining selected file
+/// instead of jumping onto an unrelated unselected hit at index 0.
+#[gpui::test]
+fn mixed_multi_select_in_search_keeps_cursor_on_remaining_selected_hit(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            file("alpha_a.txt", 10),
+            file("alpha_b.txt", 20),
+            dir("alpha_dir"),
+        ],
+    );
+    fs.insert_dir(Path::new(DIR).join("alpha_dir"), vec![]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "3 search hits", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && r.hits.len() == 3)
+    });
+    // Sort by name so order is deterministic: 0=alpha_a.txt, 1=alpha_b.txt, 2=alpha_dir (or dir
+    // first). Find exact indices dynamically.
+    view.update(cx, |v, cx| {
+        v.click_search_header(arke_core::SearchColumn::Name, cx);
+    });
+    settle(cx);
+
+    let (file_b_row, dir_row) = view.read_with(cx, |v, _| {
+        let hits = &v.search.results.as_ref().unwrap().hits;
+        let b = hits
+            .iter()
+            .position(|h| &*h.entry.name == "alpha_b.txt")
+            .unwrap();
+        let d = hits.iter().position(|h| h.entry.is_dir_like()).unwrap();
+        (b, d)
+    });
+    let row_sel = |ix: usize| ["row-0", "row-1", "row-2"][ix];
+    // Click `alpha_b.txt`, then Ctrl+click `alpha_dir` (cursor lands on `alpha_dir`).
+    let file_b_pt = bounds(cx, row_sel(file_b_row)).center();
+    let dir_pt = bounds(cx, row_sel(dir_row)).center();
+    cx.simulate_click(file_b_pt, Modifiers::none());
+    cx.simulate_click(dir_pt, Modifiers::control());
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.selected_hits().len()), 2);
+
+    // Hide folders: `alpha_dir` leaves selection, `alpha_b.txt` remains selected, and cursor must
+    // point to `alpha_b.txt` (NOT unselected `alpha_a.txt` at index 0).
+    click_sel(cx, "footer-toggle-folders");
+    let (selected, cursor_name) = view.read_with(cx, |v, _| {
+        let sel: Vec<String> = v
+            .selected_hits()
+            .into_iter()
+            .map(|(_, h)| h.entry.name.to_string())
+            .collect();
+        let cur = v.search.cursor.and_then(|ix| {
+            v.search
+                .results
+                .as_ref()
+                .and_then(|r| r.hits.get(ix))
+                .map(|h| h.entry.name.to_string())
+        });
+        (sel, cur)
+    });
+    assert_eq!(selected, ["alpha_b.txt"]);
+    assert_eq!(
+        cursor_name.as_deref(),
+        Some("alpha_b.txt"),
+        "cursor must follow remaining selected hit, not unselected hit 0"
+    );
+}
+
+/// Regression (Part 2 Critical #4): hiding folders during a mixed batch rename in Search mode
+/// prunes the hidden folder from `renaming.batch` so committing never resurrects the hidden
+/// folder in `search_pick.selection`.
+#[gpui::test]
+fn batch_rename_in_search_prunes_hidden_category_items(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            dir("alpha_dir"),
+            file("alpha_one.txt", 10),
+            file("alpha_two.txt", 20),
+        ],
+    );
+    fs.insert_dir(Path::new(DIR).join("alpha_dir"), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    *shell.disk.lock() = Some(Arc::clone(&fs));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    cx.dispatch_action(FocusSearch);
+    cx.run_until_parked();
+    cx.simulate_input("alpha");
+    wait_until(cx, &view, "3 search hits", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && r.hits.len() == 3)
+    });
+    settle(cx);
+
+    let (dir_row, one_row, two_row) = view.read_with(cx, |v, _| {
+        let hits = &v.search.results.as_ref().unwrap().hits;
+        let d = hits.iter().position(|h| h.entry.is_dir_like()).unwrap();
+        let o = hits
+            .iter()
+            .position(|h| &*h.entry.name == "alpha_one.txt")
+            .unwrap();
+        let t = hits
+            .iter()
+            .position(|h| &*h.entry.name == "alpha_two.txt")
+            .unwrap();
+        (d, o, t)
+    });
+    let row_sel = |ix: usize| ["row-0", "row-1", "row-2"][ix];
+    // Select folder + both files (cursor on `alpha_one.txt`), start batch rename via F2.
+    let dir_pt = bounds(cx, row_sel(dir_row)).center();
+    let two_pt = bounds(cx, row_sel(two_row)).center();
+    let one_pt = bounds(cx, row_sel(one_row)).center();
+    cx.simulate_click(dir_pt, Modifiers::none());
+    cx.simulate_click(two_pt, Modifiers::control());
+    cx.simulate_click(one_pt, Modifiers::control());
+    settle(cx);
+    cx.simulate_keystrokes("f2");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.renaming.is_some()));
+
+    // Hide folders while batch rename is open, then commit rename.
+    click_sel(cx, "footer-toggle-folders");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("beta");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    // Selection must contain ONLY the visible files, never the hidden folder `alpha_dir`.
+    let selected: Vec<String> = view.read_with(cx, |v, _| {
+        v.search_pick
+            .selection
+            .names()
+            .map(ToString::to_string)
+            .collect()
+    });
+    assert!(
+        !selected.iter().any(|n| n.contains("alpha_dir")),
+        "hidden folder must not be resurrected in selection: {selected:?}"
+    );
+}
