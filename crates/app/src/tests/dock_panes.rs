@@ -1525,3 +1525,87 @@ fn settings_page_keeps_clickable_tab_strip_in_dock_mode(cx: &mut TestAppContext)
     assert_eq!(active_folder(&ws, cx), r"C:\a");
     assert_dock_invariants(&ws, cx);
 }
+
+/// Regression: switching from a docked window to a saved workspace containing a 2-pane split
+/// `SessionTab` with `active_pane = 1` restores both folders cleanly without panicking, and
+/// `close_other_tabs` in dock mode scopes strictly to the clicked tab's docked leaf.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
+    cx: &mut TestAppContext,
+) {
+    let dirs = [r"C:\a", r"C:\b", r"C:\c", r"C:\x", r"C:\y"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    let (left, right, tab_a) = ws.update_in(cx, |ws, window, cx| {
+        let left = ws.promote_to_dock(cx);
+        let right = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+            .expect("right");
+        ws.open_folder_in_dock_leaf(right, p(r"C:\c"), window, cx);
+        let tab_a = ws.dock().unwrap().leaf_tabs(left).unwrap()[0];
+        (left, right, tab_a)
+    });
+    wait_active(&ws, cx, r"C:\c");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(right)
+            .unwrap()
+            .len()),
+        2
+    );
+
+    // `close_other_tabs` on `C:\c` (right leaf) closes `C:\b` in right leaf without touching left leaf!
+    let c_ix = ws.update(cx, |ws, _| ws.active);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.close_other_tabs(c_ix, window, cx);
+    });
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![tab_a]
+    );
+    assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\c"]);
+    assert_dock_invariants(&ws, cx);
+
+    // Now switch from the docked window to a saved workspace holding a 2-pane split tab with
+    // `active_pane = 1` (vertical-tabs style): must not panic and must restore both folders with
+    // the right pane (`C:\y`) active!
+    let split_tab = SessionTab {
+        panes: vec![p(r"C:\x"), p(r"C:\y")],
+        active_pane: 1,
+        ratio: 0.5,
+        pinned: false,
+        name: None,
+        synced: false,
+        home: false,
+        page: None,
+        expanded: Vec::new(),
+        searches: Vec::new(),
+        other: serde_json::Map::new(),
+    };
+    cx.update(|_, cx| {
+        crate::saved_workspaces::WorkspaceStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |w| {
+                    let _ = w.save("LegacySplit", vec![split_tab], 0);
+                },
+                cx,
+            );
+        });
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_saved_workspace("LegacySplit", window, cx);
+    });
+    wait_active(&ws, cx, r"C:\y");
+    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(pane_folders(&ws, cx), [r"C:\x", r"C:\y"]);
+    assert_eq!(active_folder(&ws, cx), r"C:\y");
+}

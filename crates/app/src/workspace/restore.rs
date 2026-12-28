@@ -169,7 +169,7 @@ impl Workspace {
             if let Some(second) = saved.panes.get(1) {
                 self.split_tab(tab_ix, second.clone(), window, cx);
                 if let Some(tab) = self.tabs.get_mut(tab_ix) {
-                    tab.active_pane = saved.active_pane.min(1);
+                    tab.active_pane = saved.active_pane.min(tab.panes.len().saturating_sub(1));
                     tab.pair.ratio = saved.ratio.clamp(0.2, 0.8);
                 }
             }

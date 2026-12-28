@@ -102,7 +102,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dock.is_some() || self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
+        if self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
             return;
         }
         let mut pane = self.make_pane(path, None, Instant::now(), window, cx);

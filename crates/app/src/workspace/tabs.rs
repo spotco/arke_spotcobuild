@@ -737,7 +737,9 @@ impl Workspace {
         self.open_tab(path, ix + 1, true, window, cx);
     }
 
-    /// Tab context menu "Close other tabs": keeps only `keep`. Closed tabs can be restored with Ctrl+Shift+T.
+    /// Tab context menu "Close other tabs": keeps only `keep` (scoped to its docked leaf in
+    /// dock mode, or its side in legacy dual-pane mode). Closed tabs can be restored with
+    /// Ctrl+Shift+T.
     pub(crate) fn close_other_tabs(
         &mut self,
         keep: usize,
@@ -747,6 +749,18 @@ impl Workspace {
         let Some(id) = self.tabs.get(keep).map(|t| t.id) else {
             return;
         };
+        if let Some(dock) = &self.dock
+            && let Some(leaf) = dock.leaf_of_tab(id)
+            && let Some(leaf_tabs) = dock.leaf_tabs(leaf)
+        {
+            let doomed: Vec<u64> = leaf_tabs
+                .iter()
+                .copied()
+                .filter(|&other| other != id)
+                .collect();
+            self.close_tabs_by_id(&doomed, Some(id), window, cx);
+            return;
+        }
         // On its side of the window: the others on the same strip.
         let doomed: Vec<u64> = self.tabs[self.side_range(self.is_right(keep))]
             .iter()
