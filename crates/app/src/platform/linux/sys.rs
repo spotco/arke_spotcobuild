@@ -129,6 +129,9 @@ pub(crate) fn restore_window(window: WindowRef) {
     }
 }
 
+/// Begins interactive window resizing: not supported here (the window manager handles edge drags).
+pub(crate) fn size_window(_window: WindowRef) {}
+
 /// Re-reads the desktop's settings Arke follows: its UI and monospace fonts, through the desktop
 /// portal (`arke_platform::linux::desktop`). On a thread of its own, as the portal may be slow to
 /// start or missing; a change shows when each window next syncs its look (on activation). The

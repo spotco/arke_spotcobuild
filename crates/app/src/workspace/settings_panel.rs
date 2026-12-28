@@ -1261,6 +1261,9 @@ impl SettingsPanel {
         cx: &mut App,
     ) -> impl IntoElement + use<> {
         let workspace = self.workspace.upgrade();
+        let arke_open = workspace
+            .as_ref()
+            .is_some_and(|ws| ws.read(cx).arke_menu_open());
         let caption =
             workspace.map_or_default(|ws| ws.update(cx, |ws, cx| ws.page_caption(window, cx)));
         let middle = Workspace::page_title_middle(
@@ -1281,7 +1284,11 @@ impl SettingsPanel {
             .pr(theme::s_8())
             // Without the sidebar's column, what its top row had, as on the other pages.
             .when(theme::sidebar_gone(), |d| {
-                d.child(Workspace::window_lead_of(self.workspace.clone(), cx))
+                d.child(Workspace::window_lead_of(
+                    self.workspace.clone(),
+                    arke_open,
+                    cx,
+                ))
             })
             .children(middle)
             .children(caption)

@@ -642,7 +642,7 @@ fn failed_delete_names_the_program_and_retries_only_what_failed(cx: &mut TestApp
     assert_eq!(shell.ops().last(), Some(&retry));
     view.update(cx, |v, _| {
         assert_eq!(v.error, None);
-        assert_eq!(v.notice.text.as_deref(), Some(&*tn!("notice.recycled", 1)));
+        assert_eq!(v.notice.text, None, "routine recycle toast is suppressed");
     });
 
     // Undo goes back one step at a time: the retried file, then exactly the two that went the
@@ -845,31 +845,22 @@ fn recycling_offers_undo_on_the_notice_and_in_the_progress_center(cx: &mut TestA
 
     cx.simulate_keystrokes("down down delete");
     wait_until(cx, &view, "recycle", |v| {
-        names(v) == ["a.txt"] && v.running.count() == 0 && v.notice.text.is_some()
+        names(v) == ["a.txt"] && v.running.count() == 0
     });
-    let undo_id = view.update(cx, |v, _| {
-        assert_eq!(v.notice.text.as_deref(), Some(&*tn!("notice.recycled", 1)));
-        let (text, id) = v.notice.undo.clone().expect("the notice offers Undo");
-        assert_eq!(Some(text), v.notice.text.clone());
-        id
+    view.update(cx, |v, _| {
+        assert_eq!(v.notice.text, None, "routine recycle toast is suppressed");
     });
-    // Listed as moved to the Recycle Bin, not deleted, with the same undo.
-    let job = cx.update(|_, cx| {
-        crate::op_center::OpCenter::jobs(cx)
-            .iter()
-            .map(|j| (j.title(), j.undo))
-            .next_back()
-            .unwrap()
-    });
-    assert_eq!(
-        job,
+    // Listed as moved to the Recycle Bin, not deleted, with Undo in Operation History.
+    let (title, undo_id) = cx.update(|_, cx| {
+        let job = crate::op_center::OpCenter::jobs(cx).last().unwrap();
         (
-            t!("ops.recycle_one", name = "b.txt").into_owned(),
-            Some(undo_id)
+            job.title(),
+            job.undo.expect("Operation History offers Undo"),
         )
-    );
+    });
+    assert_eq!(title, t!("ops.recycle_one", name = "b.txt").into_owned());
 
-    // Something newer happens: the notice's Undo still puts back the recycled file.
+    // Something newer happens: the Operation History Undo still puts back the recycled file.
     cx.simulate_keystrokes("f2");
     cx.simulate_input("c");
     cx.simulate_keystrokes("enter");
@@ -877,7 +868,7 @@ fn recycling_offers_undo_on_the_notice_and_in_the_progress_center(cx: &mut TestA
     wait_until(cx, &view, "rename recorded", |v| v.running.count() == 0);
     view.update(cx, |v, cx| v.undo_op(undo_id, cx));
     wait_until(cx, &view, "undo", |v| {
-        v.running.count() == 0 && v.notice.text.as_deref() != Some(&*tn!("notice.recycled", 1))
+        v.running.count() == 0 && !shell.undone.lock().is_empty()
     });
     assert_eq!(
         *shell.undone.lock(),

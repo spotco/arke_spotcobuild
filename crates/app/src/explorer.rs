@@ -165,6 +165,7 @@ pub(crate) use menu::{
     action_room, icon_row_holds, menu_built_layout, menu_sample, most_buttons, pin_is_submenu,
     pin_look, widest as widest_menu,
 };
+pub(crate) use op_view::OpButtonStyle;
 #[cfg(test)]
 pub(crate) use preview::VideoShown;
 pub(crate) use preview::program_rows;
@@ -174,7 +175,7 @@ pub(crate) use preview::{PreviewBody, PreviewData};
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use selection::{OnRelease, press_selection};
 pub(crate) use top_bar::{
-    AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar, title_name_width,
+    AdminAlone, TitleLayout, admin_mark, page_search_row, tabs_in_title_bar, title_name_width,
     title_search_place,
 };
 

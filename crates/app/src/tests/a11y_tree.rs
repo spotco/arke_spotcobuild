@@ -888,8 +888,10 @@ fn tab_reaches_every_settings_control(cx: &mut TestAppContext) {
                 role(n) == "Button"
                     && n["aria"]["expanded"] == Value::Bool(false)
                     && !seen.contains(label(n))
-                    // The sidebar's "+" opens a card that takes the keyboard.
+                    // Sidebar overlays take the keyboard away from Settings.
                     && label(n) != t!("workspaces.save_these")
+                    && label(n) != t!("window.menu_tip")
+                    && label(n) != t!("ops.center_title")
             });
             let Some(next) = next else { break };
             seen.insert(label(next).to_owned());

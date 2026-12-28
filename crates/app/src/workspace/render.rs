@@ -582,10 +582,20 @@ impl Workspace {
     /// Places it cleanly below whichever tab strip row is visible (the window-level strip row
     /// outside dock mode or on full-window pages, or the top per-pane tab strip row in dock mode).
     pub(super) fn floating_pin_zone_top(&self, cx: &App) -> gpui::Pixels {
+        let compact = Self::compact_chrome(cx);
         if self.dock.is_some() && !self.full_page_shown() {
-            theme::h_bar() + theme::h_ctl_md() + theme::s_8()
+            let title_h = if compact && !Self::tabs_in_title(cx) && !theme::sidebar_gone() {
+                px(0.)
+            } else {
+                theme::h_bar()
+            };
+            title_h + theme::h_ctl_md() + theme::s_8()
         } else if Self::strip_own_row(cx) {
-            theme::h_bar() * 2. + theme::s_4()
+            if compact && !self.full_page_shown() && !self.home_open() {
+                theme::h_bar() + theme::s_4()
+            } else {
+                theme::h_bar() * 2. + theme::s_4()
+            }
         } else {
             theme::h_bar() + theme::s_4()
         }
@@ -794,7 +804,14 @@ impl Workspace {
                 .pr(theme::s_8())
                 .flex_none()
         };
+        let compact_lead = !in_title
+            && !part.is_right()
+            && Self::compact_chrome(cx)
+            && theme::sidebar_gone()
+            && !self.full_page_shown()
+            && !self.home_open();
         strip
+            .when(compact_lead, |d| d.child(self.window_lead(cx)))
             .when(edges.overflow && !in_title, |d| {
                 d.child(Self::strip_scroll_button(part, false, edges.back, cx))
             })
@@ -850,18 +867,19 @@ impl Workspace {
                 )
             })
             .when(!in_title, |d| {
-                d.children(self.strip_row_end(part, edges, cx))
+                d.children(self.strip_row_end(part, edges, window, cx))
             })
             .into_any_element()
     }
 
-    /// What the strip's own row has after the tabs: "+", the drag area, the saved workspace's
-    /// name with the Workspaces button, and the tab layout button; the last three once, at the
-    /// end of the row.
+    /// What the strip's own row has after the tabs: "+", the drag area, fallback operations/admin
+    /// controls when the sidebar is hidden in compact chrome, and the tab layout button; the
+    /// trailing controls appear once, at the end of the row.
     fn strip_row_end(
         &self,
         part: &tabstrip::StripPart,
         edges: tabstrip::StripEdges,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let side = part.two.then_some(part.is_right());
@@ -902,6 +920,17 @@ impl Workspace {
                 .into_any_element(),
         ];
         if part.ends_row() {
+            if Self::compact_chrome(cx)
+                && theme::sidebar_gone()
+                && !self.full_page_shown()
+                && !self.home_open()
+            {
+                let ops = self
+                    .active_view()
+                    .clone()
+                    .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
+                end.extend(ops);
+            }
             end.push(sidebar::tab_layout_button(true).into_any_element());
         }
         // After the tabs, so it reads their layout of this frame.

@@ -140,6 +140,19 @@ impl OpsList {
     }
 }
 
+/// Where the operation center button is drawn, which determines its shape and flyout anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpButtonStyle {
+    /// Compact icon button in the title bar / window lead (fallback when sidebar is hidden, and
+    /// standalone `PaneHost` tests).
+    TitleBar,
+    /// Full-width row immediately below the Arke top row in the expanded sidebar (`peek`: drawn
+    /// inside the collapsed-sidebar hover peek overlay, using a distinct element ID).
+    SidebarRow { peek: bool },
+    /// Square icon button immediately below the Arke icon in the collapsed sidebar rail.
+    Rail,
+}
+
 impl Explorer {
     /// The top bar's ring for the jobs `running`: its start and length, and whether all of them
     /// are paused. Then it stands still, grey, where they got to, as their bars do.
@@ -195,31 +208,43 @@ impl Explorer {
     }
 
     /// Top bar button plus its open list, with the line a screen reader is told of the jobs
-    /// ([`crate::op_news`]); takes no space when there are no jobs.
-    pub(super) fn render_op_center(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let button = self.op_center_and_list(window, cx)?;
-        let (turn, line) = OpCenter::news(cx).unzip();
-        Some(
-            div()
-                .id("op-news")
-                // For the line to be in: the button and the list have names of their own.
-                .role(gpui::Role::Group)
-                .flex_none()
-                .a11y_announce_each(turn.unwrap_or(0), || line)
-                .child(button)
-                .into_any_element(),
-        )
+    /// ([`crate::op_news`]).
+    pub(super) fn render_op_center(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        self.render_sidebar_op_center(OpButtonStyle::TitleBar, window, cx)
     }
 
-    fn op_center_and_list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Operation history trigger button and its flyout list, rendered in the sidebar (expanded row
+    /// or collapsed rail icon) or title-bar fallback, always visible even with zero jobs.
+    pub(crate) fn render_sidebar_op_center(
+        &self,
+        style: OpButtonStyle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = self.op_center_and_list(style, window, cx);
+        let (turn, line) = OpCenter::news(cx).unzip();
+        let news_id = match style {
+            OpButtonStyle::SidebarRow { peek: true } => "peek-op-news",
+            _ => "op-news",
+        };
+        div()
+            .id(news_id)
+            // For the line to be in: the button and the list have names of their own.
+            .role(gpui::Role::Group)
+            .flex_none()
+            .when(matches!(style, OpButtonStyle::SidebarRow { .. }), gpui::Styled::w_full)
+            .a11y_announce_each(turn.unwrap_or(0), || line)
+            .child(button)
+            .into_any_element()
+    }
+
+    fn op_center_and_list(
+        &self,
+        style: OpButtonStyle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let jobs = OpCenter::jobs(cx);
-        if jobs.is_empty() {
-            return None;
-        }
         // Newest first
         let rows: Vec<Row> = jobs
             .iter()
@@ -273,18 +298,21 @@ impl Explorer {
             .filter(|job| job.running())
             .find_map(crate::op_center::Job::speed_text);
         let ring = busy.then(|| self.header_ring(&running, overall, cx));
-        let button = button(ring, unseen, open, tip, speed, cx);
+        let button = button(style, ring, unseen, open, tip, speed, cx);
         let viewport = window.viewport_size();
         // A short window: the list ends above the window's edge (and scrolls) rather than being
-        // pushed up over its own button. It opens under the button, which is centered in the
-        // title row.
-        let top = (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4();
+        // pushed up over its own button.
+        let top = match style {
+            OpButtonStyle::TitleBar => (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4(),
+            OpButtonStyle::SidebarRow { .. } => theme::h_bar() + theme::h_row_side() + theme::s_8(),
+            OpButtonStyle::Rail => px(crate::workspace::RAIL_BUTTON) + theme::s_12(),
+        };
         let max_h = panel_max_h()
             .min(viewport.height - top - theme::s_8())
             .max(theme::h_ctl() * 2.);
         if !open {
             let Some(ghost) = &self.ops_list.closing else {
-                return Some(button.into_any_element());
+                return button.into_any_element();
             };
             let panel = crate::motion::leave(
                 panel(rows, max_h, cx),
@@ -292,7 +320,7 @@ impl Explorer {
                 0.,
                 -crate::motion::NUDGE,
             );
-            return Some(Self::op_center_with(button, None, panel));
+            return Self::op_center_with(style, button, None, panel);
         }
         let scrim = deferred(
             anchored().position(point(px(0.), px(0.))).child(
@@ -317,19 +345,43 @@ impl Explorer {
             0.,
             -crate::motion::NUDGE,
         );
-        Some(Self::op_center_with(button, Some(scrim), panel))
+        Self::op_center_with(style, button, Some(scrim), panel)
     }
 
-    /// The button with its list (open, or fading out) under it, right-aligned and kept inside the
-    /// window; `scrim` closes it on a click elsewhere.
+    /// The button with its list (open, or fading out), anchored cleanly inside the window without
+    /// clipping off the left or right edge; `scrim` closes it on a click elsewhere.
     fn op_center_with(
+        style: OpButtonStyle,
         button: gpui::Stateful<gpui::Div>,
         scrim: Option<gpui::Deferred>,
         panel: AnyElement,
     ) -> AnyElement {
+        let (anchor, offset) = match style {
+            OpButtonStyle::TitleBar => (
+                gpui::Anchor::TopRight,
+                div()
+                    .absolute()
+                    .top(theme::h_ctl() + theme::s_4())
+                    .right_0(),
+            ),
+            OpButtonStyle::SidebarRow { .. } => (
+                gpui::Anchor::TopLeft,
+                div()
+                    .absolute()
+                    .top(theme::h_row_side() + theme::s_4())
+                    .left(theme::s_12()),
+            ),
+            OpButtonStyle::Rail => (
+                gpui::Anchor::TopLeft,
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(crate::workspace::RAIL_BUTTON) + theme::s_8()),
+            ),
+        };
         let flyout = deferred(
             anchored()
-                .anchor(gpui::Anchor::TopRight)
+                .anchor(anchor)
                 .snap_to_window_with_margin(theme::s_8())
                 .child(panel),
         )
@@ -337,23 +389,35 @@ impl Explorer {
         div()
             .relative()
             .flex_none()
+            .when(
+                matches!(style, OpButtonStyle::SidebarRow { .. }),
+                gpui::Styled::w_full,
+            )
             .child(button)
             .children(scrim)
-            .child(
-                div()
-                    .absolute()
-                    .top(theme::h_ctl() + theme::s_4())
-                    .right_0()
-                    .child(flyout),
-            )
+            .child(offset.child(flyout))
             .into_any_element()
     }
 }
 
-/// Top bar button: a ring while running (`ring`: its start and length in turns, and whether every
-/// job running is paused, which greys it as their bars are), a check when done, and a dot if
-/// something finished while the list was closed.
+/// Unseen finished/failed status dot on the operation center button.
+fn unseen_dot(failed: bool) -> gpui::Div {
+    div()
+        .size(theme::s_6())
+        .flex_none()
+        .rounded(theme::R_FULL)
+        .bg(if failed {
+            theme::danger()
+        } else {
+            theme::signal()
+        })
+}
+
+/// Operation center trigger button: a ring while running (`ring`: its start and length in turns,
+/// and whether every job running is paused, which greys it as their bars are), `Icon::History` at
+/// rest, and a dot if something finished while the list was closed.
 fn button(
+    style: OpButtonStyle,
     ring: Option<(f32, f32, bool)>,
     unseen: Option<bool>,
     open: bool,
@@ -362,60 +426,105 @@ fn button(
     cx: &mut Context<Explorer>,
 ) -> gpui::Stateful<gpui::Div> {
     let busy = ring.is_some();
-    div()
-        .id("op-center")
-        .debug_selector(|| "op-center".to_owned())
+    let glyph = if let Some((start, sweep, paused)) = ring {
+        self::ring(start, sweep, paused).into_any_element()
+    } else {
+        svg()
+            .path(Icon::History.path())
+            .size(theme::icon())
+            .flex_none()
+            .text_color(if open {
+                theme::text()
+            } else {
+                theme::text_muted()
+            })
+            .into_any_element()
+    };
+    let (id, selector): (&'static str, &'static str) = match style {
+        OpButtonStyle::SidebarRow { peek: true } => ("peek-op-center", "peek-op-center"),
+        _ => ("op-center", "op-center"),
+    };
+    let base = div()
+        .id(id)
+        .debug_selector(move || selector.to_owned())
         .a11y_button(tip.clone())
         .a11y_open_close(open, cx.entity().downgrade(), |this, _, cx| {
             this.toggle_ops(cx);
         })
         .relative()
-        .h(theme::h_ctl())
-        .min_w(theme::h_ctl())
-        .px(if speed.is_some() { theme::s_8() } else { px(0.) })
-        .gap(theme::s_6())
         .flex()
         .flex_none()
         .items_center()
-        .justify_center()
         .rounded(theme::r_8())
         .cursor_pointer()
-        .when(open, |d| d.bg(theme::wash_strong()))
-        .hover(|s| s.bg(theme::wash_strong()))
-        .children(speed.filter(|_| busy).map(|speed| {
-            div()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_muted())
-                .child(speed)
-        }))
-        .child(if let Some((start, sweep, paused)) = ring {
-            self::ring(start, sweep, paused).into_any_element()
-        } else {
-            svg()
-                .path(Icon::History.path())
-                .size(theme::icon())
-                .text_color(theme::text_muted())
-                .into_any_element()
-        })
-        // Finished while the list was closed: dot in the top-right (red if anything failed)
-        .children(unseen.filter(|_| !open).map(|failed| {
-            div()
-                .absolute()
-                .top(theme::s_4())
-                .right(theme::s_4())
-                .size(theme::s_6())
-                .rounded(theme::R_FULL)
-                .bg(if failed {
-                    theme::danger()
-                } else {
-                    theme::signal()
-                })
-        }))
-        // No tooltip while its list is open: it would sit on top of it.
-        .when(!open, |d| d.tooltip_below(tip))
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.toggle_ops(cx);
-        }))
+        }));
+    let speed_el = speed.filter(|_| busy).map(|speed| {
+        div()
+            .flex_none()
+            .text_size(theme::fs_12())
+            .text_color(theme::text_muted())
+            .child(speed)
+    });
+    let corner_dot = |failed: bool| {
+        unseen_dot(failed)
+            .absolute()
+            .top(theme::s_4())
+            .right(theme::s_4())
+    };
+    match style {
+        OpButtonStyle::SidebarRow { .. } => base
+            .mx(theme::s_8())
+            .ml(theme::s_12())
+            .h(theme::h_row_side())
+            .px(theme::s_8())
+            .gap(theme::s_8())
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(glyph)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::fs_13())
+                    .text_color(if open || busy {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .child(tip),
+            )
+            .children(speed_el)
+            .children(unseen.filter(|_| !open).map(unseen_dot)),
+        OpButtonStyle::Rail => base
+            .size(px(crate::workspace::RAIL_BUTTON))
+            .justify_center()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(glyph)
+            .children(unseen.filter(|_| !open).map(corner_dot))
+            .when(!open, |d| d.tooltip(crate::workspace::tooltip(tip))),
+        OpButtonStyle::TitleBar => base
+            .h(theme::h_ctl())
+            .min_w(theme::h_ctl())
+            .px(if speed_el.is_some() {
+                theme::s_8()
+            } else {
+                px(0.)
+            })
+            .gap(theme::s_6())
+            .justify_center()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .hover(|s| s.bg(theme::wash_strong()))
+            .children(speed_el)
+            .child(glyph)
+            // Finished while the list was closed: dot in the top-right (red if anything failed)
+            .children(unseen.filter(|_| !open).map(corner_dot))
+            // No tooltip while its list is open: it would sit on top of it.
+            .when(!open, |d| d.tooltip_below(tip)),
+    }
 }
 
 /// The open list: the header (title, "Pause queue", "Clear finished"), a hairline, then one row
@@ -429,12 +538,26 @@ fn panel(
     let any_finished = rows.iter().any(|row| row.state != JobState::Running);
     let any_running = rows.iter().any(|row| row.state == JobState::Running);
     let paused = crate::op_queue::paused();
-    let mut list: Vec<AnyElement> = Vec::with_capacity(rows.len() * 2);
-    for (ix, row) in rows.into_iter().enumerate() {
-        if ix > 0 {
-            list.push(rule(format!("op-center-rule-{ix}")).into_any_element());
+    let mut list: Vec<AnyElement> = Vec::with_capacity(rows.len().max(1) * 2);
+    if rows.is_empty() {
+        list.push(
+            div()
+                .id("op-center-empty")
+                .debug_selector(|| "op-center-empty".to_owned())
+                .px(theme::s_8())
+                .py(theme::s_12())
+                .text_size(theme::fs_13())
+                .text_color(theme::text_muted())
+                .child(t!("ops.center_empty").into_owned())
+                .into_any_element(),
+        );
+    } else {
+        for (ix, row) in rows.into_iter().enumerate() {
+            if ix > 0 {
+                list.push(rule(format!("op-center-rule-{ix}")).into_any_element());
+            }
+            list.push(job_row(ix, row, cx));
         }
-        list.push(job_row(ix, row, cx));
     }
     div()
         .id("op-center-panel")

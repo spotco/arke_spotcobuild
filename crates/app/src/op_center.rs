@@ -398,12 +398,12 @@ impl Job {
         parts.join(&t!("ops.separator"))
     }
 
-    /// What a system notification says of it once it is done or failed, if it took long enough for
-    /// someone to have gone on to something else: a title and a line of text. Whoever cancelled it
-    /// knows.
+    /// What a system notification says of it once it fails, if it took long enough for someone to
+    /// have gone on to something else: a title and a line of text. Routine completions stay quiet
+    /// in Operation History, and whoever cancelled it knows.
     fn notice(&self) -> Option<(String, String)> {
-        let ended = matches!(self.state, JobState::Done { .. } | JobState::Failed(_));
-        (ended && self.started.elapsed() >= NOTICE_AFTER)
+        let failed = matches!(self.state, JobState::Failed(_));
+        (failed && self.started.elapsed() >= NOTICE_AFTER)
             .then(|| (self.title_parts().text(), self.detail()))
     }
 

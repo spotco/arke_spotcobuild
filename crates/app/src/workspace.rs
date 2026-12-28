@@ -94,6 +94,7 @@ pub(crate) use follow_rename::{
 };
 pub(crate) use home_page::home_on;
 pub(crate) use look::{apply_theme, chosen_accent};
+pub(crate) use rail::BUTTON as RAIL_BUTTON;
 pub(crate) use report_page::{ReportDraft, ReportNote};
 pub(crate) use sidebar::location_name;
 // Tests read the Settings page's own state.
@@ -918,6 +919,11 @@ impl Workspace {
     fn horizontal_tabs(cx: &App) -> bool {
         cx.try_global::<crate::settings::GlobalSettings>()
             .is_some_and(|g| g.0.read(cx).settings.tab_layout == TabLayout::Horizontal)
+    }
+
+    /// Compact window chrome (#380): hides the standalone title row and persistent window buttons.
+    pub(crate) fn compact_chrome(cx: &App) -> bool {
+        SettingsStore::try_global(cx).is_none_or(|s| s.read(cx).settings.compact_chrome)
     }
 }
 

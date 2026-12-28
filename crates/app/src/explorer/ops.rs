@@ -575,9 +575,6 @@ pub(crate) struct OpFollowUp {
     undo: Option<Undo>,
     /// Job id in the progress center, if listed there.
     job: Option<u64>,
-    /// Say what happened once it's done, with an Undo button (quiet operations otherwise only
-    /// show in the progress center).
-    announce: Option<Announce>,
     /// Subject known only later (paste has to read the clipboard first).
     subject: Option<(String, usize)>,
     /// The operation that ran, so its undo knows how to redo it (boxed: events stay small).
@@ -706,10 +703,6 @@ impl OpFollowUp {
             .into_iter()
             .filter(|path| !staying.contains(path))
             .collect();
-        self.announce = self
-            .announce
-            .filter(|_| !fitting.is_empty())
-            .map(|_| Announce::Recycled(fitting.len()));
         let op = FileOp::Delete {
             paths: fitting,
             recycle: true,
@@ -723,14 +716,6 @@ impl OpFollowUp {
             self.purge = over;
         }
         (self, op)
-    }
-
-    /// This follow-up, announcing `count` recycled items.
-    pub(crate) fn recycled(self, count: usize) -> Self {
-        Self {
-            announce: Some(Announce::Recycled(count)),
-            ..self
-        }
     }
 }
 
@@ -865,23 +850,6 @@ impl Awaited {
             .is_some_and(arrived_hidden)
         {
             self.rename_after_compress = None;
-        }
-    }
-}
-
-/// Short "done" notice with Undo for the one operation whose slip needs an immediate way back:
-/// deleting by mistake. Every other finished operation stays quiet and is listed in the
-/// operation center.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Announce {
-    /// Moved to the Recycle Bin, with the item count.
-    Recycled(usize),
-}
-
-impl Announce {
-    pub(crate) fn text(self) -> String {
-        match self {
-            Self::Recycled(count) => tn!("notice.recycled", count).into_owned(),
         }
     }
 }
@@ -2996,7 +2964,6 @@ impl Explorer {
         let follow = OpFollowUp {
             dest: self.current_path().map(PathBuf::from),
             deleted: reselect,
-            announce: recycle.then_some(Announce::Recycled(paths.len())),
             ..OpFollowUp::default()
         };
         // Permanent delete always confirms since it can't be recovered. Recycling doesn't by
@@ -4391,16 +4358,8 @@ impl Explorer {
     pub(crate) fn retry_op(&mut self, op: FileOp, cx: &mut Context<Self>) {
         self.error = None;
         self.error_action = None;
-        let announce = match &op {
-            FileOp::Delete {
-                paths,
-                recycle: true,
-            } => Some(Announce::Recycled(paths.len())),
-            _ => None,
-        };
         let follow = OpFollowUp {
             dest: self.current_path().map(PathBuf::from),
-            announce,
             ..OpFollowUp::default()
         };
         self.run_op(op, follow, cx);
@@ -4607,11 +4566,6 @@ impl Explorer {
             {
                 log::warn!("new {name}: not filled: {e}");
             }
-            // Windows asked whether to delete them for good: not "moved to the Recycle Bin".
-            let for_good = &progress.deleted_for_good;
-            let announce = follow
-                .announce
-                .filter(|_| !for_good.load(std::sync::atomic::Ordering::Relaxed));
             deliver(
                 &tx,
                 AppEvent::OpFinished {
@@ -4622,7 +4576,6 @@ impl Explorer {
                         job,
                         op: Some(Box::new(op)),
                         reruns,
-                        announce,
                         ..follow
                     }),
                 },
@@ -4785,11 +4738,6 @@ impl Explorer {
             if let Some(job) = follow.job {
                 crate::op_center::OpCenter::set_redo(cx, job, redo_id);
             }
-        }
-        if let (Some(announce), Ok(OpOutcome::Done)) = (follow.announce, &result) {
-            let text = announce.text();
-            self.notice.undo = undo_id.map(|id| (text.clone(), id));
-            self.notice.text = Some(text);
         }
         self.finish_rename_in_flight(
             follow.op.as_deref(),

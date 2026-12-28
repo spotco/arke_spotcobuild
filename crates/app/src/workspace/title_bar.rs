@@ -42,26 +42,30 @@ impl Workspace {
         Self::horizontal_tabs(cx) && !Self::tabs_in_title(cx)
     }
 
-    /// The end of a page's own title row: the operations button while there are jobs, as a
-    /// folder tab's title row has it (#2821), and the window buttons; none with the tabs in the
-    /// title bar, whose row has them.
+    /// The end of a page's own title row: fallback operations button and admin mark when not
+    /// drawn in the sidebar, plus window caption buttons only when conventional chrome is enabled
+    /// (`!compact_chrome`); none with the tabs in the title bar, whose row has them.
     pub(super) fn page_caption(&self, window: &Window, cx: &mut App) -> Vec<AnyElement> {
         if Self::tabs_in_title(cx) {
             return Vec::new();
         }
-        let ops = self
-            .active_view()
-            .clone()
-            .update(cx, |e, cx| e.render_title_ops(window, cx));
-        let buttons = crate::explorer::caption_buttons(window).into_any_element();
-        ops.into_iter().chain([buttons]).collect()
+        let compact = Self::compact_chrome(cx);
+        let gone = theme::sidebar_gone();
+        let ops = self.active_view().clone().update(cx, |e, cx| {
+            e.render_title_ops(gone, !compact || gone, window, cx)
+        });
+        let mut out: Vec<AnyElement> = ops.into_iter().collect();
+        if !compact {
+            out.push(crate::explorer::caption_buttons(window).into_any_element());
+        }
+        out
     }
 
     /// The start of a page's own title row (tabs on top in a row of their own): the mark and
     /// Settings while the sidebar's column isn't drawn ([`Self::window_lead`]), as a folder
     /// tab's title row has them.
-    pub(super) fn page_lead(cx: &mut Context<Self>) -> Option<AnyElement> {
-        theme::sidebar_gone().then(|| Self::window_lead(cx))
+    pub(super) fn page_lead(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::sidebar_gone().then(|| self.window_lead(cx))
     }
 
     /// The middle of a page's own title row (the tabs not in the title bar): the page's `name`
@@ -215,13 +219,18 @@ impl Workspace {
     pub(super) fn render_title_tabs(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let cells = self.title_cells.clone();
         let (left, right) = self.strip_parts();
-        let ops = self
-            .active_view()
-            .clone()
-            .update(cx, |e, cx| e.render_title_ops(window, cx));
-        // The window buttons and the space after them, which the bands above and below the
-        // controls leave alone (maximized, the buttons reach up to the screen edge).
-        let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8() * 2.;
+        let compact = Self::compact_chrome(cx);
+        let gone = theme::sidebar_gone();
+        let ops = self.active_view().clone().update(cx, |e, cx| {
+            e.render_title_ops(gone, !compact || gone, window, cx)
+        });
+        // The window buttons (in conventional chrome) and the space after them, which the bands
+        // above and below the controls leave alone (maximized, the buttons reach the screen edge).
+        let caption_w = if compact {
+            theme::s_8()
+        } else {
+            theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8() * 2.
+        };
         div()
             .id("title-row")
             .debug_selector(|| "title-row".to_owned())
@@ -245,7 +254,9 @@ impl Workspace {
                     // Back to the sidebar, as at the end of the strip's own row.
                     .child(super::sidebar::tab_layout_button(true))
                     .children(ops)
-                    .child(crate::explorer::caption_buttons(window))
+                    .when(!compact, |d| {
+                        d.child(crate::explorer::caption_buttons(window))
+                    })
                     .child(
                         drag_area("title-end", cx)
                             .debug_selector(|| "title-end".to_owned())
@@ -288,7 +299,7 @@ impl Workspace {
             }))
             // Without the sidebar's column, what it had: the mark, Settings and the workspaces.
             .when(first && theme::sidebar_gone(), |d| {
-                d.child(Self::window_lead(cx))
+                d.child(self.window_lead(cx))
             })
             .child(drag_area("title-start", cx).flex_none().w(theme::s_8()).h_full())
 
@@ -332,13 +343,57 @@ impl Workspace {
     /// The start of the title row while the sidebar's column isn't drawn (`theme::sidebar_gone`,
     /// every section hidden with the tabs on top): the Arke mark and Settings, which its top row
     /// and its foot had.
-    pub(super) fn window_lead(cx: &mut Context<Self>) -> AnyElement {
-        Self::window_lead_of(cx.entity().downgrade(), cx)
+    pub(super) fn window_lead(&self, cx: &mut Context<Self>) -> AnyElement {
+        Self::window_lead_of(cx.entity().downgrade(), self.arke_menu_open(), cx)
     }
 
     /// [`Self::window_lead`] for a view of the window other than the workspace (Settings).
-    pub(super) fn window_lead_of(ws: gpui::WeakEntity<Self>, cx: &gpui::App) -> AnyElement {
+    pub(super) fn window_lead_of(
+        ws: gpui::WeakEntity<Self>,
+        open: bool,
+        cx: &gpui::App,
+    ) -> AnyElement {
+        use crate::a11y::A11yExt as _;
         let workspaces = Self::workspaces_button(ws.clone());
+        let tip = t!("window.menu_tip").into_owned();
+        let ws_left = ws.clone();
+        let ws_right = ws.clone();
+        let brand = div()
+            .id("arke-menu-button")
+            .debug_selector(|| "arke-menu-button".to_owned())
+            .a11y_button(tip.clone())
+            .a11y_open_close(open, ws.clone(), |this, window, cx| {
+                this.open_arke_window_menu(
+                    None,
+                    gpui::point(theme::s_8(), theme::h_bar()),
+                    window,
+                    cx,
+                );
+            })
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(crate::brand::sidebar_mark())
+            .when(!open, |d| d.tooltip_below(tip))
+            .on_click(move |e: &ClickEvent, window, cx| {
+                let _ = ws_left.update(cx, |this, cx| {
+                    this.open_arke_window_menu(None, e.position(), window, cx);
+                });
+            })
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                move |e: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let _ = ws_right.update(cx, |this, cx| {
+                        this.open_arke_window_menu(None, e.position, window, cx);
+                    });
+                },
+            );
         div()
             .debug_selector(|| "window-lead".to_owned())
             .flex()
@@ -347,7 +402,7 @@ impl Workspace {
             .gap(theme::s_4())
             // After the window's gap before the paper (`theme::sidebar_width`).
             .pl(theme::s_8())
-            .child(crate::brand::sidebar_mark())
+            .child(brand)
             .child(
                 crate::components::IconButton::new(
                     "title-settings",

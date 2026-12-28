@@ -63,7 +63,7 @@ mod tree;
 pub(super) use favorites::{favorite_label, home_favorites, recycle_menu};
 pub(super) use foot::{Place as DrawnAt, Shape, noting};
 pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
-pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
+pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
 pub(super) use tabs::tab_layout_button;
@@ -216,10 +216,12 @@ pub(super) enum SidebarAction {
     RequireSecure(PathBuf),
     /// Add to or remove from global search's network locations.
     ToggleSearchNetwork(PathBuf),
-    /// Window menu (right click on the title bar).
+    /// Window menu (Arke icon menu or right click on the title bar).
     WindowMinimize,
     WindowMaximize,
     WindowRestore,
+    WindowMove,
+    WindowResize,
     WindowClose,
     OpenSettings,
     OpenRecycleInNewTab,
@@ -358,6 +360,8 @@ pub(super) struct SidebarProps {
     pub(super) workspace_name: Option<String>,
     /// The card for a new workspace is open: "+" stays marked, and closes it.
     pub(super) making_workspace: bool,
+    /// The top-left Arke icon's window menu is currently open.
+    pub(super) arke_menu_open: bool,
     /// The window's tabs.
     pub(super) tabs: TabsSnapshot,
 }
@@ -613,7 +617,9 @@ pub(crate) struct Sidebar {
     pub(super) foot_scroll: gpui::ScrollHandle,
     foot_revealed: std::cell::RefCell<Option<(Option<String>, usize)>>,
     /// Where the current workspace's icon and the tabs' heading are: their list opens there. The
-    /// bottom row (the full sidebar's only) and its "+": a workspace's card does.
+    /// bottom row (the full sidebar's only) and its "+": a workspace's card does. The top-left
+    /// Arke icon: its window menu opens below it.
+    pub(super) brand_at: foot::Place,
     foot_here: foot::Place,
     heading_at: foot::Place,
     pub(super) foot_row: foot::Place,
@@ -651,6 +657,8 @@ impl Sidebar {
                 Stores::SETTINGS
                     | Stores::SHELF
                     | Stores::WORKSPACES
+                    | Stores::OPS
+                    | Stores::UNDO
                     | Stores::UPDATE
                     | Stores::BIN
                     | Stores::DRIVES,
@@ -702,6 +710,7 @@ impl Sidebar {
             arrived: (None, crate::motion::Cue::default()),
             foot_scroll: ScrollHandle::new(),
             foot_revealed: std::cell::RefCell::default(),
+            brand_at: foot::Place::default(),
             foot_here: foot::Place::default(),
             heading_at: foot::Place::default(),
             foot_row: foot::Place::default(),
@@ -1275,6 +1284,7 @@ impl Workspace {
             nav_tips: (self.nav_tip(true, cx), self.nav_tip(false, cx)),
             workspace_name: self.shown_workspace_name(cx),
             making_workspace: self.making_workspace(cx),
+            arke_menu_open: self.arke_menu_open(),
             tabs,
         }
     }
@@ -1307,7 +1317,8 @@ impl Sidebar {
             .w_full()
             .flex()
             .flex_col()
-            .children(self.render_brand_row(cx))
+            .children(self.render_brand_row(false, cx))
+            .children(self.render_sidebar_op_center(false, window, cx))
             // Above the places while it is the first section (R-10); among them otherwise.
             .children(
                 Self::home_sticky(cx)
@@ -1331,6 +1342,7 @@ impl Render for Sidebar {
         self.window_scale.set(window.scale_factor());
         // Each is noted again where it is drawn, if it still is.
         for place in [
+            &self.brand_at,
             &self.foot_here,
             &self.heading_at,
             &self.foot_row,
@@ -1359,7 +1371,7 @@ impl Render for Sidebar {
             .flex()
             .flex_col()
             .when(collapsed, |d| d.child(self.render_rail(window, cx)))
-            .children(self.render_peek(cx))
+            .children(self.render_peek(window, cx))
             .when(!collapsed, |d| {
                 d.child(self.render_full_sidebar(window, cx))
             });

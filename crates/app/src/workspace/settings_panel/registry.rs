@@ -1151,6 +1151,22 @@ pub(super) static ROWS: &[Row] = &[
         startup::single_window,
     )
     .holds(on_off!(single_window)),
+    Row::new(
+        (P::TabsWindows, G::Windows, 30),
+        "compact-chrome",
+        "settings.compact_chrome",
+        tabs_sidebar::compact_chrome,
+    )
+    .words(&[
+        "title bar",
+        "window buttons",
+        "minimize",
+        "maximize",
+        "close",
+        "compact",
+        "chrome",
+    ])
+    .holds(on_off!(compact_chrome)),
     // Sidebar and Home.
     Row::new(
         (P::SidebarHome, G::Sidebar, 10),

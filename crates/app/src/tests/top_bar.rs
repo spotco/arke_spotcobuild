@@ -25,7 +25,8 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
-/// The title row has Windows' shield only while Arke runs as administrator on its own (#955).
+/// Arke shows Windows' shield only while running as administrator on its own (#955): in the
+/// sidebar top row in compact chrome, and in the conventional title row when `compact_chrome = false`.
 #[gpui::test]
 fn the_title_row_marks_an_administrators_arke(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -35,7 +36,21 @@ fn the_title_row_marks_an_administrators_arke(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("admin-mark").is_none());
     cx.update(|_, cx| cx.set_global(crate::explorer::AdminAlone));
     settle(cx);
-    let mark = cx.debug_bounds("admin-mark").expect("the shield");
+    let mark = cx
+        .debug_bounds("admin-mark")
+        .expect("the shield in compact chrome");
+    let sidebar = cx.debug_bounds("sidebar-column").expect("the sidebar");
+    assert!(mark.left() >= sidebar.left() && mark.right() <= sidebar.right());
+
+    // Conventional chrome fallback: the shield sits on the right side of the standalone title row.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
+    });
+    settle(cx);
+    let mark = cx
+        .debug_bounds("admin-mark")
+        .expect("the shield in conventional chrome");
     let row = cx.debug_bounds("title-row").expect("the title row");
     assert!(mark.left() > row.center().x && mark.right() <= row.right());
 }
@@ -177,16 +192,19 @@ const LONG_QUERY: &str = "quarterly budget review summary for the acme corporati
 #[gpui::test]
 fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
-    let title = bounds(cx, "title-row");
+    assert!(
+        cx.debug_bounds("title-row").is_none(),
+        "default compact chrome omits standalone title row"
+    );
     assert!(
         cx.debug_bounds("filter-box").is_none(),
-        "top bar search input is removed from title row"
+        "top bar search input is removed"
     );
     assert!(cx.debug_bounds("search-panel").is_none());
-    // The pane's own row, below: Up, the path bar, then the trailing menu.
+    // The pane's own row sits right at the top: Up, the path bar, then the trailing menu.
     let row = bounds(cx, "pane-row");
     let path = bounds(cx, "path-bar");
-    assert!(row.top() >= title.bottom());
+    assert!(row.top() < theme::h_bar());
     assert!(path.top() >= row.top() && path.bottom() <= row.bottom());
     assert!(
         path.size.width > px(600.),
@@ -229,6 +247,11 @@ fn long_text_in_popup_search_stays_inside_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn splitting_the_tab_does_not_move_the_title_row(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
+    });
+    settle(cx);
     let title = bounds(cx, "title-row");
     split(&ws, &left, cx);
     assert_eq!(bounds(cx, "title-row"), title);
@@ -296,7 +319,7 @@ fn the_searched_pane_is_outlined_while_typing(cx: &mut TestAppContext) {
     cx.dispatch_action(FocusFilter);
     settle(cx);
     let outline = bounds(cx, "search-target");
-    assert!(outline.top() >= bounds(cx, "title-row").bottom());
+    assert!(outline.top() >= px(0.));
     view.update_in(cx, Explorer::cancel_path_edit);
     settle(cx);
     assert!(cx.debug_bounds("search-target").is_none());
@@ -320,10 +343,15 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
 }
 
 /// A press anywhere outside the path input ends editing, also on parts that don't take focus:
-/// the column headers and the title row.
+/// the column headers and the title row (in conventional chrome).
 #[gpui::test]
 fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1000.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
+    });
+    settle(cx);
     let editing = super::path_bar::editing_path;
     for target in ["headers", "title"] {
         cx.dispatch_action(FocusPathBar);
@@ -479,7 +507,7 @@ fn the_active_pane_has_a_thin_outline_and_a_faint_tint(cx: &mut TestAppContext) 
     split(&ws, &left, cx);
     let outline = bounds(cx, "active-pane-outline");
     assert!(outline.size.width < px(1600.) / 2.);
-    assert!(outline.top() >= bounds(cx, "title-row").bottom());
+    assert!(outline.top() >= px(0.));
     assert_eq!(
         bounds(cx, "active-pane-tint"),
         outline,
@@ -598,8 +626,7 @@ fn a_click_in_the_shared_preview_leaves_the_search_box(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 800.);
-    let caption = bounds(cx, "caption-lead");
-    assert!(caption.right() + theme::h_ctl() * 3. <= px(800.));
+    assert!(bounds(cx, "arke-menu-button").right() <= px(800.));
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
     cx.simulate_keystrokes("alt-shift-f");
     settle(cx);
@@ -1431,15 +1458,18 @@ fn the_sort_button_sits_before_the_view_switcher(cx: &mut TestAppContext) {
     );
 }
 
-/// Tabs on top, as in VS Code: the title row (search, window buttons) stays on top, as with tabs
-/// in the sidebar; the tab strip goes under it, over the panes.
+/// Tabs on top in conventional chrome (`compact_chrome = false`): the title row (window buttons)
+/// stays on top, and the tab strip goes under it, over the panes.
 #[gpui::test]
 fn horizontal_tabs_go_under_the_title_row(cx: &mut TestAppContext) {
     let (ws, _view, cx) = open_deep(cx, 1000.);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                |st| {
+                    st.compact_chrome = false;
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                },
                 cx,
             );
         });

@@ -5126,16 +5126,21 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     settle(cx);
-    let middle = |cx: &mut VisualTestContext, selector: &'static str| {
+    let rect = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} drawn"))
-            .center()
-            .y
     };
-    let (home, row) = (middle(cx, "open-home"), middle(cx, "pane-row"));
+    let arke = rect(cx, "arke-menu-button");
+    let ops = rect(cx, "op-center");
+    let home = rect(cx, "open-home");
+    let row = rect(cx, "pane-row");
     assert!(
-        (home - row).abs() < gpui::px(0.5),
-        "tabs in the sidebar: Home at {home:?}, the pane's row at {row:?}"
+        ops.top() >= arke.bottom() - gpui::px(2.) && home.top() >= ops.bottom() - gpui::px(2.),
+        "sidebar stacks Arke icon -> op-center -> Home: arke={arke:?}, ops={ops:?}, home={home:?}"
+    );
+    assert!(
+        row.top() < crate::theme::h_bar(),
+        "compact chrome pulls pane-row to the top band: {row:?}"
     );
 
     cx.update(|_, cx| {
@@ -5147,10 +5152,10 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
         });
     });
     settle(cx);
-    let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
+    let tab = rect(cx, "tab-0");
     assert!(
-        (home - tab).abs() < gpui::px(0.5),
-        "tabs on top: Home at {home:?}, the tab at {tab:?}"
+        tab.top() < crate::theme::h_bar(),
+        "tabs on top: tab strip sits in the top band in compact chrome: {tab:?}"
     );
 }
 

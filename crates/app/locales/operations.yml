@@ -4228,6 +4228,24 @@ ops.center_clear:
   uk: Очистити завершені
   sk: Vymazať dokončené
   cs: Vymazat dokončené
+ops.center_empty:
+  en: "No recent file operations"
+  zh-TW: "沒有最近的檔案操作"
+  zh-CN: "没有最近的文件操作"
+  de: "Keine aktuellen Dateivorgänge"
+  es: "No hay operaciones de archivos recientes"
+  pt-BR: "Nenhuma operação de arquivo recente"
+  ja: "最近のファイル操作はありません"
+  ru: "Нет недавних файловых операций"
+  fr: "Aucune opération de fichier récente"
+  ko: "최근 파일 작업 없음"
+  th: "ไม่มีการดำเนินการกับไฟล์ล่าสุด"
+  vi: "Không có thao tác tệp gần đây"
+  it: "Nessuna operazione recente sui file"
+  pl: "Brak ostatnich operacji na plikach"
+  uk: "Немає останніх файлових операцій"
+  sk: "Žiadne nedávne operácie so súbormi"
+  cs: "Žádné nedávné operace se soubory"
 ops.subject_one:
   en: "%{op} “%{name}”"
   zh-TW: "%{op}「%{name}」"

@@ -1224,6 +1224,10 @@ pub(crate) struct Settings {
     pub(crate) file_icons: FileIcons,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
+    /// Hide the standalone title bar and persistent Minimize/Maximize/Close controls to give
+    /// folder panes more vertical room (#380). On by default; off restores the conventional
+    /// title bar and caption buttons.
+    pub(crate) compact_chrome: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
     pub(crate) sidebar_peek: bool,
     /// This PC's tree opens down to the current folder and scrolls to it (#241); off, the tree
@@ -1615,6 +1619,7 @@ impl Default for Settings {
             dark_shade: DarkShade::default(),
             file_icons: FileIcons::default(),
             sidebar_collapsed: false,
+            compact_chrome: true,
             sidebar_peek: false,
             sidebar_follow: false,
             collapsed_sections: Vec::new(),

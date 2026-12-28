@@ -431,20 +431,48 @@ impl Workspace {
         }
     }
 
-    /// The title row (search box, window buttons) over the tab's panes. The active pane draws it,
-    /// with its own search box; it spans both panes of a split, so splitting doesn't move it.
-    /// With the tabs in the title bar the window draws the title row (`title_bar.rs`), and the
-    /// search is in each pane's path box.
-    /// A side showing Home has Home's title row while it is the active one (#1031).
+    /// The title row over the tab's panes when conventional chrome is active (`!compact_chrome`),
+    /// or omitted in default compact chrome (#380) so single, split, and docked panes reclaim the
+    /// full title-bar height. With tabs in the title bar the window draws the tab row itself
+    /// (`title_bar.rs`). A side showing Home keeps Home's header while it is the active one
+    /// (#1031).
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let compact = Self::compact_chrome(cx);
         let home_row = self.home_title_row(window, cx);
         let title_row = home_row.or_else(|| {
             if Self::tabs_in_title(cx) {
                 return None;
             }
+            if compact {
+                // When the sidebar is completely hidden in horizontal dock mode (no top tab strip
+                // above the docked panes), keep a slim lead bar with the Arke icon, settings,
+                // workspaces, operation history, and drag handle.
+                if theme::sidebar_gone() && self.dock.is_some() {
+                    let ops = self
+                        .active_view()
+                        .clone()
+                        .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
+                    return Some(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(theme::h_bar())
+                            .pr(theme::s_8())
+                            .child(self.window_lead(cx))
+                            .child(super::drag_area("dock-lead-drag", cx).flex_1().h_full())
+                            .children(ops)
+                            .into_any_element(),
+                    );
+                }
+                return None;
+            }
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
-            let row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+            let include_ops = theme::sidebar_gone();
+            let row = view.update(cx, |e, cx| {
+                e.render_title_row_for(&title, include_ops, window, cx)
+            });
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
             if !theme::sidebar_gone() {
@@ -455,7 +483,7 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .child(Self::window_lead(cx))
+                    .child(self.window_lead(cx))
                     .child(div().flex_1().min_w_0().child(row))
                     .into_any_element(),
             )

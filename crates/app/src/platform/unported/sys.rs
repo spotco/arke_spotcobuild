@@ -274,6 +274,10 @@ pub(crate) fn stack_windows(_front_to_back: &[WindowRef]) {}
 #[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs` (X11).
 pub(crate) fn restore_window(_window: WindowRef) {}
 
+/// Begins interactive window resizing: not supported here.
+#[cfg(not(target_os = "linux"))] // Stubbed in `linux/sys.rs`.
+pub(crate) fn size_window(_window: WindowRef) {}
+
 /// Answers requests other programs send to Arke's windows: none arrive here.
 pub(crate) fn serve_window_requests(
     _handler: impl Fn(isize, &[u8]) -> Option<Vec<u8>> + Send + Sync + 'static,

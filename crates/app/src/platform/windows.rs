@@ -3351,6 +3351,23 @@ pub(crate) fn restore_window(window: WindowRef) {
     let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_RESTORE) };
 }
 
+/// Begins interactive window resizing (equivalent to "Size" in the Windows system menu).
+/// Uses `PostMessageW` so the UI thread does not block on the modal resize loop.
+pub(crate) fn size_window(window: WindowRef) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_SIZE, WM_SYSCOMMAND};
+    let hwnd = window.raw();
+    // SAFETY: hwnd is Arke's own live window; PostMessageW queues WM_SYSCOMMAND asynchronously.
+    let _ = unsafe {
+        PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            WM_SYSCOMMAND,
+            WPARAM(SC_SIZE as usize),
+            LPARAM(0),
+        )
+    };
+}
+
 /// Opens `target` (a path or `shell:::{CLSID}`), something Arke can't show, in File Explorer. A
 /// place of the shell's is opened past Arke's folder verb ([`to_explorer`]); a path, or a place
 /// the shell can't read by its name, is given to `explorer.exe`. Should a target still come

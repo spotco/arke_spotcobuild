@@ -172,6 +172,8 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::WindowMinimize => Icon::WinMin,
         A::WindowMaximize => Icon::WinMax,
         A::WindowRestore => Icon::WinRestore,
+        A::WindowMove => Icon::Grip,
+        A::WindowResize => Icon::Fullscreen,
         A::WindowClose => Icon::WinClose,
         A::OpenSettings | A::HomeSettings => Icon::Settings,
         A::SetSidebarPeek(_) => Icon::Sidebar,
@@ -335,6 +337,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::TabsToSide
         | A::HideHomePart(_)
         | A::HomeSettings
+        | A::WindowMove
+        | A::WindowResize
         | A::Layout(_) => return None,
     })
 }
@@ -427,7 +431,12 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::CopyTabToOtherSide(_)
         | A::Unsplit(_)
         | A::CloseSide(_) => 6,
-        A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
+        A::WindowMinimize
+        | A::WindowMaximize
+        | A::WindowRestore
+        | A::WindowMove
+        | A::WindowResize
+        | A::WindowClose => 7,
         A::OpenSettings | A::HomeSettings => 8,
         A::ShelfToHere { .. } => 9,
         A::ShelfClear | A::ShelfRemove(_) => 10,
@@ -1230,7 +1239,7 @@ impl Workspace {
         };
         if opens_submenu(&action) {
             self.open_sub_menu(ix, true, window, cx);
-        } else if self.menu_row_enabled(&action) {
+        } else if self.menu_row_enabled(&action, window) {
             self.run_sidebar_action(action, window, cx);
         }
         cx.notify();
@@ -1270,7 +1279,7 @@ impl Workspace {
         let hit = self.menu.as_ref().and_then(|menu| {
             menu.access.iter().enumerate().find_map(|(ix, access)| {
                 let (_, action) = menu.items.get(ix)?;
-                (access.is_some_and(|a| a.matches(typed)) && self.menu_row_enabled(action))
+                (access.is_some_and(|a| a.matches(typed)) && self.menu_row_enabled(action, window))
                     .then_some(ix)
             })
         });
@@ -1285,7 +1294,7 @@ impl Workspace {
     /// The open menu's rows as a screen reader is told them, under the element that has the keys,
     /// the highlighted one read as focused: a screen reader follows the active window only, and
     /// the menu's own window never is (#322, #795). Only while one is attached.
-    fn told_menu_rows(&self, cx: &App) -> Vec<AnyElement> {
+    fn told_menu_rows(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
         let Some(menu) = self.menu.as_ref().filter(|_| crate::a11y::active()) else {
             return Vec::new();
         };
@@ -1298,7 +1307,7 @@ impl Workspace {
                     .id(("sidebar-menu-a11y", ix))
                     .a11y_menu_item(
                         label.clone(),
-                        self.menu_row_enabled(action),
+                        self.menu_row_enabled(action, window),
                         checked,
                         menu.highlighted == Some(ix),
                     )
@@ -1328,7 +1337,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         self.sync_sub_menu(window, cx);
         self.sync_menu_keys(window, cx);
-        let told = self.told_menu_rows(cx);
+        let told = self.told_menu_rows(window, cx);
         let sub_menu = self.render_sub_menu(cx);
         let menu = self.menu.as_mut()?;
         let focus = menu.focus.clone();
@@ -1452,9 +1461,13 @@ impl Workspace {
     }
 
     /// Whether a menu row can run now; one that can't is shown gray (Reopen closed tab with none
-    /// closed).
-    fn menu_row_enabled(&self, action: &SidebarAction) -> bool {
-        !matches!(action, SidebarAction::ReopenClosedTab) || !self.closed.is_empty()
+    /// closed, or Move/Resize while the window is maximized).
+    fn menu_row_enabled(&self, action: &SidebarAction, window: &Window) -> bool {
+        match action {
+            SidebarAction::ReopenClosedTab => !self.closed.is_empty(),
+            SidebarAction::WindowMove | SidebarAction::WindowResize => !window.is_maximized(),
+            _ => true,
+        }
     }
 
     /// The tab, sidebar or history menu's panel, drawn in its own window. It looks like the file
@@ -1466,7 +1479,7 @@ impl Workspace {
     fn sidebar_menu_panel(
         &mut self,
         max_h: Pixels,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
@@ -1501,7 +1514,7 @@ impl Workspace {
             // Where a history folder is, so two folders of the same name tell apart.
             let detail = menu_detail(&action);
             let shortcut = self.menu_shortcut(&action, cx);
-            let enabled = self.menu_row_enabled(&action);
+            let enabled = self.menu_row_enabled(&action, window);
             // "Expand to open folder" in the menu of the sidebar's empty space has its check, and
             // "Show all as list" in the Favorites heading's.
             let checked = menu_checked(&action);
@@ -1684,6 +1697,70 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Whether the top-left Arke icon's window menu is currently open.
+    pub(crate) fn arke_menu_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| {
+            m.items
+                .iter()
+                .any(|(_, a)| matches!(a, SidebarAction::WindowMove))
+        })
+    }
+
+    /// Click (left or right) on the top-left winged-folder Arke icon: opens or toggles the window
+    /// menu (Restore/Maximize, Move, Resize on Windows, Minimize, Close).
+    pub(in crate::workspace) fn open_arke_window_menu(
+        &mut self,
+        from: Option<MenuAt>,
+        fallback: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.arke_menu_open() {
+            self.menu = None;
+            cx.notify();
+            return;
+        }
+        let items = Self::arke_window_menu_rows(window);
+        match from {
+            Some(at) => self.open_sidebar_menu_at(at, items, cx),
+            None => self.open_sidebar_menu(fallback, items, cx),
+        }
+    }
+
+    /// The rows of the Arke icon's window menu.
+    pub(in crate::workspace) fn arke_window_menu_rows(
+        window: &Window,
+    ) -> Vec<(SharedString, SidebarAction)> {
+        let size = if window.is_maximized() {
+            (t!("window.restore"), SidebarAction::WindowRestore)
+        } else {
+            (t!("window.maximize"), SidebarAction::WindowMaximize)
+        };
+        let mut items = vec![
+            (size.0.to_string().into(), size.1),
+            (
+                t!("window.move").to_string().into(),
+                SidebarAction::WindowMove,
+            ),
+        ];
+        #[cfg(windows)]
+        items.push((
+            t!("window.resize").to_string().into(),
+            SidebarAction::WindowResize,
+        ));
+        items.extend([
+            (
+                t!("window.minimize").to_string().into(),
+                SidebarAction::WindowMinimize,
+            ),
+            (
+                t!("window.close").to_string().into(),
+                SidebarAction::WindowClose,
+            ),
+        ]);
+        items
     }
 
     /// Right click on the draggable title bar area: Arke's window menu instead of the Windows system menu.

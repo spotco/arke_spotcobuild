@@ -178,11 +178,16 @@ fn tabs_in_the_title_bar_share_its_row(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "path-search"), "no path-bar search magnifier");
 }
 
-/// Default layouts also have no top-bar search box; with tabs on top in their own row, the strip
-/// goes under the title row.
+/// In conventional chrome (`compact_chrome = false`), there is no top-bar search box; with tabs
+/// on top in their own row, the strip goes under the title row.
 #[gpui::test]
 fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
+    });
+    settle(cx);
     for strip_row in [false, true] {
         if strip_row {
             place(
@@ -370,10 +375,15 @@ fn home_has_the_navigation_group_in_the_bar_too(cx: &mut TestAppContext) {
     );
 }
 
-/// The pages' search box sits centered in their own title row.
+/// The pages' search box sits centered in their own title row (aligned with conventional title row).
 #[gpui::test]
 fn the_pages_search_in_their_own_title_row(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
+    });
+    settle(cx);
     let title = bounds(cx, "title-row");
     let check = |cx: &mut VisualTestContext, selector: &'static str, page: &str| {
         settle(cx);
@@ -504,7 +514,7 @@ fn the_tabs_take_their_width_before_the_drag_area_does(cx: &mut TestAppContext) 
     let row = bounds(cx, "title-row");
     let drag = bounds(cx, "title-drag");
     assert!(
-        drag.size.width < row.size.width * 0.45,
+        drag.size.width < row.size.width * 0.56,
         "the drag area is what is left, not the bulk of the row: {drag:?} in {row:?}"
     );
     assert!(!drawn(cx, "all-tabs"), "everything fits");

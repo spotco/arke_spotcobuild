@@ -60,6 +60,60 @@ window.restore:
   uk: Відновити
   sk: Obnoviť
   cs: Obnovit
+window.move:
+  en: Move
+  zh-TW: 移動
+  zh-CN: 移动
+  de: Verschieben
+  es: Mover
+  pt-BR: Mover
+  ja: 移動
+  ru: "Переместить"
+  fr: "Déplacer"
+  ko: "이동"
+  th: "ย้าย"
+  vi: Di chuyển
+  it: Sposta
+  pl: Przenieś
+  uk: Перемістити
+  sk: Presunúť
+  cs: Přesunout
+window.resize:
+  en: Resize
+  zh-TW: 大小
+  zh-CN: 大小
+  de: Größe ändern
+  es: Tamaño
+  pt-BR: Tamanho
+  ja: サイズ変更
+  ru: "Размер"
+  fr: "Taille"
+  ko: "크기"
+  th: "ปรับขนาด"
+  vi: Thay đổi kích thước
+  it: Ridimensiona
+  pl: Rozmiar
+  uk: Розмір
+  sk: Veľkosť
+  cs: Velikost
+window.menu_tip:
+  en: "Arke window menu"
+  zh-TW: "Arke 視窗選單"
+  zh-CN: "Arke 窗口菜单"
+  de: "Arke-Fenstermenü"
+  es: "Menú de ventana de Arke"
+  pt-BR: "Menu da janela do Arke"
+  ja: "Arke ウィンドウ メニュー"
+  ru: "Меню окна Arke"
+  fr: "Menu de fenêtre Arke"
+  ko: "Arke 창 메뉴"
+  th: "เมนูหน้าต่าง Arke"
+  vi: "Trình đơn cửa sổ Arke"
+  it: "Menu finestra di Arke"
+  pl: "Menu okna Arke"
+  uk: "Меню вікна Arke"
+  sk: "Ponuka okna Arke"
+  cs: "Nabídka okna Arke"
 window.close:
   en: Close window
   zh-TW: 關閉視窗

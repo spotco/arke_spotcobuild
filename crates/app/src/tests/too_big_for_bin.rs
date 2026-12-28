@@ -228,7 +228,7 @@ fn only_what_fits_leaves_the_rest(cx: &mut TestAppContext) {
     over(&view, cx, &names[9..]);
     assert_eq!(shell.ops(), [delete(&names[..9], true)]);
     view.update(cx, |v, _| {
-        assert_eq!(v.notice.text.as_deref(), Some(&*tn!("notice.recycled", 9)));
+        assert_eq!(v.notice.text, None, "routine recycle toast is suppressed");
         assert_eq!(v.error, None);
         assert_eq!(selected_names(v), names[9..], "what stays, stays selected");
     });
@@ -257,7 +257,7 @@ fn all_recycles_what_fits_and_deletes_the_rest(cx: &mut TestAppContext) {
         [delete(&names[..9], true), delete(&names[9..], false)]
     );
     view.update(cx, |v, _| {
-        assert_eq!(v.notice.text.as_deref(), Some(&*tn!("notice.recycled", 9)));
+        assert_eq!(v.notice.text, None, "routine recycle toast is suppressed");
         assert_eq!(v.error, None);
     });
     let verb = t!("op.delete_permanently");

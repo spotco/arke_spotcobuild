@@ -58,9 +58,9 @@ pub(crate) struct AdminAlone;
 
 impl gpui::Global for AdminAlone {}
 
-/// Windows' shield in the title row, which says on hover that Arke runs as administrator and what
-/// that means.
-fn admin_mark() -> AnyElement {
+/// Windows' shield marking an administrator session, which says on hover that Arke runs as
+/// administrator and what that means.
+pub(crate) fn admin_mark() -> AnyElement {
     let text = t!("title.admin");
     div()
         .id("admin-mark")
@@ -333,12 +333,23 @@ impl Explorer {
         self.top_row.placeholder_for = Some(key);
     }
 
-    /// The window's title row, drawn by the active pane: drag area, operations progress ring,
-    /// administrator mark, and window buttons. Search is triggered via the floating `Alt+Shift+F`
-    /// popup instead of living in the top bar.
+    /// The window's title row, drawn by the active pane (used by standalone `PaneHost` tests).
+    #[cfg(test)]
     pub(crate) fn render_title_row(
         &mut self,
         title: &TitleLayout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_title_row_for(title, true, window, cx)
+    }
+
+    /// [`Self::render_title_row`], optionally omitting the operations button when the sidebar
+    /// already draws it so element IDs are never duplicated.
+    pub(crate) fn render_title_row_for(
+        &mut self,
+        title: &TitleLayout,
+        include_ops: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -366,10 +377,9 @@ impl Explorer {
                 .child(Self::title_drag("title-drag", cx).flex_1())
                 .into_any_element(),
         );
-        controls.extend(
-            self.render_op_center(window, cx)
-                .map(IntoElement::into_any_element),
-        );
+        if include_ops {
+            controls.push(self.render_op_center(window, cx));
+        }
         controls.extend(cx.has_global::<AdminAlone>().then(admin_mark));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
@@ -400,20 +410,33 @@ impl Explorer {
         .into_any_element()
     }
 
-    /// The operations button (the progress ring and its list) for the window's own title row,
-    /// with the tab strip in the title bar (`workspace/title_bar.rs`), and [`admin_mark`]; none
-    /// without jobs or the mark.
+    /// The operations button (the progress ring and its list) and [`admin_mark`] for the window's
+    /// own title row or page header (`workspace/title_bar.rs`); omits either when the sidebar
+    /// already draws it.
     pub(crate) fn render_title_ops(
         &self,
+        include_ops: bool,
+        include_admin: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ops = self.render_op_center(window, cx);
-        if !cx.has_global::<AdminAlone>() {
-            return ops;
+        let ops = include_ops.then(|| self.render_op_center(window, cx));
+        let admin = (include_admin && cx.has_global::<AdminAlone>()).then(admin_mark);
+        match (ops, admin) {
+            (None, None) => None,
+            (Some(ops), None) => Some(ops),
+            (None, Some(admin)) => Some(admin),
+            (Some(ops), Some(admin)) => Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme::s_2())
+                    .child(ops)
+                    .child(admin)
+                    .into_any_element(),
+            ),
         }
-        let both = div().flex().flex_none().items_center().gap(theme::s_2());
-        Some(both.children(ops).child(admin_mark()).into_any_element())
     }
 
     /// Empty title bar between controls: drags the window and maximizes on double click

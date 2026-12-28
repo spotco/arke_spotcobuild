@@ -474,6 +474,20 @@ impl Workspace {
             SidebarAction::WindowRestore => {
                 if let Some(hwnd) = Explorer::owner_from(window) {
                     crate::platform::sys::restore_window(hwnd);
+                } else {
+                    window.zoom_window();
+                }
+            }
+            SidebarAction::WindowMove => {
+                if !window.is_maximized() {
+                    window.start_window_move();
+                }
+            }
+            SidebarAction::WindowResize => {
+                if !window.is_maximized()
+                    && let Some(hwnd) = Explorer::owner_from(window)
+                {
+                    crate::platform::sys::size_window(hwnd);
                 }
             }
             SidebarAction::WindowClose => window.remove_window(),

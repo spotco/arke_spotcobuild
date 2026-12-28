@@ -111,11 +111,15 @@ pub(crate) use super::port::sys::serve_window_requests;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::windows_front_to_back;
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{bring_to_front, move_window, restore_window, stack_windows};
+pub(crate) use super::port::sys::{
+    bring_to_front, move_window, restore_window, size_window, stack_windows,
+};
 #[cfg(windows)]
 pub(crate) use super::windows::windows_front_to_back;
 #[cfg(windows)]
-pub(crate) use super::windows::{bring_to_front, move_window, restore_window, stack_windows};
+pub(crate) use super::windows::{
+    bring_to_front, move_window, restore_window, size_window, stack_windows,
+};
 #[cfg(windows)]
 pub(crate) use gpui_windows::set_copydata_handler as serve_window_requests;
 // Whether each of Arke's windows is on the virtual desktop in use, so a request from outside reuses

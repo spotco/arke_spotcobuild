@@ -73,8 +73,8 @@ fn open_list(cx: &mut VisualTestContext, view: &Entity<Explorer>) {
     );
 }
 
-/// #2821: a page with a title row of its own has the button too, as soon as a job starts: a copy
-/// can be paused or cancelled from there as from a folder.
+/// #2821 / #384: the operation history button stays accessible in the sidebar on every page
+/// (even with 0 jobs, opening a clean empty state), and shows running jobs as soon as one starts.
 #[gpui::test]
 fn the_button_is_on_the_pages_too(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -88,7 +88,13 @@ fn the_button_is_on_the_pages_too(cx: &mut TestAppContext) {
             _ => open_recycle(cx),
         }
         cx.run_until_parked();
-        assert!(!drawn(cx, "op-center"), "{page}: no job yet");
+        let button = bounds(cx, "op-center");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(drawn(cx, "op-center-panel"), "{page}: empty panel opens");
+        assert!(drawn(cx, "op-center-empty"), "{page}: empty state shown");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
         let (id, _progress) =
             cx.update(|_, cx| OpCenter::begin(cx, "op.copy", Some((LONG_NAME.to_owned(), 4))));
         cx.run_until_parked();
@@ -96,6 +102,7 @@ fn the_button_is_on_the_pages_too(cx: &mut TestAppContext) {
         cx.simulate_click(button.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(drawn(cx, "op-center-panel"), "{page}: the list opens");
+        assert!(drawn(cx, "op-center-row-0"), "{page}: running job listed");
         cx.simulate_click(button.center(), gpui::Modifiers::none());
         cx.update(|_, cx| {
             OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
@@ -134,8 +141,8 @@ fn a_screen_reader_hears_that_a_long_copy_is_done(cx: &mut TestAppContext) {
     assert_eq!(lines.len(), 1, "{lines:?}");
 }
 
-/// A copy that took a while ends with a system notification when Arke isn't the program in front;
-/// not while it is, nor for a short one or one that was cancelled.
+/// #384: routine finished operations stay quiet in Operation History without firing an OS
+/// completion notification, while long-running failures in the background still notify.
 #[gpui::test]
 fn a_long_copy_done_in_the_background_is_notified(cx: &mut TestAppContext) {
     let (_view, cx) = pane(cx, 1200., 800.);
@@ -151,20 +158,27 @@ fn a_long_copy_done_in_the_background_is_notified(cx: &mut TestAppContext) {
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     assert_eq!(end(cx, 30, &Ok(OpOutcome::Done)), [], "Arke is in front");
+    assert_eq!(
+        end(cx, 30, &Err("No room left".to_owned())),
+        [],
+        "failure in front uses in-app error toast"
+    );
 
     cx.deactivate_window();
     assert_eq!(end(cx, 3, &Ok(OpOutcome::Done)), [], "too short");
     assert_eq!(end(cx, 30, &Ok(OpOutcome::Cancelled)), [], "cancelled");
-    let told = end(cx, 30, &Ok(OpOutcome::Done));
-    assert_eq!(told.len(), 1, "{told:?}");
-    let job = cx.update(|_, cx| {
-        let job = OpCenter::jobs(cx).last().unwrap();
-        (job.title(), job.detail())
-    });
-    assert_eq!(told[0], job);
+    assert_eq!(
+        end(cx, 30, &Ok(OpOutcome::Done)),
+        [],
+        "routine completion stays quiet in Operation History"
+    );
     let told = end(cx, 30, &Err("No room left".to_owned()));
-    assert_eq!(told.len(), 2, "a failure too: {told:?}");
-    assert!(told[1].1.contains("No room left"), "{told:?}");
+    assert_eq!(
+        told.len(),
+        1,
+        "a background failure still notifies: {told:?}"
+    );
+    assert!(told[0].1.contains("No room left"), "{told:?}");
 }
 
 /// The header spans the rows' width and its buttons end where the rows' buttons do, set apart

@@ -790,7 +790,6 @@ impl Explorer {
             } => {
                 let purge_follow = super::ops::OpFollowUp::purge_part(&follow);
                 if !recycle.is_empty() {
-                    let follow = follow.recycled(recycle.len());
                     self.run_op(
                         FileOp::Delete {
                             paths: recycle,

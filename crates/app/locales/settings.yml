@@ -59,6 +59,42 @@ settings.menu:
   uk: Налаштування
   sk: Nastavenia
   cs: Nastavení
+settings.compact_chrome:
+  en: "Compact window chrome"
+  zh-TW: "精簡視窗外框"
+  zh-CN: "紧凑窗口边框"
+  de: "Kompakte Fensterleiste"
+  es: "Marco de ventana compacto"
+  pt-BR: "Moldura de janela compacta"
+  ja: "コンパクトなウィンドウ枠"
+  ru: "Компактное оформление окна"
+  fr: "Cadre de fenêtre compact"
+  ko: "컴팩트 창 프레임"
+  th: "กรอบหน้าต่างแบบกะทัดรัด"
+  vi: "Khung cửa sổ gọn nhẹ"
+  it: "Cornice finestra compatta"
+  pl: "Kompaktowe obramowanie okna"
+  uk: "Компактне оформлення вікна"
+  sk: "Kompaktný rám okna"
+  cs: "Kompaktní rám okna"
+settings.compact_chrome_desc:
+  en: "Hide the standalone title bar and Minimize/Maximize/Close buttons to give panes more vertical space. Click the Arke icon at the top left for window actions."
+  zh-TW: "隱藏獨立標題列與最小化/最大化/關閉按鈕，讓窗格擁有更多垂直空間。按一下左上角的 Arke 圖示即可使用視窗操作。"
+  zh-CN: "隐藏独立标题栏与最小化/最大化/关闭按钮，为窗格腾出更多垂直空间。点击左上角的 Arke 图标可使用窗口操作。"
+  de: "Blendet die separate Titelleiste und die Schaltflächen Minimieren/Maximieren/Schließen aus, um den Bereichen mehr vertikalen Platz zu geben. Klicken Sie oben links auf das Arke-Symbol für Fensteraktionen."
+  es: "Oculta la barra de título independiente y los botones Minimizar/Maximizar/Cerrar para dar más espacio vertical a los paneles. Haz clic en el icono de Arke arriba a la izquierda para las acciones de la ventana."
+  pt-BR: "Oculta a barra de título separada e os botões Minimizar/Maximizar/Fechar para dar mais espaço vertical aos painéis. Clique no ícone do Arke no canto superior esquerdo para ações da janela."
+  ja: "独立したタイトル バーと最小化/最大化/閉じるボタンを非表示にし、ペインの縦方向のスペースを広げます。左上の Arke アイコンをクリックするとウィンドウ操作が開きます。"
+  ru: "Скрывает отдельную строку заголовка и кнопки свернуть/развернуть/закрыть, освобождая вертикальное пространство для панелей. Нажмите на значок Arke в левом верхнем углу для управления окном."
+  fr: "Masque la barre de titre dédiée et les boutons Réduire/Agrandir/Fermer pour offrir plus d’espace vertical aux panneaux. Cliquez sur l’icône Arke en haut à gauche pour les actions de fenêtre."
+  ko: "독립 제목 표시줄과 최소화/최대화/닫기 버튼을 숨겨 창에 더 넓은 세로 공간을 제공합니다. 왼쪽 상단의 Arke 아이콘을 클릭하면 창 메뉴가 열립니다."
+  th: "ซ่อนแถบชื่อเรื่องและปุ่มย่อ/ขยาย/ปิดเพื่อเพิ่มพื้นที่แนวตั้งให้บานหน้าต่าง คลิกไอคอน Arke ที่มุมซ้ายบนเพื่อเปิดเมนูหน้าต่าง"
+  vi: "Ẩn thanh tiêu đề riêng và các nút Thu nhỏ/Phóng to/Đóng để tăng không gian dọc cho các khung. Nhấp vào biểu tượng Arke ở góc trên bên trái để mở thao tác cửa sổ."
+  it: "Nasconde la barra del titolo separata e i pulsanti Riduci a icona/Ingrandisci/Chiudi per dare più spazio verticale ai riquadri. Fai clic sull’icona di Arke in alto a sinistra per le azioni della finestra."
+  pl: "Ukrywa osobny pasek tytułu oraz przyciski minimalizacji, maksymalizacji i zamykania, dając panelom więcej miejsca w pionie. Kliknij ikonę Arke w lewym górnym rogu, aby otworzyć menu okna."
+  uk: "Приховує окремий рядок заголовка та кнопки згортання/розгортання/закриття, звільняючи вертикальний простір для панелей. Натисніть значок Arke у верхньому лівому куті для дій із вікном."
+  sk: "Skryje samostatný záhlavový panel a tlačidlá minimalizovať/maximalizovať/zavrieť, čím panely získajú viac zvislého priestoru. Kliknutím na ikonu Arke vľavo hore otvoríte akcie okna."
+  cs: "Skryje samostatný záhlaví a tlačítka minimalizovat/maximalizovat/zavřít, aby měly panely více svislého místa. Kliknutím na ikonu Arke vlevo nahoře otevřete akce okna."
 settings.appearance:
   en: Appearance
   zh-TW: 外觀

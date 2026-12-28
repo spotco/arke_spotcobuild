@@ -110,7 +110,8 @@ fn a_long_operation_shows_the_progress_toast_after_two_seconds(cx: &mut TestAppC
     view.update(cx, |v, _| assert_eq!(v.notice.text, None));
 }
 
-/// Moving to the Recycle Bin keeps its toast with Undo, and Undo works from it.
+/// #384: moving to the Recycle Bin suppresses the routine bottom-right completion toast, while
+/// recording the operation in Operation History with its Undo button (and Ctrl+Z works directly).
 #[gpui::test]
 fn recycling_still_offers_undo(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -124,18 +125,21 @@ fn recycling_still_offers_undo(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("down delete");
     wait_until(cx, &view, "recycled", |v| {
-        v.running.count() == 0 && names(v).is_empty() && v.notice.text.is_some()
+        v.running.count() == 0 && names(v).is_empty()
     });
     view.update(cx, |v, _| {
-        assert_eq!(v.notice.text.as_deref(), Some(&*tn!("notice.recycled", 1)));
+        assert_eq!(v.notice.text, None, "routine recycle toast is suppressed");
     });
-    assert!(notice_toast(cx), "the toast is drawn");
-    assert!(
-        cx.debug_bounds("toast-notice-action-1").is_some(),
-        "Undo and Close"
-    );
+    assert!(!notice_toast(cx), "no routine recycle toast is drawn");
 
-    click_drawn(cx, "toast-notice-action-0");
+    // Recorded in Operation History with Undo.
+    click_drawn(cx, "op-center");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("op-center-action-0").is_some(),
+        "Undo button is offered in Operation History"
+    );
+    click_drawn(cx, "op-center-action-0");
     wait_until(cx, &view, "undone", |v| {
         v.running.count() == 0 && !shell.undone.lock().is_empty()
     });

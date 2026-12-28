@@ -44,6 +44,7 @@ mod check_over_thumbnail;
 mod click_parity;
 mod column_labels;
 mod column_view;
+mod compact_chrome;
 mod compress;
 mod confirm_keys;
 mod conflicts;

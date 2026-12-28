@@ -290,7 +290,7 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(Self::page_lead(cx))
+                .children(self.page_lead(cx))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))
                 .children(self.page_caption(window, cx))

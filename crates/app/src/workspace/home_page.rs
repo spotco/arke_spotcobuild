@@ -867,7 +867,7 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_2())
                 .pr(theme::s_8())
-                .children(Self::page_lead(cx))
+                .children(self.page_lead(cx))
                 .children(middle)
                 .children(self.page_caption(window, cx))
                 .into_any_element(),

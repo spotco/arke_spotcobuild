@@ -108,7 +108,7 @@ use crate::shell::PlaceKind;
 use crate::theme;
 
 /// Side of a rail button.
-pub(super) const BUTTON: f32 = 36.;
+pub(crate) const BUTTON: f32 = 36.;
 
 /// Height of `n` buttons stacked with their gaps.
 fn buttons_h(n: f32) -> gpui::Pixels {
@@ -132,13 +132,13 @@ fn list_frame(keep: f32) -> gpui::Div {
     div().w_full().flex_initial().min_h(buttons_h(keep))
 }
 
-/// How high what doesn't scroll in the column is: the `toggle`'s row, `buttons` and `rules`, the
-/// gaps between it all and the lists, and the space above the bottom.
-fn fixed_h(toggle: bool, buttons: usize, rules: usize) -> gpui::Pixels {
+/// How high what doesn't scroll in the column is: `buttons` (including the top Arke icon,
+/// operation history icon, optional admin mark, and sidebar toggle) and `rules`, the gaps between
+/// it all and the lists, the top inset, and the space above the bottom.
+fn fixed_h(buttons: usize, rules: usize) -> gpui::Pixels {
     let gap = theme::s_2();
     let rule = px(1.) + theme::s_4() * 2.;
-    let toggle = if toggle { theme::h_bar() } else { px(0.) };
-    toggle
+    theme::s_6()
         + (px(BUTTON) + gap) * buttons as f32
         + (rule + gap) * rules as f32
         + gap * 5.
@@ -562,10 +562,145 @@ impl Sidebar {
         if editing { here } else { Self::fitting(here) }
     }
 
-    /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
-    /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
-    /// column; no name, since the taskbar and Alt+Tab already show it.
-    pub(super) fn render_brand_row(&self, cx: &App) -> Option<gpui::Div> {
+    /// Clickable Arke winged-folder icon at the top-left of the expanded sidebar: opens the
+    /// window menu (Restore/Maximize, Move, Resize, Minimize, Close) on left-click or right-click.
+    fn render_brand_mark(&self, peek: bool) -> AnyElement {
+        let open = self.props.arke_menu_open;
+        let tip = t!("window.menu_tip").into_owned();
+        let (id, selector) = if peek {
+            ("peek-arke-menu-button", "peek-arke-menu-button")
+        } else {
+            ("arke-menu-button", "arke-menu-button")
+        };
+        let brand_at = self.brand_at.clone();
+        let brand_at_right = self.brand_at.clone();
+        let brand_at_a11y = self.brand_at.clone();
+        div()
+            .id(id)
+            .debug_selector(move || selector.to_owned())
+            .a11y_button(tip.clone())
+            .a11y_open_close(open, self.workspace.clone(), move |this, window, cx| {
+                let from = (!peek)
+                    .then(|| brand_at_a11y.get())
+                    .flatten()
+                    .map(super::sidebar::MenuAt::Below);
+                this.open_arke_window_menu(
+                    from,
+                    gpui::point(theme::s_12(), theme::h_bar()),
+                    window,
+                    cx,
+                );
+            })
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .when(!peek, |d| d.child(self.brand_at.noted()))
+            .child(crate::brand::sidebar_mark())
+            .when(!open, |d| d.tooltip_below(tip))
+            .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                let from = (!peek)
+                    .then(|| brand_at.get())
+                    .flatten()
+                    .map(super::sidebar::MenuAt::Below);
+                this.open_arke_window_menu(from, e.position(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let from = (!peek)
+                        .then(|| brand_at_right.get())
+                        .flatten()
+                        .map(super::sidebar::MenuAt::Below);
+                    this.open_arke_window_menu(from, e.position, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Clickable Arke winged-folder icon at the very top of the collapsed sidebar rail.
+    fn render_rail_brand(&self) -> AnyElement {
+        let open = self.props.arke_menu_open;
+        let tip = t!("window.menu_tip").into_owned();
+        let brand_at = self.brand_at.clone();
+        let brand_at_right = self.brand_at.clone();
+        let brand_at_a11y = self.brand_at.clone();
+        div()
+            .id("arke-menu-button")
+            .debug_selector(|| "arke-menu-button".to_owned())
+            .a11y_button(tip.clone())
+            .a11y_open_close(open, self.workspace.clone(), move |this, window, cx| {
+                let from = brand_at_a11y.get().map(super::sidebar::MenuAt::Below);
+                this.open_arke_window_menu(
+                    from,
+                    gpui::point(theme::s_8(), px(BUTTON) + theme::s_6()),
+                    window,
+                    cx,
+                );
+            })
+            .relative()
+            .size(px(BUTTON))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(self.brand_at.noted())
+            .child(crate::brand::drawn_mark(theme::scaled_px(28.)))
+            .when(!open, |d| d.tooltip(crate::workspace::tooltip(tip)))
+            .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                let from = brand_at.get().map(super::sidebar::MenuAt::Below);
+                this.open_arke_window_menu(from, e.position(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let from = brand_at_right.get().map(super::sidebar::MenuAt::Below);
+                    this.open_arke_window_menu(from, e.position, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Operation history row immediately below the Arke top row in the expanded sidebar.
+    pub(super) fn render_sidebar_op_center(
+        &self,
+        peek: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let view = self.props.view.clone()?;
+        Some(view.update(cx, |e, cx| {
+            e.render_sidebar_op_center(
+                crate::explorer::OpButtonStyle::SidebarRow { peek },
+                window,
+                cx,
+            )
+        }))
+    }
+
+    /// Operation history icon button immediately below the Arke icon in the collapsed sidebar rail.
+    fn render_rail_op_center(&self, window: &Window, cx: &mut App) -> Option<AnyElement> {
+        let view = self.props.view.clone()?;
+        Some(view.update(cx, |e, cx| {
+            e.render_sidebar_op_center(crate::explorer::OpButtonStyle::Rail, window, cx)
+        }))
+    }
+
+    /// Vertical tabs: the sidebar top row has the Arke mark (which opens the window menu), then
+    /// back, forward and refresh for the active pane (like Arc), optional admin shield in compact
+    /// chrome, and trailing window drag area.
+    pub(super) fn render_brand_row(&self, peek: bool, cx: &App) -> Option<gpui::Div> {
         use crate::explorer::{GoForward, Refresh, ghost_button, ghost_button_signal};
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
@@ -640,6 +775,10 @@ impl Sidebar {
             let toggle = Workspace::sidebar_toggle(self.workspace.clone(), cx);
             div().when(toggle_hidden, |d| d.opacity(0.35)).child(toggle)
         });
+        let admin = (!peek
+            && Workspace::compact_chrome(cx)
+            && cx.has_global::<crate::explorer::AdminAlone>())
+        .then(crate::explorer::admin_mark);
         // Keep the brand row even when every top-left button is hidden so the Arke mark, top-left
         // window drag area, and sidebar alignment with the pane top edge stay intact.
         Some(
@@ -650,19 +789,18 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                // The mark and the space around it drag the window too, as File Explorer's top
-                // left does: a window pushed mostly off the right edge shows only this part
-                // (#1116). Same left edge as the sidebar items below.
                 .child(
-                    super::drag_area_of("brand-mark", self.workspace.clone())
+                    div()
                         .h_full()
                         .flex()
+                        .flex_none()
                         .items_center()
                         .pl(theme::s_12())
-                        .child(crate::brand::sidebar_mark()),
+                        .child(self.render_brand_mark(peek)),
                 )
                 .children(buttons)
                 .children(toggle)
+                .children(admin)
                 .child(
                     super::drag_area_of("brand", self.workspace.clone())
                         .h_full()
@@ -821,28 +959,41 @@ impl Sidebar {
         };
         let workspaces = self.foot_workspaces(Shape::Rail, cx);
         let foot = self.rail_foot(cx);
-        // What doesn't scroll, and the gaps between it all.
+        let op_center = self.render_rail_op_center(window, cx);
+        let admin = (Workspace::compact_chrome(cx)
+            && cx.has_global::<crate::explorer::AdminAlone>())
+        .then(crate::explorer::admin_mark);
+        // What doesn't scroll, and the gaps between it all: top Arke icon, operation history icon,
+        // optional admin shield, optional sidebar toggle, nav, sticky home, new tab, and foot.
         let toggle = marks::on() || !toggle_hidden;
-        let buttons = nav.as_ref().map_or(0, |_| 2)
+        let buttons = 1
+            + usize::from(op_center.is_some())
+            + usize::from(admin.is_some())
+            + usize::from(toggle)
+            + nav.as_ref().map_or(0, |_| 2)
             + usize::from(sticky_home)
             + usize::from(!horizontal)
             + foot.len();
         let rules = usize::from(!horizontal && above_tabs) + usize::from(!below.is_empty());
-        let fixed = fixed_h(toggle, buttons, rules);
+        let fixed = fixed_h(buttons, rules);
         let [places_kept, below_kept, workspaces_kept, tabs_kept] = kept_in_view(
             window.viewport_size().height - fixed,
             [places.len(), below.len(), workspaces.len(), tabs.len()],
         );
         self.rail_column(cx)
-            // The toggle sits where the title row is; hidden (#948), the row goes with it, and
-            // Ctrl+B or resting the pointer at the window's edge expands the sidebar.
+            // Top-left Arke icon opening the window menu, followed immediately by file-operation
+            // history, optional admin badge in compact chrome, and the expand toggle.
+            .child(self.render_rail_brand())
+            .children(op_center)
+            .children(admin)
             .when(toggle, |d| {
                 d.child(
                     div()
-                        .h(theme::h_bar())
+                        .size(px(BUTTON))
                         .flex_none()
                         .flex()
                         .items_center()
+                        .justify_center()
                         .when(toggle_hidden, |d| d.opacity(0.35))
                         .child(Workspace::sidebar_toggle(self.workspace.clone(), cx)),
                 )
@@ -879,7 +1030,13 @@ impl Sidebar {
                     list_frame(below_kept).flex_shrink(TABS_GIVE_WAY),
                 ))
             })
-            .child(div().flex_1().min_h(theme::s_8()))
+            // Empty flexible gap in the rail acts as a native window drag handle in compact chrome.
+            .child(
+                super::drag_area_of("rail-drag", self.workspace.clone())
+                    .w_full()
+                    .flex_1()
+                    .min_h(theme::s_8()),
+            )
             // What the full sidebar has in its bottom row, one above the other: the workspaces,
             // which scroll on their own when the window is short, then the buttons.
             .when(!workspaces.is_empty(), |d| {
@@ -909,6 +1066,7 @@ impl Sidebar {
             .flex_col()
             .items_center()
             .gap(theme::s_2())
+            .pt(theme::s_6())
             // The last button's bottom lines up with the paper's.
             .pb(theme::paper_gap())
             // Leaving cancels a rest under way; coming in, the move says where the pointer is.
@@ -1458,7 +1616,11 @@ impl Sidebar {
     /// The full sidebar over the content while the collapsed one is open (painted after the panes,
     /// so it covers them). It slides out from behind the column and back into it when the pointer
     /// leaves (or the sidebar was just collapsed), fading like the other panels over the content.
-    pub(super) fn render_peek(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_peek(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !theme::sidebar_collapsed() {
             return None;
         }
@@ -1471,7 +1633,7 @@ impl Sidebar {
                 .w(theme::sidebar_full_width())
         };
         if self.peek.open {
-            let body = self.peek_body(cx);
+            let body = self.peek_body(window, cx);
             return Some(
                 deferred(
                     frame()
@@ -1490,7 +1652,7 @@ impl Sidebar {
             );
         }
         let serial = self.peek.ghost?;
-        let body = self.peek_body(cx);
+        let body = self.peek_body(window, cx);
         let travel = Workspace::drawer_travel();
         Some(
             deferred(
@@ -1534,7 +1696,7 @@ impl Sidebar {
         .into_any_element()
     }
 
-    fn peek_body(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn peek_body(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .size_full()
             .flex()
@@ -1543,7 +1705,8 @@ impl Sidebar {
             .border_r_1()
             .border_color(theme::line())
             .shadow(theme::elev_float())
-            .children(self.render_brand_row(cx))
+            .children(self.render_brand_row(true, cx))
+            .children(self.render_sidebar_op_center(true, window, cx))
             .children(
                 Self::home_sticky(cx)
                     .then(|| self.render_home_button(false, cx))

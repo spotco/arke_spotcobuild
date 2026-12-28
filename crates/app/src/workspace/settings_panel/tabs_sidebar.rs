@@ -159,6 +159,19 @@ pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyE
     )
 }
 
+/// Compact window chrome (#380): hides the standalone title row and persistent window buttons to
+/// reclaim vertical space for folder panes; the Arke icon at top-left opens the window menu.
+pub(super) fn compact_chrome(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Window,
+        t!("settings.compact_chrome"),
+        Some(t!("settings.compact_chrome_desc")),
+        switch("compact-chrome", p.s.compact_chrome, |st| {
+            st.compact_chrome = !st.compact_chrome;
+        }),
+    )
+}
+
 pub(super) fn sidebar_follow(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::Subfolders,
