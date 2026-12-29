@@ -995,6 +995,24 @@ settings.background_opacity:
   uk: Прозорість
   sk: Nepriehľadnosť
   cs: Průhlednost
+settings.unfocused_pane_opacity:
+  en: "Unfocused pane opacity"
+  zh-TW: "非焦點窗格不透明度"
+  zh-CN: "非焦点窗格不透明度"
+  de: "Deckkraft inaktiver Bereiche"
+  es: "Opacidad del panel inactivo"
+  pt-BR: "Opacidade do painel inativo"
+  ja: "非アクティブなペインの不透明度"
+  ru: "Непрозрачность неактивных панелей"
+  fr: "Opacité des volets inactifs"
+  ko: "비활성 창 불투명도"
+  th: "ความทึบของบานหน้าต่างที่ไม่ได้โฟกัส"
+  vi: "Độ trong suốt của ngăn không hoạt động"
+  it: "Opacità riquadro inattivo"
+  pl: "Przezroczystość nieaktywnych okienek"
+  uk: "Прозорість неактивних панелей"
+  sk: "Nepriehľadnosť neaktívneho panela"
+  cs: "Průhlednost neaktivního panelu"
 settings.browse:
   en: "Browse…"
   zh-TW: "瀏覽…"

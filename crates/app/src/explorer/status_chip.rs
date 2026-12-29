@@ -322,7 +322,7 @@ impl Explorer {
                 })
                 .pr(if ultra_compact {
                     theme::s_4()
-                } else if has_trailing {
+                } else if has_trailing || filter_expanded {
                     theme::s_8()
                 } else {
                     theme::s_16()

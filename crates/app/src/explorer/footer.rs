@@ -1410,8 +1410,10 @@ impl Explorer {
         if !self.footer.view_menu_open && self.footer.view_menu_focus.is_focused(window) {
             window.focus(&self.list_focus, cx);
         }
-        let filter_unmounted =
-            !self.display.status_chip || self.search.mode || self.failed.is_some();
+        let filter_unmounted = !self.display.status_chip
+            || self.search.mode
+            || self.failed.is_some()
+            || (self.pane.split && !self.pane.active);
         if filter_unmounted
             && self
                 .footer

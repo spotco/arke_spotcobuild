@@ -1602,3 +1602,162 @@ fn narrow_footer_filter_expands_while_focused_and_restores_controls_on_blur(
     click_sel(cx, "row-0");
     assert!(cx.debug_bounds("pane-footer-controls").is_some());
 }
+
+/// Clicking non-focusable chrome areas (the preview pane or empty title bar) while the narrow
+/// bottom filter bar is expanded and focused blurs `footer.filter_input` and restores normal
+/// footer controls.
+#[gpui::test]
+fn narrow_footer_filter_blurs_and_collapses_on_preview_or_title_bar_click(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.sidebar_collapsed = true;
+                    st.preview_pane = true;
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.tab_strip_place = crate::settings::TabStripPlace::TitleBar;
+                },
+                cx,
+            );
+        });
+    });
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    // Wide enough for the preview pane to show while keeping the file-list pane compact (< 440px).
+    cx.simulate_resize(size(px(680.), px(650.)));
+    settle(cx);
+
+    let filter_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    };
+
+    assert!(cx.debug_bounds("preview-pane").is_some());
+    assert!(cx.debug_bounds("title-drag").is_some());
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+
+    // 1. Expand narrow filter bar, then click the preview pane -> blurs and restores controls.
+    click_sel(cx, "pane-filter-box");
+    assert!(filter_focused(cx));
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+
+    click_sel(cx, "preview-pane");
+    assert!(
+        !filter_focused(cx),
+        "clicking preview pane must blur footer.filter_input"
+    );
+    assert!(
+        cx.debug_bounds("pane-footer-controls").is_some(),
+        "clicking preview pane must restore normal footer controls"
+    );
+
+    // 2. Expand narrow filter bar again, then click empty title bar -> blurs and restores controls.
+    click_sel(cx, "pane-filter-box");
+    assert!(filter_focused(cx));
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+
+    click_sel(cx, "title-drag");
+    assert!(
+        !filter_focused(cx),
+        "clicking empty title bar must blur footer.filter_input"
+    );
+    assert!(
+        cx.debug_bounds("pane-footer-controls").is_some(),
+        "clicking empty title bar must restore normal footer controls"
+    );
+}
+
+/// Real clicks on filter action buttons while the narrow bottom filter bar is expanded:
+/// - `footer-toggle-subfolders` and `footer-filter-pin` keep the filter focused and expanded.
+/// - `footer-filter-apply` commits the filter, blurs to the list, and restores footer controls.
+/// - `pane-filter-clear` reverts/clears, blurs to the list, and restores footer controls.
+#[gpui::test]
+fn narrow_footer_filter_action_clicks_preserve_or_exit_expanded_state(cx: &mut TestAppContext) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.sidebar_collapsed = true, cx);
+        });
+    });
+    cx.simulate_resize(size(px(360.), px(650.)));
+    settle(cx);
+
+    let filter_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read(cx)
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    };
+
+    // Expand and type a filter query so all action buttons appear.
+    click_sel(cx, "pane-filter-box");
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert!(filter_focused(cx));
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+
+    // 1. Clicking Toggle Subfolders while expanded keeps the filter focused and expanded.
+    click_sel(cx, "footer-toggle-subfolders");
+    wait_until(cx, &view, "subfolders scan done", |v| {
+        v.subfolders_active() && !v.subfolders_scanning()
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.subfolders_on));
+    assert!(
+        filter_focused(cx),
+        "clicking Toggle Subfolders must keep narrow filter focused"
+    );
+    assert!(
+        cx.debug_bounds("pane-footer-controls").is_none(),
+        "narrow filter must stay expanded after clicking Toggle Subfolders"
+    );
+
+    // 2. Clicking Pin while expanded toggles pin and keeps the filter focused and expanded.
+    click_sel(cx, "footer-filter-pin");
+    assert!(view.read_with(cx, |v, _| v.footer.keep_filter_on_nav));
+    assert!(
+        filter_focused(cx),
+        "clicking Pin must keep narrow filter focused"
+    );
+    assert!(
+        cx.debug_bounds("pane-footer-controls").is_none(),
+        "narrow filter must stay expanded after clicking Pin"
+    );
+
+    // 3. Clicking Apply commits the filter, blurs to the list, and restores footer controls.
+    click_sel(cx, "footer-filter-apply");
+    assert!(!filter_focused(cx));
+    assert!(view.read_with(cx, |v, _| v.pane_filter_active()));
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+
+    // 4. Re-focusing to expand, editing to "alpha.txt", and clicking Clear/Revert (`×`) reverts
+    //    back to the applied filter "alpha", blurs, and restores footer controls.
+    click_sel(cx, "pane-filter-box");
+    assert!(filter_focused(cx));
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+    cx.simulate_keystrokes("end");
+    cx.simulate_input(".txt");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha.txt"]);
+
+    click_sel(cx, "pane-filter-clear");
+    assert!(!filter_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.footer.filter_text.clone()),
+        "alpha"
+    );
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+}

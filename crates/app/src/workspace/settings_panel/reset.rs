@@ -432,12 +432,7 @@ impl SettingsPanel {
         let before = SettingsStore::global(cx).read(cx).settings.clone();
         let rows = registry::changed(&before, ask.scope.page());
         registry::with_defaults(|defaults| {
-            set(cx, |s| {
-                registry::copy_rows(&rows, s, defaults);
-                if matches!(ask.scope, Scope::All | Scope::Page(PageId::Appearance)) {
-                    s.unfocused_pane_opacity = defaults.unfocused_pane_opacity;
-                }
-            });
+            set(cx, |s| registry::copy_rows(&rows, s, defaults));
         });
         self.reset_note = Some(ResetNote {
             page: self.category,
@@ -455,12 +450,7 @@ impl SettingsPanel {
         let Some(note) = self.reset_note.take() else {
             return;
         };
-        set(cx, |s| {
-            registry::copy_rows(&note.rows, s, &note.before);
-            if matches!(note.scope, Scope::All | Scope::Page(PageId::Appearance)) {
-                s.unfocused_pane_opacity = note.before.unfocused_pane_opacity;
-            }
-        });
+        set(cx, |s| registry::copy_rows(&note.rows, s, &note.before));
         window.focus(&self.reset_opener(note.scope), cx);
         cx.notify();
     }

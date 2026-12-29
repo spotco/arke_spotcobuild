@@ -452,6 +452,45 @@ fn split_view_shows_status_row_only_on_active_pane(cx: &mut TestAppContext) {
     );
 }
 
+/// Opening the footer view-mode flyout on pane A, switching active pane to pane B, and switching
+/// back to pane A leaves the flyout closed (never reappears stale when pane A regains focus).
+#[gpui::test]
+fn switching_active_pane_closes_footer_view_menu(cx: &mut TestAppContext) {
+    let (ws, left, cx) = open(cx, 1600.);
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    right.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &right, "right pane", loaded(OTHER));
+    settle(cx);
+
+    // Open `footer-view-menu` on the active right pane (pane A).
+    click_drawn(cx, "footer-view-mode");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_some(),
+        "view menu opens on active pane"
+    );
+
+    // Switch active pane to the left pane (pane B): flyout closes.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "view menu closes when switching away"
+    );
+
+    // Switch back to the right pane (pane A): flyout stays closed.
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_none(),
+        "view menu must stay closed when returning to pane A"
+    );
+}
+
 /// Shows [`LONG`]'s 60 files: more than fit.
 fn open_long(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext) {
     let (_ws, view, cx) = open(cx, 1200.);

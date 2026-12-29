@@ -144,6 +144,12 @@ impl Explorer {
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+            || self
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
             || self.panel.focus.is_focused(window)
         {
             window.focus(&self.list_focus, cx);

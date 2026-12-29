@@ -197,7 +197,7 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
     assert_eq!(shown_page(cx), Some(t!("settings.title").into_owned()));
 
     click_at(cx, "settings-reset-all".to_owned());
-    let title = tn!("settings.reset_all_title", 3).into_owned();
+    let title = tn!("settings.reset_all_title", 4).into_owned();
     assert_eq!(asked(cx), Some(title.clone()));
     click_at(cx, "settings-reset-cancel".to_owned());
     assert_eq!(asked(cx), None);
@@ -291,4 +291,76 @@ fn a_changed_shortcut_has_the_same_reset(cx: &mut TestAppContext) {
     click_at(cx, "shortcut-reset-go_up".to_owned());
     assert!(settings(cx).shortcuts.is_empty());
     assert!(!marked(cx, "shortcut go_up"));
+}
+
+/// Changing only `unfocused_pane_opacity` enables both "Reset all" and Appearance's "Reset this
+/// page", resets `unfocused_pane_opacity` back to `35`, and restores the custom value on "Undo".
+#[gpui::test]
+fn unfocused_pane_opacity_alone_enables_reset_all_and_appearance_page_reset(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, cx) = settings_with(cx, |s| {
+        s.unfocused_pane_opacity = 60;
+    });
+
+    // 1. General › Reset all is enabled and counts the 1 changed setting.
+    assert_eq!(shown_page(cx), Some(t!("settings.title").into_owned()));
+    click_at(cx, "settings-reset-all".to_owned());
+    assert_eq!(
+        asked(cx),
+        Some(tn!("settings.reset_all_title", 1).into_owned())
+    );
+    click_at(cx, "settings-reset-confirm".to_owned());
+    assert_eq!(asked(cx), None);
+    assert_eq!(settings(cx).unfocused_pane_opacity, 35);
+    assert_eq!(
+        focused(cx),
+        ("Button".to_owned(), t!("settings.reset_undo").into_owned())
+    );
+
+    // Undo restores the custom opacity.
+    press(cx, "enter");
+    assert_eq!(settings(cx).unfocused_pane_opacity, 60);
+
+    // 2. Appearance › Reset this page is shown for the 1 changed setting, resets to 35, and Undo
+    //    restores 60.
+    settings_category(cx, &t!("settings.appearance"));
+    screen::connect(cx);
+    let page_link = tn!("settings.reset_page", 1).into_owned();
+    assert!(
+        screen::Screen::read(cx)
+            .with_role("Button")
+            .any(|n| n.label() == page_link),
+        "{page_link:?} is shown"
+    );
+    click_at(cx, "settings-reset-page".to_owned());
+    assert_eq!(
+        asked(cx),
+        Some(
+            tn!(
+                "settings.reset_page_title",
+                1,
+                page = t!("settings.appearance")
+            )
+            .into_owned()
+        )
+    );
+    click_at(cx, "settings-reset-confirm".to_owned());
+    assert_eq!(asked(cx), None);
+    assert_eq!(settings(cx).unfocused_pane_opacity, 35);
+    assert!(
+        cx.debug_bounds("settings-reset-page").is_none(),
+        "nothing left to reset on Appearance"
+    );
+    assert_eq!(
+        focused(cx),
+        ("Button".to_owned(), t!("settings.reset_undo").into_owned())
+    );
+
+    press(cx, "enter");
+    assert_eq!(settings(cx).unfocused_pane_opacity, 60);
+    assert!(
+        cx.debug_bounds("settings-reset-page").is_some(),
+        "Reset this page returns after Undo"
+    );
 }

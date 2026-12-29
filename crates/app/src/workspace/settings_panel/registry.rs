@@ -664,6 +664,20 @@ pub(super) static ROWS: &[Row] = &[
         &appearance::file_icons_options(),
         &s.file_icons
     ))),
+    // Configured via `settings.json` (`unfocused_pane_opacity`, default 35%); registered here so
+    // "Reset all", Appearance's "Reset this page", confirmation counts/names, and "Undo" all
+    // account for it uniformly without special-case drift.
+    Row::new(
+        (P::Appearance, G::Colors, 80),
+        "unfocused-pane-opacity",
+        "settings.unfocused_pane_opacity",
+        |_, _| div().into_any_element(),
+    )
+    .when(|_| false)
+    .holds(plain!(unfocused_pane_opacity, |s| Cow::Owned(format!(
+        "{}%",
+        s.unfocused_pane_opacity
+    )))),
     Row::new(
         (P::Appearance, G::Type, 10),
         "font",
