@@ -167,7 +167,6 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::WorkspaceWindow(_) => Icon::External,
         A::UpdateWorkspace(_) => Icon::Refresh,
         A::OpenCommandPalette => Icon::Bolt,
-        A::TabsToSide => Icon::TabsSide,
         A::ReopenClosedTab | A::RestoreAllRecycled => Icon::Restore,
         A::ShelfToHere { is_move: true } => Icon::Cut,
         A::WindowMinimize => Icon::WinMin,
@@ -215,7 +214,8 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::MoveToGroup { .. }
         | A::WorkspaceAuto { on: false, .. }
         | A::WorkspaceFirst { on: false, .. }
-        | A::MoreWorkspaces => return None,
+        | A::MoreWorkspaces
+        | A::ActivatePane(_) => return None,
     })
 }
 
@@ -336,7 +336,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::DeleteUnsavedTabs
         | A::MoreWorkspaces
         | A::OpenCommandPalette
-        | A::TabsToSide
+        | A::ActivatePane(_)
         | A::HideHomePart(_)
         | A::HomeSettings
         | A::WindowMove
@@ -447,10 +447,10 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ToggleFollow(_) => 14,
         A::FavoritesAsList(_) => 15,
         // The "All tabs" list: the tabs, then what the title row had no room for.
-        A::SwitchToTab(_) => 16,
+        A::SwitchToTab(_) | A::ActivatePane(_) => 16,
         A::NewTab => 17,
         // A tab's menu with the tabs in the title bar: what the strip's own row has buttons for.
-        A::OpenCommandPalette | A::TabsToSide => 18,
+        A::OpenCommandPalette => 18,
         // Saving the tabs as a workspace, and the saved ones to open.
         A::SaveWorkspace => 29,
         A::OpenWorkspace { .. } | A::OpenUnsavedTabs { .. } | A::MoreWorkspaces => 19,
@@ -2049,15 +2049,11 @@ impl Workspace {
         }
         // Saving the tabs as a workspace, then the saved ones, each opened in one step.
         items.extend(self.workspace_menu_rows(cx));
-        // Tabs in the title bar: what the strip's own row has buttons for (U-2-2).
+        // Tabs in the title bar: command palette from a tab's menu (U-2-2).
         if crate::explorer::tabs_in_title_bar(cx) {
             items.push((
                 t!("cmd.command_palette").to_string().into(),
                 SidebarAction::OpenCommandPalette,
-            ));
-            items.push((
-                t!("sidebar.tabs_to_side").to_string().into(),
-                SidebarAction::TabsToSide,
             ));
         }
         items

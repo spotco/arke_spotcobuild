@@ -36,10 +36,6 @@ impl Workspace {
         if self.page_title(tab.view().entity_id()).is_some() {
             return;
         }
-        // The box is drawn on the strip or in the full sidebar, so one of them has to show.
-        if !Self::horizontal_tabs(cx) && Self::sidebar_is_rail() {
-            return;
-        }
         let id = tab.id;
         let default = tab.view().read(cx).tab_title().to_string();
         let text = tab.name.clone().unwrap_or_else(|| default.clone());

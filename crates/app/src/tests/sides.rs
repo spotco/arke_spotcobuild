@@ -295,24 +295,21 @@ fn the_tab_menu_puts_tabs_on_the_other_side(cx: &mut TestAppContext) {
     );
 }
 
-/// With the tabs in the sidebar, "Show beside the current tab" makes one tab of the two.
+/// "Show beside the current tab" puts the chosen tab on the second side while both top strips
+/// and sidebar `Pane 1` / `Pane 2` groups show the two sides.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn in_the_sidebar_two_tabs_become_one(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
-    layout(cx, TabLayout::Vertical);
     let beside = t!("sidebar.tab_beside").into_owned();
     side_menus::run_tab_menu(cx, 0, &beside);
     settle(cx);
-    let tabs: Vec<Vec<PathBuf>> = ws.update(cx, |ws, cx| {
-        let session = ws.session_snapshot(cx);
-        session.tabs.into_iter().map(|t| t.panes).collect()
-    });
     assert_eq!(
-        tabs,
-        [vec![p(r"C:\b")], vec![p(r"C:\c"), p(r"C:\a")]],
-        "one tab with both folders"
+        sides(&ws, cx),
+        expect(&[r"C:\b", r"C:\c"], &[r"C:\a"], &[r"C:\c", r"C:\a"])
     );
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_some());
 }
 
 /// A tab dragged over the other side's strip goes there, and Esc puts it back.
@@ -459,8 +456,8 @@ fn commands_split_swap_and_mirror(cx: &mut TestAppContext) {
     assert_eq!(panes, [p(r"C:\b"), p(r"C:\c\one")]);
 }
 
-/// Moving the tabs to the sidebar keeps what the window shows: its two folders become one split
-/// tab, and moved back on top that tab is the two sides again.
+/// Legacy `tab_layout` changes never break an active 2-pane split: both sides and their
+/// sidebar pane groups remain intact.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn changing_where_the_tabs_are_keeps_both_folders(cx: &mut TestAppContext) {
@@ -469,19 +466,9 @@ fn changing_where_the_tabs_are_keeps_both_folders(cx: &mut TestAppContext) {
     go(&ws, cx, r"C:\c\one");
     let before = sides(&ws, cx);
     layout(cx, TabLayout::Vertical);
-    let tabs: Vec<Vec<PathBuf>> = ws.update(cx, |ws, cx| {
-        let session = ws.session_snapshot(cx);
-        assert!(session.split.is_none());
-        session.tabs.into_iter().map(|t| t.panes).collect()
-    });
-    assert_eq!(
-        tabs,
-        [
-            vec![p(r"C:\a")],
-            vec![p(r"C:\b")],
-            vec![p(r"C:\c"), p(r"C:\c\one")]
-        ]
-    );
+    assert_eq!(sides(&ws, cx), before);
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_some());
     layout(cx, TabLayout::Horizontal);
     assert_eq!(sides(&ws, cx), before);
 }

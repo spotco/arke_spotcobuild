@@ -95,7 +95,7 @@ impl Workspace {
     /// Splits a tab into two panes, opening `path` on the right as the active side. In a pinned
     /// tab that side isn't pinned: it opens on the tab's own folder, so kept there it could never
     /// show another one (#1366).
-    pub(super) fn split_tab(
+    pub(crate) fn split_tab(
         &mut self,
         tab_ix: usize,
         path: PathBuf,

@@ -919,9 +919,9 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ),
     (
         "workspace/sidebar/tabs.rs",
-        1,
+        2,
         0,
-        "a tab after the last one",
+        "a tab after the last one, or on a pane group header",
     ),
     ("workspace/sidebar/tiles.rs", 2, 0, "favorites reordered"),
     ("workspace/sidebar/tree.rs", 0, 1, "a folder in the tree"),

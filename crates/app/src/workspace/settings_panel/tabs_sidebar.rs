@@ -18,36 +18,15 @@ use super::rows::{card, choice, choice_with, needs, sub_row, switch};
 use super::startup::{folder_row, unless_folder};
 use super::{Browse, Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{HomePart, LastTabAction, NewTabAction, SidebarSection, TabLayout};
+use crate::settings::{HomePart, LastTabAction, NewTabAction, SidebarSection};
 
-/// Side or top.
-pub(super) fn tab_layout_options() -> [(TabLayout, Cow<'static, str>); 2] {
-    [
-        (TabLayout::Vertical, t!("settings.tabs_side")),
-        (TabLayout::Horizontal, t!("settings.tabs_top")),
-    ]
-}
-
-pub(super) fn tab_layout(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    card(
-        Icon::TabsSide,
-        t!("settings.tabs"),
-        None,
-        choice(
-            "tabs",
-            &tab_layout_options(),
-            p.s.tab_layout,
-            |st, v| st.tab_layout = v,
-            p.ui,
-        ),
-    )
-}
-
-/// Under the Tabs card: a double click on a tab closes it, but for a pinned one (#471). Off at
-/// first, so a double click only shows the tab, as before.
+/// Double-clicking an unpinned tab closes it (#471). Off at first, so a double click only shows
+/// the tab, as before.
 pub(super) fn tab_double_click(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    sub_row(
+    card(
+        Icon::Close,
         t!("settings.double_click_closes_tab"),
+        None,
         switch(
             "double-click-closes-tab",
             p.s.double_click_closes_tab,

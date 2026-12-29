@@ -99,19 +99,20 @@ impl Render for Workspace {
         self.sync_shown_workspace(window, cx);
         self.save_session_if_changed(window, cx);
         self.refresh_compare(cx);
-        let horizontal = Self::horizontal_tabs(cx);
-        // The tabs on top and every section hidden: the sidebar has nothing to show, and its
-        // column goes (the layout editor brings it back while open, the hidden ones faded).
+        // Every sidebar section hidden (including the sidebar Tabs section) and no foot items:
+        // the sidebar has nothing to show, and its column goes (the layout editor brings it back
+        // while open, the hidden ones faded).
         let by_hand = SettingsStore::global(cx)
             .read(cx)
             .settings
             .sidebar_collapsed;
-        let gone = horizontal && self.edit.is_none() && !by_hand && {
-            let runs = super::sidebar::SectionRuns::of(true, cx);
+        let gone = self.edit.is_none() && !by_hand && {
+            let runs = super::sidebar::SectionRuns::of(cx);
             // Its bottom row stays for the Shelf and the Recycle Bin. With neither, Settings and
             // the workspaces go to the title row (`window_lead`).
             !runs.sticky_home
                 && !runs.above_drawn
+                && !runs.tabs_drawn
                 && !runs.below_drawn
                 && super::sidebar::Sidebar::foot_items(cx).is_empty()
         };
@@ -365,26 +366,33 @@ impl Render for Workspace {
             .child(body)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_dock_overlay(cx))
-            // Horizontal tabs (outside dock mode): the pin zone floats under the start of the
-            // strip, where the pinned tabs are, without moving the tabs. Omitted in dock mode so
-            // dragging tabs to dock or reorder never accidentally pins them.
-            .when(horizontal && self.dock.is_none(), |d| {
-                d.children(self.pin_drop_zone(cx).map(|zone| {
-                    // An opaque card under the accent wash, since it covers the panes (and keeps
-                    // the drop from reaching what is under it). The strip is under the title row
-                    // (or in it), right of the sidebar.
-                    div()
-                        .occlude()
-                        .absolute()
-                        .top(pin_top)
-                        .left(theme::sidebar_width() + theme::s_8())
-                        .w(theme::sidebar_full_width() - theme::s_16())
-                        .rounded(theme::r_8())
-                        .bg(theme::overlay())
-                        .shadow(theme::elev_float())
-                        .child(zone)
-                }))
-            })
+            // Top strip (outside dock mode): when the sidebar's Tabs heading isn't visible
+            // (collapsed, gone, or Tabs section hidden), the pin zone floats under the start of
+            // the strip without colliding with the sidebar heading's pin zone. Omitted in dock
+            // mode so dragging tabs to dock or reorder never accidentally pins them.
+            .when(
+                self.dock.is_none()
+                    && (theme::sidebar_gone()
+                        || theme::sidebar_collapsed()
+                        || sidebar::section_hidden(crate::settings::SidebarSection::Tabs, cx)),
+                |d| {
+                    d.children(self.pin_drop_zone(cx).map(|zone| {
+                        // An opaque card under the accent wash, since it covers the panes (and keeps
+                        // the drop from reaching what is under it). The strip is under the title row
+                        // (or in it), right of the sidebar.
+                        div()
+                            .occlude()
+                            .absolute()
+                            .top(pin_top)
+                            .left(theme::sidebar_width() + theme::s_8())
+                            .w(theme::sidebar_full_width() - theme::s_16())
+                            .rounded(theme::r_8())
+                            .bg(theme::overlay())
+                            .shadow(theme::elev_float())
+                            .child(zone)
+                    }))
+                },
+            )
             .children(self.render_drag_out_watch(cx))
             .children(Self::render_drag_end_watch(cx))
             .children(self.render_tab_drop_watch(cx))
@@ -878,9 +886,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// What the strip's own row has after the tabs: "+", the drag area, fallback operations/admin
-    /// controls when the sidebar is hidden in compact chrome, and the tab layout button; the
-    /// trailing controls appear once, at the end of the row.
+    /// What the strip's own row has after the tabs: "+", the drag area, and fallback
+    /// operations/admin controls when the sidebar is hidden in compact chrome; the trailing
+    /// controls appear once, at the end of the row.
     fn strip_row_end(
         &self,
         part: &tabstrip::StripPart,
@@ -925,19 +933,17 @@ impl Workspace {
                 .h_full()
                 .into_any_element(),
         ];
-        if part.ends_row() {
-            if Self::compact_chrome(cx)
-                && theme::sidebar_gone()
-                && !self.full_page_shown()
-                && !self.home_open()
-            {
-                let ops = self
-                    .active_view()
-                    .clone()
-                    .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
-                end.extend(ops);
-            }
-            end.push(sidebar::tab_layout_button(true).into_any_element());
+        if part.ends_row()
+            && Self::compact_chrome(cx)
+            && theme::sidebar_gone()
+            && !self.full_page_shown()
+            && !self.home_open()
+        {
+            let ops = self
+                .active_view()
+                .clone()
+                .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
+            end.extend(ops);
         }
         // After the tabs, so it reads their layout of this frame.
         end.push(self.strip_watch(part.side, edges));

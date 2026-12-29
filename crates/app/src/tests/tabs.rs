@@ -80,8 +80,8 @@ fn the_space_between_two_sidebar_tabs_is_the_upper_ones(cx: &mut TestAppContext)
     cx.run_until_parked();
     let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active);
     let between = |cx: &mut VisualTestContext| {
-        let upper = cx.debug_bounds("tab-0").expect("the first tab");
-        let lower = cx.debug_bounds("tab-1").expect("the second tab");
+        let upper = cx.debug_bounds("sidebar-tab-0").expect("the first tab");
+        let lower = cx.debug_bounds("sidebar-tab-1").expect("the second tab");
         assert!(upper.bottom() < lower.top(), "{upper:?} {lower:?}");
         gpui::point(
             upper.center().x,
@@ -269,18 +269,33 @@ fn drop_tab_at(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
     cx.run_until_parked();
 }
 
-/// Drags tab `from` up over the top edge of tab `onto` (past its midline, so it takes that
-/// place) and lets go there: the only way to reorder tabs, there is no key or menu for it.
+/// Presses on sidebar tab `ix` and moves a little so the tab drag starts; returns where it was
+/// pressed.
+fn start_sidebar_tab_drag(cx: &mut VisualTestContext, ix: usize) -> gpui::Point<gpui::Pixels> {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let start = cx
+        .debug_bounds(format!("sidebar-tab-{ix}").leak())
+        .expect("the sidebar tab should be drawn")
+        .center();
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        start + point(px(12.), px(1.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    start
+}
+
+/// Drags sidebar tab `from` up over the top edge of sidebar tab `onto` (past its vertical
+/// midline, so it takes that place) and lets go there.
 fn drag_tab_up(cx: &mut VisualTestContext, from: usize, onto: usize) {
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    start_tab_drag(cx, from);
+    start_sidebar_tab_drag(cx, from);
     let target = cx
-        .debug_bounds(format!("tab-{onto}").leak())
-        .expect("the tab should be drawn");
+        .debug_bounds(format!("sidebar-tab-{onto}").leak())
+        .expect("the sidebar tab should be drawn");
     drop_tab_at(
         cx,
         gpui::point(target.center().x, target.top() + gpui::px(4.)),
@@ -309,8 +324,8 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
     // Dragging c: the Tabs heading becomes the pin zone, and the tabs stay where they were;
     // dropping there pins c at the top.
     let header = cx.debug_bounds("tabs-header").expect("the Tabs heading");
-    let tab_a = cx.debug_bounds("tab-0").expect("tab a");
-    start_tab_drag(cx, 2);
+    let tab_a = cx.debug_bounds("sidebar-tab-0").expect("tab a");
+    start_sidebar_tab_drag(cx, 2);
     let zone = cx
         .debug_bounds("tab-pin-drop")
         .expect("dragging an unpinned tab should show the pin zone");
@@ -319,7 +334,11 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
             && zone.bottom() <= header.bottom() + gpui::px(0.5),
         "the zone takes the heading's place: {zone:?} in {header:?}"
     );
-    assert_eq!(cx.debug_bounds("tab-0"), Some(tab_a), "the tabs don't move");
+    assert_eq!(
+        cx.debug_bounds("sidebar-tab-0"),
+        Some(tab_a),
+        "the tabs don't move"
+    );
     drop_tab_at(cx, zone.center());
     ws.update(cx, |ws, cx| {
         assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
@@ -332,12 +351,14 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
 
     // A pinned tab gets no pin zone; dragged onto the tab below the pinned group, it is unpinned
     // there.
-    start_tab_drag(cx, 0);
+    start_sidebar_tab_drag(cx, 0);
     assert!(
         cx.debug_bounds("tab-pin-drop").is_none(),
         "a pinned tab can't be pinned again"
     );
-    let below = cx.debug_bounds("tab-1").expect("tab a should be drawn");
+    let below = cx
+        .debug_bounds("sidebar-tab-1")
+        .expect("tab a should be drawn");
     let lower_half = gpui::point(below.center().x, below.bottom() - gpui::px(4.));
     drop_tab_at(cx, lower_half);
     ws.update(cx, |ws, cx| {
@@ -567,15 +588,17 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
             .cloned()
     });
     let saved = saved.expect("saved");
-    assert_eq!(saved.tabs.len(), 2);
+    assert_eq!(saved.tabs.len(), 3);
     assert!(saved.tabs[0].pinned);
-    assert_eq!(saved.tabs[1].panes, [p(r"C:\t\one"), p(r"C:\t\two")]);
+    assert_eq!(saved.tabs[1].panes, [p(r"C:\t\one")]);
+    assert_eq!(saved.tabs[2].panes, [p(r"C:\t\two")]);
+    assert!(saved.split.is_some());
     keep_as_saved(cx, "Work");
 
     // Somewhere else entirely, then open it again: the pinned tab isn't doubled.
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_tab(p(r"C:\x"), 2, true, window, cx);
-        ws.close_tab(1, window, cx);
+        ws.open_tab(p(r"C:\x"), 3, true, window, cx);
+        ws.close_tab(2, window, cx);
     });
     cx.run_until_parked();
     ws.update_in(cx, |ws, window, cx| {
@@ -585,10 +608,14 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| {
         assert_eq!(
             all_pane_paths(ws, cx),
-            [vec![p(r"C:\t")], vec![p(r"C:\t\one"), p(r"C:\t\two")]]
+            [
+                vec![p(r"C:\t")],
+                vec![p(r"C:\t\one")],
+                vec![p(r"C:\t\two")]
+            ]
         );
-        assert_eq!(pinned_tabs(ws, cx), [true, false]);
-        assert_eq!(ws.active, 1, "the tab that was active when saved");
+        assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
+        assert_eq!(ws.active, 2, "the tab that was active when saved");
     });
     // The replaced tab comes back with Ctrl+Shift+T.
     cx.dispatch_action(crate::workspace::ReopenClosedTab);
@@ -804,7 +831,13 @@ fn synchronized_browsing_repeats_moves_in_the_other_pane(cx: &mut TestAppContext
     let (left, right) = split_to(&ws, cx, r"C:\r");
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| synced_tabs(ws, cx)), [true]);
+    assert!(
+        ws.update(cx, |ws, cx| ws
+            .session_snapshot(cx)
+            .split
+            .is_some_and(|s| s.synced)),
+        "two sides are browsing in sync"
+    );
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
 
     // Into a subfolder on the right: the left follows (names match in any case).
@@ -1033,9 +1066,8 @@ fn item_menu_copies_to_the_other_pane_only_when_split(cx: &mut TestAppContext) {
     );
 }
 
-/// Unsplitting from the right side keeps the right side and closes the left one; splitting and
-/// unsplitting again and again leaves one tab (#796). Ctrl+Shift+T brings the closed side back
-/// as the tab before, in its on-screen order.
+/// Unsplitting from the right side returns to one pane with both folders kept as tabs on one
+/// strip; splitting and unsplitting an untouched pane leaves no extra tabs (#796).
 #[gpui::test]
 fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -1051,18 +1083,10 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
         assert_eq!(ws.pane_views().len(), 1);
         assert_eq!(
             tab_paths(ws, cx),
-            [Some(p(r"C:\r"))],
-            "the clicked side stays"
-        );
-    });
-    cx.dispatch_action(crate::workspace::ReopenClosedTab);
-    cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(
-            tab_paths(ws, cx),
             [Some(p(r"C:\l")), Some(p(r"C:\r"))],
-            "the left side comes back before"
+            "left side stays first, right side active"
         );
+        assert_eq!(ws.active, 1);
     });
     // Split and unsplit over and over, from either side: the tabs stay as they are.
     for _ in 0..3 {
@@ -1174,8 +1198,8 @@ fn split_tab_shares_one_preview_that_follows_the_active_side(cx: &mut TestAppCon
     );
 }
 
-/// Ctrl+W in split view closes only the active side: the other one stays as the tab's pane and
-/// takes focus. Pressed again, it closes the tab. Ctrl+Shift+T brings the closed side back.
+/// Ctrl+W in 2-sides split view closes the active tab on its side (keeping the other side when
+/// its side still has another tab, or collapsing back to one pane once its side empties).
 #[gpui::test]
 fn ctrl_w_closes_the_active_side_then_the_tab(cx: &mut TestAppContext) {
     use gpui::Focusable as _;
@@ -1188,35 +1212,29 @@ fn ctrl_w_closes_the_active_side_then_the_tab(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\c"));
     open_tabs(&ws, cx, &[r"C:\a"]);
     let (_, right) = split_to(&ws, cx, r"C:\b");
-    // Make the left side the active one.
-    cx.simulate_keystrokes("shift-tab");
-    cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
-
+    // Close the right side's sole tab (b): collapses back to one pane with left side focused.
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(
-            ws.pane_views(),
-            std::slice::from_ref(&right),
-            "the right side stays"
-        );
-        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\c")), Some(p(r"C:\b"))]);
+    let left_after = ws.update(cx, |ws, cx| {
+        assert_eq!(ws.pane_views().len(), 1);
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\c")), Some(p(r"C:\a"))]);
         assert_eq!(ws.active, 1);
+        ws.active_view().clone()
     });
+    assert_ne!(left_after.entity_id(), right.entity_id());
     assert!(
-        cx.update(|window, cx| right.read(cx).focus_handle(cx).is_focused(window)),
+        cx.update(|window, cx| left_after.read(cx).focus_handle(cx).is_focused(window)),
         "the side left takes focus"
     );
 
-    // Not split any more: Ctrl+W closes the tab.
+    // Not split any more: Ctrl+W closes the active tab (a).
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\c"))]);
     });
 
-    // Reopening brings back the tab, then the closed side as a tab of its own.
+    // Reopening brings back both closed tabs.
     cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     cx.dispatch_action(crate::workspace::ReopenClosedTab);
@@ -2129,18 +2147,13 @@ fn home_in_a_split_tab_takes_only_its_side(cx: &mut TestAppContext) {
         "the folder drawn is the right side's: {list:?}"
     );
 
-    // Home from the other side opens there too: the Home the left side shows is in this tab
-    // already, so going to it did nothing (#1031).
+    // Home from the other side opens there too (#1031): both sides show Home.
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     cx.run_until_parked();
     open_home(cx, false);
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
-    assert_eq!(
-        tab_names(cx).first().cloned(),
-        Some(format!("{home} | {home}")),
-        "both sides show Home"
-    );
+    assert_eq!(tab_names(cx), vec![home.clone(), home], "both sides show Home");
 }
 
 /// #490: Home where the tab starts has nothing before it, so Back stops there.
@@ -2867,9 +2880,9 @@ fn sidebar_with_tabs(
     (ws, cx)
 }
 
-/// Shown in the vertical tab list: tab `ix` is drawn and its bottom inside the list.
+/// Shown in the vertical tab list: sidebar tab `ix` is drawn and its bottom inside the list.
 fn tab_shown(cx: &mut VisualTestContext, ix: usize) -> bool {
-    let id: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
+    let id: &'static str = Box::leak(format!("sidebar-tab-{ix}").into_boxed_str());
     let list = cx.debug_bounds("sidebar-tabs-frame").unwrap();
     cx.debug_bounds(id)
         .is_some_and(|b| b.top() >= list.top() && b.bottom() <= list.bottom() + gpui::px(1.))
@@ -3310,7 +3323,7 @@ fn a_favorites_menu_opens_it_in_a_window_or_a_split(cx: &mut TestAppContext) {
     side_menus::pick(cx, &t!("menu.open_in_split"));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 2);
-    assert_eq!(tab_count(&ws, cx), 1, "the same tab, split");
+    assert_eq!(tab_count(&ws, cx), 2, "one tab per side");
 }
 
 /// "Open in new tab" in the sidebar's menu opens the tab behind the one in front, as the row's
@@ -4198,24 +4211,29 @@ fn a_pinned_split_tab_keeps_both_sides(cx: &mut TestAppContext) {
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "l", loaded(r"C:\l"));
     let (left, right) = split_to(&ws, cx, r"C:\r");
-    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    ws.update(cx, |ws, cx| {
+        ws.toggle_pin(0, cx);
+        ws.toggle_pin(1, cx);
+    });
     cx.run_until_parked();
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| synced_tabs(ws, cx)), [false]);
+    assert!(!ws.update(cx, |ws, cx| ws
+        .session_snapshot(cx)
+        .split
+        .is_some_and(|s| s.synced)));
 
     right.update(cx, |e, cx| e.navigate(p(r"C:\r\sub"), NavKind::New, cx));
     cx.run_until_parked();
     let new = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &new, r"r\sub in a new tab", loaded(r"C:\r\sub"));
-    assert_eq!(tab_count(&ws, cx), 2);
+    assert_eq!(tab_count(&ws, cx), 3);
     assert_eq!(at(&left, cx), Some(p(r"C:\l")));
     assert_eq!(at(&right, cx), Some(p(r"C:\r")));
 }
 
 /// A pinned tab split afterwards: the new side opens on the pinned folder and browses like any
-/// other, also to a folder another tab shows; the first side keeps the pinned folder. Pinned anew,
-/// both keep theirs (#1366).
+/// other, also to a folder another tab shows; the first side keeps the pinned folder (#1366).
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
@@ -4224,9 +4242,6 @@ fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\home\videos", 1);
     fs.insert_many(r"C:\home\downloads", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\home\videos");
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "videos", loaded(r"C:\home\videos"));
     open_tabs(&ws, cx, &[r"C:\home\downloads"]);
@@ -4257,63 +4272,50 @@ fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
         assert_eq!(
             all_pane_paths(ws, cx),
             [
-                vec![p(r"C:\home\videos"), p(r"C:\home")],
-                vec![p(r"C:\home\downloads")]
+                vec![p(r"C:\home\videos")],
+                vec![p(r"C:\home\downloads")],
+                vec![p(r"C:\home")]
             ]
         );
-        assert_eq!(ws.active, 0);
     });
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert_eq!(
-        ws.update(cx, |ws, cx| synced_tabs(ws, cx)),
-        [false, false],
-        "still no synchronized browsing in a pinned tab"
+    assert!(
+        !ws.update(cx, |ws, cx| ws
+            .session_snapshot(cx)
+            .split
+            .is_some_and(|s| s.synced)),
+        "still no synchronized browsing with a pinned side"
     );
 
-    // The first side stays.
+    // The first side stays pinned.
     left.update(cx, |e, cx| e.navigate(p(r"C:\home"), NavKind::New, cx));
     cx.run_until_parked();
     assert_eq!(at(&left, cx), Some(p(r"C:\home\videos")));
-
-    // Unpinned and pinned again, the pin is for both as they are now.
-    ws.update(cx, |ws, cx| {
-        ws.toggle_pin(0, cx);
-        ws.toggle_pin(0, cx);
-    });
-    cx.run_until_parked();
-    right.update(cx, |e, cx| {
-        e.navigate(p(r"C:\home\videos"), NavKind::New, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(at(&right, cx), Some(p(r"C:\home")));
 }
 
-/// A pinned tab dragged into a split with another tab stays pinned, in its place: closing the
-/// other side leaves it as the pinned tab instead of an ordinary one (#1300).
+/// A pinned tab moved into a split with another tab stays pinned, in its place: closing the
+/// split leaves it as the pinned tab instead of an ordinary one (#1300).
 #[gpui::test]
 fn a_pinned_tab_dragged_into_a_split_stays_pinned(cx: &mut TestAppContext) {
     let fs = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
-    // Tab 0 (a) is pinned; tab 2 (c) is the one it is dropped on.
+    // Tab 0 (a) is pinned; move it to the other side beside c.
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
-    ws.update_in(cx, |ws, window, cx| ws.merge_tabs(0, 2, window, cx));
+    ws.update_in(cx, |ws, window, cx| ws.tab_to_other_side(0, window, cx));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(pinned_tabs(ws, cx), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [false, false, true]);
         assert_eq!(
             all_pane_paths(ws, cx),
-            [vec![p(r"C:\c"), p(r"C:\a")], vec![p(r"C:\b")]]
+            [vec![p(r"C:\b")], vec![p(r"C:\c")], vec![p(r"C:\a")]]
         );
     });
-    // Close the split: the two tabs come back (#1300), the pinned folder the pinned tab, first.
+    // Close the split: the pinned tab returns to the pinned prefix first.
     let pinned_side = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
     pinned_side.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
@@ -4321,41 +4323,29 @@ fn a_pinned_tab_dragged_into_a_split_stays_pinned(cx: &mut TestAppContext) {
         assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
         assert_eq!(
             all_pane_paths(ws, cx),
-            [vec![p(r"C:\a")], vec![p(r"C:\c")], vec![p(r"C:\b")]]
+            [vec![p(r"C:\a")], vec![p(r"C:\b")], vec![p(r"C:\c")]]
         );
     });
 }
 
-/// Two tabs put together into a split by dragging one onto the other come apart into the same two
-/// tabs when the split is closed, the side that was active shown (#1300). A tab split with the
-/// button keeps only the active side, as before (#796).
+/// Two tabs split across sides come back together into the same tabs when the split is closed,
+/// keeping the active tab in front (#1300).
 #[gpui::test]
 fn closing_a_split_made_by_dragging_gives_both_tabs_back(cx: &mut TestAppContext) {
     let fs = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
-    ws.update_in(cx, |ws, window, cx| ws.merge_tabs(1, 0, window, cx));
+    ws.update_in(cx, |ws, window, cx| ws.tab_to_other_side(1, window, cx));
     cx.run_until_parked();
-    assert_eq!(tab_count(&ws, cx), 1);
+    assert_eq!(ws.update(cx, |ws, _| ws.pane_views().len()), 2);
     let right = ws.update(cx, |ws, _| ws.active_view().clone());
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(all_pane_paths(ws, cx), [vec![p(r"C:\a")], vec![p(r"C:\b")]]);
         assert_eq!(ws.active, 1, "the side that was active");
-    });
-
-    // Split with the button: only the active side stays.
-    let (_, right) = split_to(&ws, cx, r"C:\c");
-    right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-    cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(all_pane_paths(ws, cx), [vec![p(r"C:\a")], vec![p(r"C:\c")]]);
     });
 }
 
@@ -5087,8 +5077,8 @@ fn tabs_reorder_with_the_shared_drag(cx: &mut TestAppContext) {
         ws.update(cx, |ws, _| ws.tab_lifted_for_test(0)),
         "a's place is left empty"
     );
-    // Past b's middle: a takes its place and b slides up into a's.
-    let over = point(second.center().x, second.center().y + px(4.));
+    // Past b's horizontal middle on the top strip: a takes its place and b slides left into a's.
+    let over = point(second.center().x + px(4.), second.center().y);
     cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
     settle(cx);
     ws.update(cx, |ws, cx| {
@@ -5099,8 +5089,8 @@ fn tabs_reorder_with_the_shared_drag(cx: &mut TestAppContext) {
     });
     let slide = ws.update(cx, |ws, _| ws.tab_slide_from_for_test(0));
     assert!(
-        slide.is_some_and(|(dx, dy)| dx.abs() < 0.5 && dy > 0.),
-        "b slides up from below: {slide:?}"
+        slide.is_some_and(|(dx, dy)| dx > 0. && dy.abs() < 0.5),
+        "b slides left from the right: {slide:?}"
     );
 
     // Let go over its own place, where only the slot is drawn.
@@ -5188,29 +5178,19 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     let arke = rect(cx, "arke-menu-button");
     let ops = rect(cx, "op-center");
     let home = rect(cx, "open-home");
+    let tab = rect(cx, "tab-0");
     let row = rect(cx, "pane-row");
     assert!(
         ops.top() >= arke.bottom() - gpui::px(2.) && home.top() >= ops.bottom() - gpui::px(2.),
         "sidebar stacks Arke icon -> op-center -> Home: arke={arke:?}, ops={ops:?}, home={home:?}"
     );
     assert!(
-        row.top() < crate::theme::h_bar(),
-        "compact chrome pulls pane-row to the top band: {row:?}"
-    );
-
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
-                cx,
-            );
-        });
-    });
-    settle(cx);
-    let tab = rect(cx, "tab-0");
-    assert!(
         tab.top() < crate::theme::h_bar(),
-        "tabs on top: tab strip sits in the top band in compact chrome: {tab:?}"
+        "top tab strip sits in the top band in compact chrome: {tab:?}"
+    );
+    assert!(
+        row.top() >= tab.bottom() - gpui::px(2.),
+        "pane-row sits cleanly below the top tab strip: row={row:?}, tab={tab:?}"
     );
 }
 
@@ -5492,8 +5472,8 @@ fn a_tab_shows_its_folders_custom_icon(cx: &mut TestAppContext) {
     }
 }
 
-/// #2460: a tab reopened with Ctrl+Shift+T has its Back and Forward history again, on both sides
-/// of a split tab and across tabs, where the history holds a page too.
+/// #2460: a tab reopened with Ctrl+Shift+T has its Back and Forward history again, including a
+/// page (Home) in its forward stack and history stepping back across tabs.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_reopened_tab_has_its_history_again(cx: &mut TestAppContext) {
@@ -5511,26 +5491,20 @@ fn a_reopened_tab_has_its_history_again(cx: &mut TestAppContext) {
     open_tabs(&ws, cx, &[r"C:\b"]);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     go(cx, &view, r"C:\c");
-    // The left side: b, c, Home, and back on c with Home ahead. The right side: c, then a.
+    // Tab 1: b, c, Home, and back on c with Home ahead.
     open_home(cx, false);
     press(cx, "ctrl-alt-left");
-    let (left, _) = split_to(&ws, cx, r"C:\a");
 
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
     cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
-    let views = ws.update(cx, |ws, _| ws.pane_views());
-    assert_ne!(views[0].entity_id(), left.entity_id(), "a new pane");
-    for (view, path) in views.iter().zip([r"C:\c", r"C:\a"]) {
-        wait_until(cx, view, path, loaded(path));
-    }
+    let reopened = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_ne!(reopened.entity_id(), view.entity_id(), "a new pane");
+    wait_until(cx, &reopened, r"C:\c", loaded(r"C:\c"));
 
-    // The side in use first, then the other, then the tab it was reopened from.
     press(cx, "ctrl-alt-left");
-    wait_until(cx, &views[1], "the right side back to c", loaded(r"C:\c"));
-    press(cx, "ctrl-alt-left");
-    wait_until(cx, &views[0], "the left side back to b", loaded(r"C:\b"));
+    wait_until(cx, &reopened, "back to b", loaded(r"C:\b"));
     press(cx, "ctrl-alt-left");
     assert_eq!(active(&ws, cx), 0);
 
@@ -5538,23 +5512,16 @@ fn a_reopened_tab_has_its_history_again(cx: &mut TestAppContext) {
     press(cx, "ctrl-alt-right");
     assert_eq!(active(&ws, cx), 1);
     press(cx, "ctrl-alt-right");
-    wait_until(cx, &views[0], "the left side forward to c", loaded(r"C:\c"));
-    press(cx, "ctrl-alt-right");
-    wait_until(
-        cx,
-        &views[1],
-        "the right side forward to a",
-        loaded(r"C:\a"),
-    );
+    wait_until(cx, &reopened, "forward to c", loaded(r"C:\c"));
     press(cx, "ctrl-alt-right");
     assert_eq!(
-        views[0].update(cx, |e, _| e.page()),
+        reopened.update(cx, |e, _| e.page()),
         Some(arke_core::NavPage::Home)
     );
 }
 
-/// #2394: a split tab's row is as tall as any other in every density, with its two halves inside
-/// it, so splitting a tab moves none below it.
+/// Splitting a window adds a `Pane 2` group in the sidebar while keeping existing `Pane 1`
+/// sidebar rows at consistent density height.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn splitting_a_tab_moves_no_tab_below_it(cx: &mut TestAppContext) {
@@ -5564,9 +5531,6 @@ fn splitting_a_tab_moves_no_tab_below_it(cx: &mut TestAppContext) {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
@@ -5581,20 +5545,17 @@ fn splitting_a_tab_moves_no_tab_below_it(cx: &mut TestAppContext) {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
-        let row = cx.debug_bounds("tab-0").expect("the first tab");
-        let below = cx.debug_bounds("tab-1").expect("the second tab");
+        let row = cx.debug_bounds("sidebar-tab-0").expect("the first tab");
+        let below = cx.debug_bounds("sidebar-tab-1").expect("the second tab");
         (row, below)
     };
     let single: Vec<_> = densities.iter().map(|&d| show(cx, d)).collect();
     split_to(&ws, cx, r"C:\c");
     for (&density, &(row, below)) in densities.iter().zip(&single) {
         assert_eq!(show(cx, density), (row, below), "{density:?}");
-        for half in ["tab-half-0-0", "tab-half-0-1"] {
-            let half = cx.debug_bounds(half).expect("a half of the split tab");
-            assert!(
-                half.top() >= row.top() && half.bottom() <= row.bottom(),
-                "{density:?}: {half:?} in {row:?}"
-            );
-        }
+        assert!(
+            cx.debug_bounds("sidebar-pane-group-2").is_some(),
+            "{density:?}: Pane 2 group shown in sidebar"
+        );
     }
 }

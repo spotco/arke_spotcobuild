@@ -234,17 +234,16 @@ pub(super) fn nav_item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
     rows
 }
 
-/// The sidebar's sections drawn now, in their order: those shown, and the tabs while they are in
-/// the sidebar.
+/// The sidebar's sections drawn now, in their order (including the sidebar Tabs section unless
+/// explicitly hidden).
 pub(super) fn sidebar_shown(cx: &App) -> Vec<Item> {
     let Some(store) = SettingsStore::try_global(cx) else {
         return Vec::new();
     };
-    let vertical = !Workspace::horizontal_tabs(cx);
     let s = &store.read(cx).settings;
     layout::sections(s)
         .into_iter()
-        .filter(|item| !layout::is_hidden(*item, s) && (*item != Item::Tabs || vertical))
+        .filter(|item| !layout::is_hidden(*item, s))
         .collect()
 }
 
@@ -419,11 +418,12 @@ mod tests {
         );
         let middle = item_rows(Item::Cut, &shown);
         assert_eq!(middle.len(), 3);
-        // The sections list Hide first, and move up and down; the tabs can't be hidden.
+        // The sections list Hide first, and move up and down (including the sidebar Tabs section).
         let sections = [Item::Home, Item::Tabs, Item::ThisPc];
         assert_eq!(
             labels(&item_rows(Item::Tabs, &sections)),
             [
+                t!("layout.hide_item", name = t!("sidebar.tabs")).into_owned(),
                 t!("layout.move_up").into_owned(),
                 t!("layout.move_down").into_owned()
             ]

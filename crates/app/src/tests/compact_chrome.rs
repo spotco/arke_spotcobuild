@@ -254,6 +254,7 @@ fn arke_icon_opens_window_menu_in_expanded_collapsed_and_sidebar_gone_modes(
             SidebarSection::Network,
             SidebarSection::Shelf,
             SidebarSection::RecycleBin,
+            SidebarSection::Tabs,
         ] {
             st.set_hidden(section, true);
         }

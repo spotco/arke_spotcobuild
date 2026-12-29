@@ -497,27 +497,34 @@ fn title_bar_narrow_tabs_keep_pin_and_close_inside_bounds(cx: &mut TestAppContex
     }
 }
 
-/// Regression: vertical sidebar tabs (active, inactive, pinned, and unpinned alike) keep visible,
-/// clickable close buttons consistently matching horizontal and docked tabs.
+/// Regression: sidebar tabs (active, inactive, pinned, and unpinned alike) keep visible,
+/// clickable close buttons simultaneously alongside the top horizontal tab strip.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn vertical_sidebar_tabs_always_keep_visible_clickable_close_buttons(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 4, 4, 1200.);
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
-                cx,
-            );
-        });
-    });
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
     settle(cx);
 
+    // Both top strip and sidebar Tabs section are drawn simultaneously with no tab-layout toggle.
+    assert!(cx.debug_bounds("tab-strip").is_some(), "top strip visible");
+    assert!(
+        cx.debug_bounds("tabs-header").is_some(),
+        "sidebar Tabs heading visible"
+    );
+    assert!(
+        cx.debug_bounds("sidebar-pane-group-1").is_some(),
+        "Pane 1 header visible"
+    );
+    assert!(
+        cx.debug_bounds("toggle-tab-layout").is_none(),
+        "obsolete tab layout toggle button must not exist"
+    );
+
     for ix in 0..4 {
-        let tab_b = bounds(cx, tab_part("tab", ix));
-        let close_b = bounds(cx, tab_part("tab-close", ix));
+        let tab_b = bounds(cx, tab_part("sidebar-tab", ix));
+        let close_b = bounds(cx, tab_part("sidebar-tab-close", ix));
         assert!(
             close_b.size.width > px(0.)
                 && close_b.size.height > px(0.)
@@ -526,20 +533,62 @@ fn vertical_sidebar_tabs_always_keep_visible_clickable_close_buttons(cx: &mut Te
             "sidebar tab {ix} close ({close_b:?}) must sit inside tab ({tab_b:?})"
         );
     }
-    let pin_0 = bounds(cx, "tab-pin-0");
-    let close_0 = bounds(cx, "tab-close-0");
+    let pin_0 = bounds(cx, "sidebar-tab-pin-0");
+    let close_0 = bounds(cx, "sidebar-tab-close-0");
     assert!(
         pin_0.right() <= close_0.left() + px(0.5),
         "pinned sidebar tab pin ({pin_0:?}) must not overlap close ({close_0:?})"
     );
 
     // Clicking `×` on an inactive unpinned sidebar tab closes it cleanly.
-    let close_2 = bounds(cx, "tab-close-2").center();
+    let close_2 = bounds(cx, "sidebar-tab-close-2").center();
     press(cx, close_2);
     assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 3);
 
     // Clicking `×` on the inactive pinned sidebar tab closes it cleanly too.
-    let close_0 = bounds(cx, "tab-close-0").center();
+    let close_0 = bounds(cx, "sidebar-tab-close-0").center();
     press(cx, close_0);
     assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 2);
+}
+
+/// Legacy `settings.json` with `"tab_layout": "vertical"` parses silently without unread warnings,
+/// and the workspace still shows BOTH top tab strip and sidebar Tabs section with no toggle button.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn legacy_vertical_tab_layout_setting_loads_cleanly_with_unified_tabs(cx: &mut TestAppContext) {
+    let raw = br#"{"tab_layout": "vertical", "tab_strip_place": "own_row"}"#;
+    let (parsed, unread) = crate::settings::decode_noting(raw).expect("legacy json parses");
+    assert!(
+        unread.is_empty(),
+        "legacy tab_layout must not trigger unread warnings: {unread:?}"
+    );
+    assert_eq!(parsed.tab_layout, crate::settings::TabLayout::Vertical);
+
+    let (_ws, cx) = strip_with_tabs(cx, 2, 2, 1200.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    assert!(cx.debug_bounds("tab-strip").is_some(), "top strip stays on");
+    assert!(
+        cx.debug_bounds("tab-0").is_some() && cx.debug_bounds("tab-1").is_some(),
+        "top strip tabs rendered"
+    );
+    assert!(
+        cx.debug_bounds("tabs-header").is_some()
+            && cx.debug_bounds("sidebar-pane-group-1").is_some()
+            && cx.debug_bounds("sidebar-tab-0").is_some()
+            && cx.debug_bounds("sidebar-tab-1").is_some(),
+        "sidebar Tabs section grouped by pane rendered simultaneously"
+    );
+    assert!(
+        cx.debug_bounds("toggle-tab-layout").is_none(),
+        "toggle-tab-layout button is gone"
+    );
 }

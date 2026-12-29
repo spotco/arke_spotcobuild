@@ -1082,24 +1082,11 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(details_tree)),
     // Tabs and windows.
     Row::new(
-        (P::TabsWindows, G::Tabs, 10),
-        "tabs",
-        "settings.tabs",
-        tabs_sidebar::tab_layout,
-    )
-    .words(&["vertical", "horizontal", "top", "side"])
-    .holds(plain!(tab_layout, |s| label_of(
-        &tabs_sidebar::tab_layout_options(),
-        &s.tab_layout
-    ))),
-    // On the Tabs card (#471).
-    Row::new(
         (P::TabsWindows, G::Tabs, 15),
         "double-click-closes-tab",
         "settings.double_click_closes_tab",
         tabs_sidebar::tab_double_click,
     )
-    .sub()
     .words(&["close", "double click"])
     .holds(on_off!(double_click_closes_tab)),
     Row::new(

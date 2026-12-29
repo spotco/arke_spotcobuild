@@ -719,10 +719,16 @@ impl Workspace {
         if self.dock.is_some() {
             return false;
         }
+        let floating_shown = theme::sidebar_gone()
+            || theme::sidebar_collapsed()
+            || super::sidebar::section_hidden(crate::settings::SidebarSection::Tabs, cx);
+        if !floating_shown {
+            return false;
+        }
         let Some(from) = self.tab_drag.tab else {
             return false;
         };
-        if !Self::horizontal_tabs(cx) || self.tabs.get(from).is_none_or(|t| t.pinned) {
+        if self.tabs.get(from).is_none_or(|t| t.pinned) {
             return false;
         }
         let zone = Bounds::new(

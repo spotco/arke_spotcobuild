@@ -427,21 +427,17 @@ fn every_pane_bar_button_is_on_the_editors_bar(cx: &mut TestAppContext) {
     assert_eq!(actions(cx)[..3], ["paste", "cut", "new_folder"]);
 }
 
-/// The dock offers the tabs' three places as pictures, with the tabs in the sidebar too (#388):
-/// the title bar takes them from the sidebar at once, their own row takes them back, and the
-/// sidebar again, from the mouse or the keyboard; screen readers hear where they went.
+/// The dock offers the top tab strip's two places (title bar vs. its own row), while the sidebar
+/// Tabs section stays active alongside top tabs; screen readers hear where the strip went.
 #[gpui::test]
 fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
-    change(cx, |st| st.tab_layout = TabLayout::Vertical);
     edit(cx);
-    assert_eq!(current(cx).tab_layout, TabLayout::Vertical);
-    click(cx, "layout-strip-title");
-    assert_eq!(
-        current(cx).tab_layout,
-        TabLayout::Horizontal,
-        "moved on top"
+    assert!(
+        !drawn(cx, "layout-tabs-side"),
+        "obsolete tabs-on-side toggle is gone"
     );
+    click(cx, "layout-strip-title");
     assert_eq!(current(cx).tab_strip_place, TabStripPlace::TitleBar);
     assert!(
         drawn(cx, "title-drag"),
@@ -462,24 +458,19 @@ fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
     // has the drag area.
     assert!(!drawn(cx, "title-drag"), "the tabs stay in their own row");
     assert!(drawn(cx, "tab-strip"));
-
-    // And back to the sidebar, without leaving the editor for the sidebar's own button.
-    edit(cx);
-    click(cx, "layout-tabs-side");
-    assert_eq!(current(cx).tab_layout, TabLayout::Vertical);
-    assert!(told(cx, &said("settings.tabs_side")));
-    click(cx, "layout-done");
-    assert!(!drawn(cx, "tab-strip"), "the tabs are in the sidebar");
+    assert!(
+        drawn(cx, "tabs-header"),
+        "sidebar Tabs stays visible alongside top tabs"
+    );
 }
 
-/// Dragged to the bin, a button or a section is hidden: the window stops drawing it, but in
-/// the editor it keeps its place, faded; a click there shows it again. The tabs can't be hidden:
-/// let go on the bin, they stay and it says why. Back can (#948). Done keeps what is still
-/// hidden, and once closed the faded places are gone.
+/// Dragged to the bin, a button or a section (including the sidebar Tabs section, since top tab
+/// strips stay visible) is hidden: the window stops drawing it, but in the editor it keeps its
+/// place, faded; a click there shows it again. Done keeps what is still hidden, and once closed
+/// the faded places are gone.
 #[gpui::test]
 fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
-    change(cx, |st| st.tab_layout = TabLayout::Vertical);
     edit(cx);
     drag(cx, "layout-piece-sort", "layout-tray");
     assert_eq!(
@@ -494,16 +485,20 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     assert!(drawn(cx, "hidden-section-network"), "faded where it was");
     assert!(over(cx, "layout-piece-network", "hidden-section-network"));
 
-    let refused = t!("layout.cant_hide", name = t!("sidebar.tabs")).into_owned();
-    let at = hold(cx, "layout-piece-tabs", "layout-tray");
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(cx);
+    drag(cx, "layout-piece-tabs", "layout-tray");
+    assert_eq!(
+        current(cx).hidden_sections,
+        [SidebarSection::Network, SidebarSection::Tabs],
+        "sidebar Tabs can be hidden while top tabs remain"
+    );
+    assert!(drawn(cx, "hidden-section-tabs"), "faded where it was");
+    click(cx, "layout-piece-tabs");
     assert_eq!(
         current(cx).hidden_sections,
         [SidebarSection::Network],
-        "the tabs stay"
+        "clicking brings sidebar Tabs back"
     );
-    assert!(told(cx, &refused));
+    assert!(told(cx, &crate::layout::hidden_text(Item::Tabs, false)));
     drag(cx, "layout-piece-back", "layout-tray");
     assert_eq!(
         current(cx).nav_hidden.as_deref(),
@@ -748,7 +743,6 @@ fn the_preview_shows_the_bar_of_one_state(cx: &mut TestAppContext) {
 fn an_empty_sidebar_goes_and_comes_back_to_edit(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     change(cx, |st| {
-        st.tab_layout = TabLayout::Horizontal;
         for section in [
             SidebarSection::Home,
             SidebarSection::Favorites,
@@ -756,6 +750,7 @@ fn an_empty_sidebar_goes_and_comes_back_to_edit(cx: &mut TestAppContext) {
             SidebarSection::Shelf,
             SidebarSection::ThisPc,
             SidebarSection::Network,
+            SidebarSection::Tabs,
         ] {
             st.set_hidden(section, true);
         }

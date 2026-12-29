@@ -749,7 +749,7 @@ impl Workspace {
     /// The tab menu's "Move to the other side" and "Show beside the current tab": tab `ix` on the
     /// other side of the window, or with the tabs in the sidebar in one tab with the active one.
     /// In recursive dock mode, moves `ix` into the next docked leaf in reading order.
-    pub(super) fn tab_to_other_side(
+    pub(crate) fn tab_to_other_side(
         &mut self,
         ix: usize,
         window: &mut Window,

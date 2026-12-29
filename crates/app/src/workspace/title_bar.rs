@@ -36,10 +36,9 @@ impl Workspace {
         crate::explorer::tabs_in_title_bar(cx)
     }
 
-    /// The tabs are on top in a row of their own, under the title row: the default with tabs on
-    /// top.
+    /// The top tab strip is in a row of its own under the title row (the default).
     pub(super) fn strip_own_row(cx: &App) -> bool {
-        Self::horizontal_tabs(cx) && !Self::tabs_in_title(cx)
+        !Self::tabs_in_title(cx)
     }
 
     /// The end of a page's own title row: fallback operations button and admin mark when not
@@ -251,8 +250,6 @@ impl Workspace {
                     .items_center()
                     .h_full()
                     .child(tabstrip::measure_width(&cells.tail))
-                    // Back to the sidebar, as at the end of the strip's own row.
-                    .child(super::sidebar::tab_layout_button(true))
                     .children(ops)
                     .when(!compact, |d| {
                         d.child(crate::explorer::caption_buttons(window))

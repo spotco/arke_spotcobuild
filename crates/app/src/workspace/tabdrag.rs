@@ -333,8 +333,8 @@ pub(super) fn crosses(from: usize, over: usize, pos: f32, start: f32, len: f32) 
 }
 
 impl Workspace {
-    /// A tab reports its bounds during a drag: the dragged tab moves here once its midline is
-    /// crossed.
+    /// A top-strip tab reports its bounds during a drag: the dragged tab moves here once its
+    /// horizontal midline is crossed.
     fn on_tab_drag_move(&mut self, id: u64, e: &DragMoveEvent<DraggedTab>, cx: &mut Context<Self>) {
         let Some(from) = self.tab_drag.tab else {
             return;
@@ -346,28 +346,90 @@ impl Workspace {
         if over == from || self.tab_drag.moved || self.is_right(over) != self.is_right(from) {
             return;
         }
-        let horizontal = Self::horizontal_tabs(cx);
         let p = e.event.position;
         let b = e.bounds;
-        // The cursor must be on the tab strip (within this tab on the cross axis), and among the
-        // tabs: on its way up to the favorites over the sidebar, the tab stays where it is.
         let among_tabs = self
             .tab_layout
             .borrow()
-            .area()
+            .strip_area()
             .is_none_or(|area| area.contains(&p));
-        let inside = among_tabs
-            && if horizontal {
-                p.y >= b.top() && p.y <= b.bottom()
-            } else {
-                p.x >= b.left() && p.x <= b.right()
-            };
-        let (pos, start, len) = if horizontal {
-            (p.x, b.left(), b.size.width)
-        } else {
-            (p.y, b.top(), b.size.height)
+        let inside = among_tabs && p.y >= b.top() && p.y <= b.bottom();
+        if !inside || !crosses(from, over, p.x.into(), b.left().into(), b.size.width.into()) {
+            return;
+        }
+        self.reorder_dragged_tab(from, over, cx);
+    }
+
+    /// A sidebar tab row reports its bounds during a drag: live-reorders vertically within the
+    /// owning pane (in dock mode) or within the sidebar's tab list (in single-pane / sides mode).
+    pub(super) fn on_sidebar_tab_drag_move(
+        &mut self,
+        target: super::sidebar::PaneTarget,
+        over_tab_id: u64,
+        e: &DragMoveEvent<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tab_drag.moved {
+            return;
+        }
+        let Some(from) = self.tab_drag.tab else {
+            return;
         };
-        if !inside || !crosses(from, over, pos.into(), start.into(), len.into()) {
+        let p = e.event.position;
+        let b = e.bounds;
+        if p.x < b.left() || p.x > b.right() {
+            return;
+        }
+        if let super::sidebar::PaneTarget::DockLeaf(leaf_id) = target {
+            let Some(from_tab_id) = self.tabs.get(from).map(|t| t.id) else {
+                return;
+            };
+            if from_tab_id == over_tab_id {
+                return;
+            }
+            let Some(dock) = &mut self.dock else {
+                return;
+            };
+            if dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
+                return;
+            }
+            let Some(tabs) = dock.leaf_tabs(leaf_id) else {
+                return;
+            };
+            let (Some(from_pos), Some(over_pos)) = (
+                tabs.iter().position(|&t| t == from_tab_id),
+                tabs.iter().position(|&t| t == over_tab_id),
+            ) else {
+                return;
+            };
+            if !crosses(
+                from_pos,
+                over_pos,
+                p.y.into(),
+                b.top().into(),
+                b.size.height.into(),
+            ) {
+                return;
+            }
+            if dock.move_tab_to_leaf(from_tab_id, leaf_id, Some(over_pos)) {
+                self.tab_drag.moved = true;
+                self.sync_active_from_dock();
+                cx.notify();
+            }
+            return;
+        }
+        let Some(over) = self.tabs.iter().position(|t| t.id == over_tab_id) else {
+            return;
+        };
+        if over == from || self.is_right(over) != self.is_right(from) {
+            return;
+        }
+        let among_tabs = self
+            .tab_layout
+            .borrow()
+            .list_area()
+            .is_none_or(|area| area.contains(&p));
+        if !among_tabs || !crosses(from, over, p.y.into(), b.top().into(), b.size.height.into()) {
             return;
         }
         self.reorder_dragged_tab(from, over, cx);
@@ -641,8 +703,8 @@ impl Sidebar {
         )))
     }
 
-    /// Wraps a tab: reports drag bounds, slides recently moved tabs from their old position, and
-    /// leaves the dragged tab's place empty (its copy follows the pointer), as the favorites do.
+    /// Wraps a top-strip tab: reports drag bounds, slides recently moved tabs from their old
+    /// position, and leaves the dragged tab's place empty (its copy follows the pointer).
     pub(super) fn tab_drag_shell(
         &self,
         ix: usize,
@@ -676,6 +738,53 @@ impl Sidebar {
                 this.drop_tab_on_strip(right, false, dragged, window, cx);
             }))
             .child(inner)
+            .into_any_element()
+    }
+
+    /// Wraps a sidebar tab row with vertical drag-reorder and cross-pane drop support, using
+    /// element IDs distinct from the top strip's `tab-slot`.
+    pub(super) fn sidebar_tab_drag_shell(
+        &self,
+        target: super::sidebar::PaneTarget,
+        pos_in_group: usize,
+        id: u64,
+        row: impl IntoElement + Styled + 'static,
+    ) -> AnyElement {
+        let tabs = &self.props.tabs;
+        div()
+            .id(("sidebar-tab-slot", id))
+            .relative()
+            .child(super::tabmove::list_slot_recorder(&tabs.layout, id))
+            .on_drag_move(self.on_window(
+                move |this, e: &DragMoveEvent<DraggedTab>, _: &mut Window, cx| {
+                    this.on_sidebar_tab_drag_move(target, id, e, cx);
+                },
+            ))
+            .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
+                match target {
+                    super::sidebar::PaneTarget::DockLeaf(leaf_id) => {
+                        this.tab_drag.clear_dock();
+                        let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                        this.tab_drag.tabs_origin = None;
+                        if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
+                            this.move_tab_to_dock_leaf(
+                                dragged_id,
+                                leaf_id,
+                                Some(pos_in_group),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    super::sidebar::PaneTarget::Side(right) => {
+                        this.drop_tab_on_strip(Some(right), false, dragged, window, cx);
+                    }
+                    super::sidebar::PaneTarget::Single => {
+                        this.drop_tab_on_strip(None, false, dragged, window, cx);
+                    }
+                }
+            }))
+            .child(row)
             .into_any_element()
     }
 }

@@ -943,7 +943,9 @@ fn sidebar_rows_follow_the_density(cx: &mut TestAppContext) {
         });
         refresh(cx);
         let tree = cx.debug_bounds("sidebar work").expect("work in the tree");
-        let tab = cx.debug_bounds("tab-0").expect("the tab in the sidebar");
+        let tab = cx
+            .debug_bounds("sidebar-tab-0")
+            .expect("the tab in the sidebar");
         assert_eq!(tree.size.height, gpui::px(side), "{density:?}: tree row");
         assert_eq!(tab.size.height, gpui::px(side), "{density:?}: tab row");
         assert_eq!(crate::theme::h_row_side(), gpui::px(side), "{density:?}");

@@ -10,17 +10,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Stateful, Window, canvas, div, prelude::*, px, svg,
+    AnimationExt, AnyElement, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels,
+    Stateful, Window, canvas, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
-use super::{Sidebar, TabRow, beside_look, here_layer, here_look};
+use super::{
+    PaneTabGroup, PaneTarget, Sidebar, SidebarAction, TabRow, beside_look, here_layer, here_look,
+};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::TakesDrops as _;
-use crate::settings::SettingsStore;
 use crate::theme;
 use crate::workspace::{DraggedTab, TooltipBelowExt as _, Workspace};
 
@@ -52,13 +53,23 @@ impl Sidebar {
         }
     }
 
+    /// Total row count rendered in the sidebar's pane-grouped Tabs list (pane headers + tabs).
+    pub(super) fn sidebar_tab_row_count(&self) -> usize {
+        self.props
+            .tabs
+            .groups
+            .iter()
+            .map(|g| 1 + g.tabs.len())
+            .sum()
+    }
+
     /// Whether the vertical tabs are drawn as a stack (#318): the sidebar has less room for them
     /// than two rows and they don't all fit, so the places above keep theirs. Decided on the
     /// room the last frame gave the list, which is the same either way (`TabLayoutCache::
     /// list_room`). Not with sections below the tabs, which share that room. A change of mind
     /// asks for one more frame, drawn the new way.
     pub(super) fn tabs_stacked(&self, below: bool) -> bool {
-        let count = self.props.tabs.rows.len();
+        let count = self.sidebar_tab_row_count();
         let room = self.props.tabs.layout.borrow().list_room();
         let stacked = !below && Self::stacks(count, room);
         if self.tabs_stacked.replace(stacked) != stacked {
@@ -70,7 +81,7 @@ impl Sidebar {
         stacked
     }
 
-    /// Whether `count` tabs are a stack in `room` (see [`Self::tabs_stacked`]).
+    /// Whether `count` rows are a stack in `room` (see [`Self::tabs_stacked`]).
     fn stacks(count: usize, room: Option<Pixels>) -> bool {
         let pitch = theme::h_row_side() + theme::s_2();
         count >= 2
@@ -87,7 +98,7 @@ impl Sidebar {
     /// what is being drawn, it asks for that frame: the places above may have changed height with
     /// nothing else to draw after it (the layout editor closing).
     pub(super) fn room_check(&self, stacked: bool) -> AnyElement {
-        let count = self.props.tabs.rows.len();
+        let count = self.sidebar_tab_row_count();
         let layout = Rc::clone(&self.props.tabs.layout);
         let least = Self::end_strip_least(count, layout.borrow().list_room());
         canvas(
@@ -129,8 +140,27 @@ impl Sidebar {
             .filter(|&ix| ix < count && ix != tabs.active);
         self.tab_peek.set(peek);
         let shown = peek.unwrap_or(tabs.active);
-        self.tabs_glide[0].rest(tabs.rows.get(tabs.active).map(|t| t.id).as_ref());
+        self.sidebar_tabs_glide
+            .rest(tabs.rows.get(tabs.active).map(|t| t.id).as_ref());
         let (turn, from_below) = self.tab_turn.get();
+        let fallback_group = PaneTabGroup {
+            number: 1,
+            target: PaneTarget::Single,
+            active_pane: true,
+            tabs: vec![shown],
+            active_tab: Some(shown),
+        };
+        let group = tabs
+            .groups
+            .iter()
+            .find(|g| g.tabs.contains(&shown))
+            .unwrap_or(&fallback_group);
+        let pos_in_group = group
+            .tabs
+            .iter()
+            .position(|&ix| ix == shown)
+            .unwrap_or(0);
+        let is_leaf_active = group.active_tab == Some(shown);
         // The active tab is a card by its highlight; one turned to gets an outline.
         let card = div()
             .relative()
@@ -145,7 +175,15 @@ impl Sidebar {
                         .border_color(theme::line_strong()),
                 )
             })
-            .child(self.render_tab(shown, cx));
+            .child(self.render_sidebar_tab(
+                group,
+                pos_in_group,
+                shown,
+                is_leaf_active,
+                false,
+                true,
+                cx,
+            ));
         let card = if turn > 0 && crate::motion::enabled() {
             let dy = if from_below { 10. } else { -10. };
             gpui::AnimationExt::with_animation(
@@ -298,54 +336,6 @@ impl Sidebar {
         self.tab_turn.set((turn + 1, later));
         cx.notify();
     }
-}
-
-/// Moves the tabs to `layout`, the one place a click on a tab layout button or menu item goes
-/// through. Nothing else writes the layout while the window runs (splitting a tab, resizing the
-/// window and folding the strip's buttons only draw differently), so the log line says which
-/// control changed it when a report says the tabs moved on their own (#2105).
-pub(in crate::workspace) fn set_tab_layout(
-    layout: crate::settings::TabLayout,
-    from: &str,
-    cx: &mut App,
-) {
-    log::info!("tabs moved to {layout:?} from {from}");
-    SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.tab_layout = layout, cx));
-}
-
-/// Toggles tabs between the sidebar and the top. `horizontal` is the current layout.
-pub(in crate::workspace) fn tab_layout_button(horizontal: bool) -> Stateful<Div> {
-    use crate::settings::TabLayout;
-    let tip = if horizontal {
-        t!("sidebar.tabs_to_side")
-    } else {
-        t!("sidebar.tabs_to_top")
-    }
-    .to_string();
-    IconButton::new(
-        "toggle-tab-layout",
-        if horizontal {
-            Icon::TabsSide
-        } else {
-            Icon::TabsTop
-        },
-        tip.clone(),
-    )
-    .size(IconButtonSize::Compact)
-    .icon_color(theme::text_subtle())
-    .into_div()
-    // Apart from the Workspaces button beside it (two overlapping windows, which reads as a
-    // split view): a click a little off it moved the tabs instead of opening the workspaces.
-    .ml(theme::s_6())
-    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        let layout = if horizontal {
-            TabLayout::Vertical
-        } else {
-            TabLayout::Horizontal
-        };
-        set_tab_layout(layout, "the tab layout button", cx);
-    })
-    .tooltip_below(tip)
 }
 
 impl Workspace {
@@ -550,38 +540,9 @@ impl Sidebar {
         )
     }
 
-    /// A sidebar tab with the space under it, which takes presses as the tab does and lights it,
-    /// so nothing between two tabs is dead (#2414). The space is laid over the list's own gap:
-    /// the tabs stay where they are. The `last` one has none under it, or the list would scroll by
-    /// that much.
-    fn with_gap(&self, ix: usize, id: u64, last: bool, tab: AnyElement) -> AnyElement {
-        let group = SharedString::from(format!("tab-{ix}"));
-        if last {
-            return div().group(group).child(tab).into_any_element();
-        }
-        let gap = theme::s_2();
-        let space = div()
-            .id(("tab-gap", id))
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .h(gap)
-            .cursor_pointer();
-        div()
-            .relative()
-            .group(group)
-            .pb(gap)
-            .mb(-gap)
-            .child(tab)
-            .child(self.tab_presses(ix, space))
-            .into_any_element()
-    }
-
-    /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
-    /// wider, matching docked per-pane tab sizing). Every tab (horizontal strip and vertical
-    /// sidebar alike) always renders a visible, clickable close button (even when pinned or
-    /// inactive) so tabs can never become unclosable.
+    /// One tab on the top horizontal tab strip (matching docked per-pane tab sizing). Always
+    /// renders a visible, clickable close button (even when pinned or inactive) so tabs can never
+    /// become unclosable.
     #[expect(
         clippy::too_many_lines,
         reason = "one tab's look, drag and menu together"
@@ -594,23 +555,9 @@ impl Sidebar {
         let active = ix == tabs.active;
         let beside = tabs.beside == Some(ix);
         let split = tab.is_split();
-        let group = SharedString::from(format!("tab-{ix}"));
         let close_button = self.tab_close_button(ix);
-        let horizontal = Workspace::horizontal_tabs(cx);
-        // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
-        // tabs keep `h_row()` uniformly (matching docked per-pane tabs).
-        let row_h = if horizontal {
-            theme::h_row()
-        } else {
-            theme::h_row_side()
-        };
-        // In the vertical sidebar, pinned tabs are a tighter group at the top. On the horizontal
-        // strip, pinned tabs keep `h_row()` so every tab sits on the same baseline.
-        let row_h = if tab.pinned && !horizontal {
-            theme::h_row_tight().min(row_h)
-        } else {
-            row_h
-        };
+        // The top strip's tabs keep `h_row()` uniformly (matching docked per-pane tabs).
+        let row_h = theme::h_row();
         // Keyed by the tab's identity rather than its place: GPUI keeps the hover and tooltip
         // state per id, so a place-based id left a moved tab with the tooltip of the tab that
         // used to sit there.
@@ -667,14 +614,8 @@ impl Sidebar {
                 )
             })
             .when(!active && !beside, |d| {
-                let lit = |s: gpui::StyleRefinement| s.bg(theme::wash()).text_color(theme::text());
-                d.text_color(theme::text_muted()).map(|d| {
-                    if horizontal {
-                        d.hover(lit)
-                    } else {
-                        d.group_hover(group, lit)
-                    }
-                })
+                d.text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             })
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
@@ -690,9 +631,6 @@ impl Sidebar {
         let row = row
             .a11y(gpui::Role::Tab, drag_title.clone())
             .aria_selected(active || beside)
-            // A tab's title is only the folder's name (cut off in a narrow tab): the full path is
-            // on hover, in the sidebar and on the strip alike. A pinned tab, drawn narrow, shows
-            // its full title there too (#873) and tells a screen reader that it is pinned.
             .when_some(
                 tab.description(),
                 gpui::StatefulInteractiveElement::aria_description,
@@ -754,35 +692,386 @@ impl Sidebar {
                     .child(title),
             )
         };
-        // Every tab (horizontal strip or vertical sidebar, active or inactive, pinned or unpinned)
-        // always keeps a visible, clickable close button, with a pin indicator alongside it when
-        // pinned.
         let row = row
             .when(tab.pinned, |d| d.child(self.tab_pin_button(ix)))
             .child(close_button);
-        let last = ix + 1 >= tabs.rows.len();
-        let last_pinned = tab.pinned && tabs.rows.get(ix + 1).is_none_or(|t| !t.pinned);
-        let shell = self.tab_drag_shell(ix, row);
-        let shell = if horizontal {
-            shell
-        } else {
-            self.with_gap(ix, tab.id, last, shell)
-        };
-        if last_pinned && !horizontal && !last {
-            // A hairline under the pinned group sets it apart from the other tabs.
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme::s_2())
-                .child(shell)
-                .child(
+        self.tab_drag_shell(ix, row)
+    }
+
+    /// Builds the flat list of pane group headers and indented tab rows for the sidebar's `Tabs`
+    /// section, returning `(rows, active_row_index)` so `reveal_tab` can scroll the active tab
+    /// into view cleanly.
+    pub(super) fn render_sidebar_tab_rows(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<usize>) {
+        let mut rows = Vec::with_capacity(self.sidebar_tab_row_count());
+        let mut active_row = None;
+        for group in &self.props.tabs.groups {
+            rows.push(self.render_pane_group_header(group, cx));
+            for (pos, &ix) in group.tabs.iter().enumerate() {
+                let is_leaf_active = group.active_tab == Some(ix);
+                let is_last = pos + 1 >= group.tabs.len();
+                if is_leaf_active && group.active_pane {
+                    active_row = Some(rows.len());
+                }
+                rows.push(self.render_sidebar_tab(
+                    group,
+                    pos,
+                    ix,
+                    is_leaf_active,
+                    true,
+                    is_last,
+                    cx,
+                ));
+            }
+        }
+        (rows, active_row)
+    }
+
+    /// Compact pane group header (`Pane 1`, `Pane 2`, ...) rendered above each pane's tabs in the
+    /// sidebar. Clicking activates that pane; dropping a tab onto it moves the tab into that pane.
+    fn render_pane_group_header(
+        &self,
+        group: &PaneTabGroup,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let _ = cx;
+        let group_num = group.number;
+        let target = group.target;
+        let active = group.active_pane;
+        let label = t!("sidebar.pane_heading", n = group_num).into_owned();
+        div()
+            .id(("sidebar-pane-group", group_num))
+            .debug_selector(move || format!("sidebar-pane-group-{group_num}"))
+            .a11y_button(label.clone())
+            .aria_selected(active)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_6())
+            .h(theme::h_ctl_xs())
+            .px(theme::s_8())
+            .when(group_num > 1, |d| d.mt(theme::s_4()))
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .text_size(theme::fs_12())
+            .when(active, |d| {
+                d.font_weight(theme::FW_STRONG).text_color(theme::text())
+            })
+            .when(!active, |d| d.text_color(theme::text_subtle()))
+            .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+            .drag_over::<DraggedTab>(|s, _, _, _| s.bg(theme::signal_wash()))
+            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                this.run_sidebar_action(SidebarAction::ActivatePane(target), window, cx);
+            }))
+            .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
+                match target {
+                    PaneTarget::DockLeaf(leaf_id) => {
+                        this.tab_drag.clear_dock();
+                        let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                        this.tab_drag.tabs_origin = None;
+                        if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
+                            this.move_tab_to_dock_leaf(tab_id, leaf_id, None, window, cx);
+                        }
+                    }
+                    PaneTarget::Side(right) => {
+                        this.drop_tab_on_strip(Some(right), true, dragged, window, cx);
+                    }
+                    PaneTarget::Single => {
+                        this.drop_tab_on_strip(None, true, dragged, window, cx);
+                    }
+                }
+            }))
+            .when(active, |d| {
+                d.child(
                     div()
-                        .h(px(1.))
-                        .mx(theme::s_8())
-                        .my(theme::s_2())
-                        .bg(theme::line()),
+                        .flex_none()
+                        .size(theme::s_6())
+                        .rounded(theme::R_FULL)
+                        .bg(theme::signal()),
                 )
-                .into_any_element()
+            })
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .into_any_element()
+    }
+
+    fn sidebar_tab_pin_button(&self, ix: usize, tab_id: u64) -> Stateful<Div> {
+        IconButton::new(
+            ("sidebar-tab-pin", tab_id),
+            Icon::Pin,
+            t!("sidebar.unpin_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .tooltip(crate::workspace::tooltip(
+            t!("sidebar.unpin_tab").to_string(),
+        ))
+        .on_click(self.on_window(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
+                this.toggle_pin(ix, cx);
+            }
+        }))
+        .into_div()
+        .flex_none()
+        .debug_selector(move || format!("sidebar-tab-pin-{ix}"))
+    }
+
+    fn sidebar_tab_close_button(&self, ix: usize, tab_id: u64) -> Stateful<Div> {
+        IconButton::new(
+            ("sidebar-tab-close", tab_id),
+            Icon::Close,
+            t!("sidebar.close_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .tooltip(crate::workspace::tooltip(
+            t!("sidebar.close_tab").to_string(),
+        ))
+        .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.tab_drag.clicked = None;
+            this.close_tab_by_id(tab_id, window, cx);
+        }))
+        .into_div()
+        .flex_none()
+        .debug_selector(move || format!("sidebar-tab-close-{ix}"))
+    }
+
+    fn sidebar_tab_presses(
+        &self,
+        target: PaneTarget,
+        tab_id: u64,
+        el: Stateful<Div>,
+    ) -> Stateful<Div> {
+        el.on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+            let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) else {
+                return;
+            };
+            match target {
+                PaneTarget::DockLeaf(leaf_id) => {
+                    let first = this.tab_drag.clicked.take();
+                    if e.click_count() == 1 {
+                        this.tab_drag.clicked = Some(tab_id);
+                    }
+                    let pinned = this.tabs.get(ix).is_some_and(|t| t.pinned);
+                    let dbl_closes = crate::settings::SettingsStore::try_global(cx)
+                        .is_some_and(|s| s.read(cx).settings.double_click_closes_tab);
+                    if e.click_count() == 2 && first == Some(tab_id) && !pinned && dbl_closes {
+                        this.close_tab_by_id(tab_id, window, cx);
+                        return;
+                    }
+                    this.activate_dock_tab(leaf_id, tab_id, window, cx);
+                }
+                PaneTarget::Side(_) | PaneTarget::Single => {
+                    this.tab_clicked(ix, None, e.click_count(), window, cx);
+                }
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            self.on_window(move |this, _: &MouseDownEvent, window, cx| {
+                this.close_tab_by_id(tab_id, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
+                    let items = this.tab_menu(ix, cx);
+                    this.open_sidebar_menu(e.position, items, cx);
+                }
+            }),
+        )
+    }
+
+    /// A sidebar tab with the 2 px gap below it also taking clicks/middle-clicks/right-clicks so
+    /// nothing between two adjacent sidebar tabs is dead (#2414).
+    fn sidebar_with_gap(
+        &self,
+        target: PaneTarget,
+        tab_id: u64,
+        last: bool,
+        tab: AnyElement,
+    ) -> AnyElement {
+        if last {
+            return tab;
+        }
+        let gap = theme::s_2();
+        let space = div()
+            .id(("sidebar-tab-gap", tab_id))
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(gap)
+            .cursor_pointer();
+        div()
+            .relative()
+            .pb(gap)
+            .mb(-gap)
+            .child(tab)
+            .child(self.sidebar_tab_presses(target, tab_id, space))
+            .into_any_element()
+    }
+
+    /// One tab row inside the sidebar's pane-grouped Tabs section. Uses distinct element IDs and
+    /// debug selectors (`sidebar-tab-{ix}`, `sidebar-tab-close-{ix}`, etc.) so it never collides
+    /// with the top tab strip rendered in the same frame.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sidebar tab's look, states, tooltip, drag and menu together"
+    )]
+    fn render_sidebar_tab(
+        &self,
+        group: &PaneTabGroup,
+        pos_in_group: usize,
+        ix: usize,
+        is_leaf_active: bool,
+        indented: bool,
+        last: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = &self.props.tabs;
+        let Some(tab) = tabs.rows.get(ix) else {
+            return div().into_any_element();
+        };
+        let tab_id = tab.id;
+        let active_here = is_leaf_active && group.active_pane;
+        let beside_here = is_leaf_active && !group.active_pane;
+        let row_h = if tab.pinned {
+            theme::h_row_tight().min(theme::h_row_side())
+        } else {
+            theme::h_row_side()
+        };
+        let close_button = self.sidebar_tab_close_button(ix, tab_id);
+        let drag_title = tab.full_title();
+        let workspace = self.workspace.clone();
+        let row = div()
+            .id(gpui::ElementId::from(("sidebar-tab", tab_id)))
+            .debug_selector(move || format!("sidebar-tab-{ix}"))
+            .h(row_h)
+            .when(tab.pinned, |d| d.text_size(theme::fs_13()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .pl(theme::s_8())
+            .pr(theme::s_6())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .relative()
+            .when(active_here, |d| {
+                let glide = &self.sidebar_tabs_glide;
+                d.when(!glide.moving(), |d| d.child(here_layer()))
+                    .child(glide.mark(here_look()))
+                    .text_color(theme::text())
+            })
+            .when(beside_here, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(theme::r_8())
+                        .bg(beside_look().fill),
+                )
+                .text_color(theme::text())
+            })
+            .when_some(tab.flash, |d, serial| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(theme::r_8())
+                        .with_animation(
+                            ("sidebar-tab-flash", serial as usize),
+                            gpui::Animation::new(crate::motion::FLASH),
+                            |el, t| el.bg(theme::blend(theme::signal_wash(), theme::clear(), t)),
+                        ),
+                )
+            })
+            .when(!active_here && !beside_here, |d| {
+                d.text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+            })
+            .map(|d| {
+                let place = self.tab_drop_place(ix);
+                d.children(place.spring_bar(cx)).drop_target(place)
+            })
+            .map(|d| self.sidebar_tab_presses(group.target, tab_id, d))
+            .a11y(gpui::Role::Tab, drag_title.clone())
+            .aria_selected(is_leaf_active)
+            .when_some(
+                tab.description(),
+                gpui::StatefulInteractiveElement::aria_description,
+            )
+            .when_some(tab.hover_text(), |d, tip| {
+                d.tooltip(crate::workspace::tooltip(tip))
+            })
+            .on_drag(
+                DraggedTab {
+                    ix,
+                    title: drag_title,
+                    page: tab.page,
+                    root: tab.root(tab.active_pane).cloned(),
+                },
+                move |dragged, grab, _, cx| {
+                    let _ = workspace.update(cx, |ws, cx| {
+                        ws.note_tabs_origin();
+                        ws.tab_drag.tab = Some(dragged.ix);
+                        if let Some(tab) = ws.tabs.get(dragged.ix) {
+                            ws.tab_drag.tabs.lift(tab.id, grab);
+                        }
+                        cx.notify();
+                    });
+                    cx.new(|_| dragged.clone())
+                },
+            );
+        let title = tab.titles.first().cloned().unwrap_or_default();
+        let icon = if let Some(icon) = tab.page {
+            super::page_visual(icon)
+        } else {
+            let custom = self.tab_icons(tab, cx).into_iter().next().flatten();
+            Self::tab_icon(tab, 0, custom)
+        };
+        // Render the inline rename TextInput in the sidebar only in dock mode (outside dock mode
+        // the top strip renders the single focused TextInput instance, avoiding duplicate a11y
+        // focus registration in one frame).
+        let title = match tabs
+            .docked
+            .then(|| self.tab_rename_input(tab_id))
+            .flatten()
+        {
+            Some(input) => crate::place_names::rename_box(input),
+            None => div()
+                .debug_selector(move || format!("sidebar-tab-title-{ix}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(title)
+                .into_any_element(),
+        };
+        let row = row
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .child(div().flex_none().child(icon))
+                    .child(title),
+            )
+            .when(tab.pinned, |d| {
+                d.child(self.sidebar_tab_pin_button(ix, tab_id))
+            })
+            .child(close_button);
+        let shell = self.sidebar_tab_drag_shell(group.target, pos_in_group, tab_id, row);
+        let shell = self.sidebar_with_gap(group.target, tab_id, last, shell);
+        if indented {
+            div().pl(theme::s_12()).child(shell).into_any_element()
         } else {
             shell
         }

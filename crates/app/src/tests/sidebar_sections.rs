@@ -250,8 +250,14 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
         current(cx).collapsed_sections,
         vec![SidebarSection::Network]
     );
-    // The tabs don't collapse.
+    // The sidebar Tabs section collapses and re-expands cleanly too.
     let at = bounds(cx, "tabs-header").center();
+    click(cx, at);
+    assert!(!drawn(cx, "sidebar-tabs-frame"));
+    assert_eq!(
+        current(cx).collapsed_sections,
+        vec![SidebarSection::Network, SidebarSection::Tabs]
+    );
     click(cx, at);
     assert!(drawn(cx, "sidebar-tabs-frame"));
     assert_eq!(
@@ -375,7 +381,7 @@ fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, count: usize) {
 /// Tab `ix` is drawn with its whole height inside the vertical tab list.
 fn tab_shown(cx: &mut VisualTestContext, ix: usize) -> bool {
     let list = bounds(cx, "sidebar-tabs-frame");
-    let id: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
+    let id: &'static str = Box::leak(format!("sidebar-tab-{ix}").into_boxed_str());
     cx.debug_bounds(id)
         .is_some_and(|b| b.top() >= list.top() - px(1.) && b.bottom() <= list.bottom() + px(1.))
 }
@@ -591,35 +597,35 @@ fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
         refresh(cx);
     }
     assert!(drawn(cx, "tabs-count"), "the count is by the heading");
-    assert!(drawn(cx, "tab-6"), "the card is the active tab");
-    assert!(!drawn(cx, "tab-5"), "and the only one drawn");
+    assert!(drawn(cx, "sidebar-tab-6"), "the card is the active tab");
+    assert!(!drawn(cx, "sidebar-tab-5"), "and the only one drawn");
 
     // The wheel up two notches: two tabs back, without switching.
     wheel_on_stack(cx, 1.);
     wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "tab-4"));
+    assert!(drawn(cx, "sidebar-tab-4"));
     assert_eq!(active(cx), 6, "only turned, not switched");
     // Down past the last: it stops there.
     for _ in 0..4 {
         wheel_on_stack(cx, -1.);
     }
-    assert!(drawn(cx, "tab-6"));
+    assert!(drawn(cx, "sidebar-tab-6"));
 
     // Leaving puts the active tab back on top.
     wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "tab-5"));
+    assert!(drawn(cx, "sidebar-tab-5"));
     let away = bounds(cx, "sidebar-places-frame").center();
     cx.simulate_mouse_move(away, None, Modifiers::none());
     refresh(cx);
-    assert!(drawn(cx, "tab-6"), "the active tab again");
+    assert!(drawn(cx, "sidebar-tab-6"), "the active tab again");
 
     // A click on the card shown switches to it.
     wheel_on_stack(cx, 1.);
     wheel_on_stack(cx, 1.);
-    let card = bounds(cx, "tab-4");
+    let card = bounds(cx, "sidebar-tab-4");
     click(cx, point(card.left() + px(30.), card.center().y));
     assert_eq!(active(cx), 4, "switched to the tab the card showed");
-    assert!(drawn(cx, "tab-4"));
+    assert!(drawn(cx, "sidebar-tab-4"));
 
     // The arrow lists them all.
     let more = bounds(cx, "tab-stack-more").center();
@@ -660,7 +666,7 @@ fn tabs_stacked_while_the_highlight_moves_keep_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1200.), px(height)));
     refresh(cx);
-    let glide = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tab_glide());
+    let glide = ws.update(cx, |ws, cx| ws.sidebar().read(cx).sidebar_tab_glide());
     crate::motion::force_for_test(false);
     assert!(drawn(cx, "tab-stack"));
     assert_eq!(glide, None, "the highlight is on the card");
@@ -1107,22 +1113,29 @@ fn the_home_row_opens_the_sections_menu(cx: &mut TestAppContext) {
     heading_opens_the_sections_menu(cx, "open-home");
 }
 
-/// With the tabs on top the Tabs heading is gone, and the headings still open the menu (#465).
+/// With the sidebar Tabs section explicitly hidden, the headings still open the sections menu (#465).
 #[gpui::test]
 fn the_headings_open_the_sections_menu_with_the_tabs_on_top(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    assert!(
+        drawn(cx, "tabs-header"),
+        "sidebar Tabs stays shown alongside top tabs by default"
+    );
     change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Horizontal;
+        st.set_hidden(SidebarSection::Tabs, true);
     });
     refresh(cx);
-    assert!(!drawn(cx, "tabs-header"), "the tabs are on top");
+    assert!(!drawn(cx, "tabs-header"), "explicitly hidden");
     let hide = hide_label("sidebar.network");
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
     // The last of the sections without the tabs: it only moves up.
     assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, false)));
     pick(&ws, cx, &hide);
-    assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Network]);
+    assert_eq!(
+        current(cx).hidden_sections,
+        vec![SidebarSection::Tabs, SidebarSection::Network]
+    );
     assert!(!drawn(cx, "network-header"));
 }
 
@@ -1303,7 +1316,7 @@ fn home_and_settings_line_up_with_the_headings_and_tabs(cx: &mut TestAppContext)
         "open-settings",
         "this-pc-header",
         "tabs-header",
-        "tab-0",
+        "sidebar-pane-group-1",
     ] {
         assert_eq!(
             bounds(cx, id).left(),
@@ -1311,4 +1324,8 @@ fn home_and_settings_line_up_with_the_headings_and_tabs(cx: &mut TestAppContext)
             "{id} starts on the headings' line"
         );
     }
+    assert!(
+        bounds(cx, "sidebar-tab-0").left() > edge,
+        "sidebar tabs sit subtly indented under their pane heading"
+    );
 }

@@ -27,7 +27,7 @@ use crate::chrome::ChromeExt as _;
 use crate::explorer::{Explorer, Services, StartClock};
 use crate::palette::LocationPalette;
 use crate::redraw::Stores;
-use crate::settings::{SettingsStore, TabLayout};
+use crate::settings::SettingsStore;
 use crate::theme::{self, UiFont as _};
 
 mod arrange;
@@ -939,10 +939,9 @@ impl Workspace {
         }
     }
 
-    /// Tabs are on top (setting).
-    fn horizontal_tabs(cx: &App) -> bool {
-        cx.try_global::<crate::settings::GlobalSettings>()
-            .is_some_and(|g| g.0.read(cx).settings.tab_layout == TabLayout::Horizontal)
+    /// Top tab strips are always enabled alongside the sidebar's pane-grouped Tabs section.
+    const fn horizontal_tabs(_cx: &App) -> bool {
+        true
     }
 
     /// Compact window chrome (#380): hides the standalone title row and persistent window buttons.

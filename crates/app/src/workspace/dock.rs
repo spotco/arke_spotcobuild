@@ -1183,8 +1183,9 @@ pub(crate) struct DockBoundsCache {
     pub(crate) leaves: HashMap<DockLeafId, Bounds<Pixels>>,
     /// Rendered bounds of each docked leaf's tab strip.
     pub(crate) strips: HashMap<DockLeafId, Bounds<Pixels>>,
-    /// Rendered bounds of each docked tab item inside its leaf's tab strip.
-    pub(crate) strip_tabs: HashMap<u64, Bounds<Pixels>>,
+    /// Rendered bounds of each docked tab item inside its leaf's tab strip, paired with its
+    /// owning leaf so hit-testing can clip off-screen horizontally scrolled tabs to their strip.
+    pub(crate) strip_tabs: HashMap<u64, (DockLeafId, Bounds<Pixels>)>,
     /// Rendered bounds of each split container (spanning both children and its divider).
     pub(crate) splits: HashMap<DockSplitId, Bounds<Pixels>>,
     /// Previous-frame snapshots retained across [`Self::begin_frame`] so render-time readers
@@ -1192,7 +1193,7 @@ pub(crate) struct DockBoundsCache {
     prev_area: Option<Bounds<Pixels>>,
     prev_leaves: HashMap<DockLeafId, Bounds<Pixels>>,
     prev_strips: HashMap<DockLeafId, Bounds<Pixels>>,
-    prev_strip_tabs: HashMap<u64, Bounds<Pixels>>,
+    prev_strip_tabs: HashMap<u64, (DockLeafId, Bounds<Pixels>)>,
     prev_splits: HashMap<DockSplitId, Bounds<Pixels>>,
 }
 
@@ -1234,7 +1235,7 @@ impl DockBoundsCache {
         }
     }
 
-    fn current_strip_tabs(&self) -> &HashMap<u64, Bounds<Pixels>> {
+    fn current_strip_tabs(&self) -> &HashMap<u64, (DockLeafId, Bounds<Pixels>)> {
         if self.use_prev() {
             &self.prev_strip_tabs
         } else {
@@ -1288,17 +1289,27 @@ impl DockBoundsCache {
             .map(|(&id, &bounds)| (id, bounds))
     }
 
-    /// Finds the docked tab item whose painted bounds contain `pos`.
+    /// Finds the visible docked tab item whose painted bounds contain `pos`, gated by its owning
+    /// leaf's tab strip bounds so horizontally scrolled off-screen tabs cannot suppress
+    /// drag-to-dock on a sibling pane (e.g. in L-shape layouts).
     pub(crate) fn strip_tab_at(&self, pos: Point<Pixels>) -> Option<(u64, Bounds<Pixels>)> {
+        let strips = self.current_strips();
         self.current_strip_tabs()
             .iter()
-            .find(|(_, bounds)| bounds.contains(&pos))
-            .map(|(&id, &bounds)| (id, bounds))
+            .find(|(_, (leaf_id, bounds))| {
+                bounds.contains(&pos)
+                    && strips
+                        .get(leaf_id)
+                        .is_none_or(|strip_bounds| strip_bounds.contains(&pos))
+            })
+            .map(|(&id, &(_, bounds))| (id, bounds))
     }
 
     /// Rendered bounds of docked tab `tab_id` inside its leaf's tab strip.
     pub(crate) fn strip_tab_bounds(&self, tab_id: u64) -> Option<Bounds<Pixels>> {
-        self.current_strip_tabs().get(&tab_id).copied()
+        self.current_strip_tabs()
+            .get(&tab_id)
+            .map(|&(_, bounds)| bounds)
     }
 
     /// Iterates all painted docked leaves and their bounds.
@@ -2575,7 +2586,7 @@ impl Workspace {
             .child(record_dock_bounds(
                 &self.dock_bounds,
                 move |cache, bounds| {
-                    cache.strip_tabs.insert(id, bounds);
+                    cache.strip_tabs.insert(id, (leaf_id, bounds));
                 },
             ))
             .when(is_leaf_active && is_active_leaf, |d| {
@@ -2924,5 +2935,44 @@ mod tests {
             geometric_focus_target_index(origin, &[slightly_overlapping], FocusDirection::Right),
             Some(0)
         );
+    }
+
+    #[test]
+    fn strip_tab_at_ignores_clipped_offscreen_tabs_outside_owning_strip() {
+        let left_leaf = DockLeafId(1);
+        let right_leaf = DockLeafId(2);
+        let mut cache = DockBoundsCache::default();
+        cache.area = Some(Bounds::new(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(1000.), px(600.)),
+        ));
+        // Left leaf strip spans x: 0..400, y: 0..32.
+        cache.strips.insert(
+            left_leaf,
+            Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(400.), px(32.))),
+        );
+        // Right leaf strip spans x: 420..1000, y: 0..32 (e.g. L-shape sibling pane).
+        cache.strips.insert(
+            right_leaf,
+            Bounds::new(gpui::point(px(420.), px(0.)), gpui::size(px(580.), px(32.))),
+        );
+        // Visible tab 10 inside left strip.
+        let visible_tab = Bounds::new(gpui::point(px(10.), px(0.)), gpui::size(px(150.), px(32.)));
+        cache.strip_tabs.insert(10, (left_leaf, visible_tab));
+        // Horizontally scrolled off-screen tab 11 from left leaf whose unscrolled bounds extend
+        // across x: 450..650 (overlapping right leaf's area).
+        let offscreen_tab = Bounds::new(
+            gpui::point(px(450.), px(0.)),
+            gpui::size(px(200.), px(32.)),
+        );
+        cache.strip_tabs.insert(11, (left_leaf, offscreen_tab));
+
+        // Inside the visible tab AND inside its owning strip: matches.
+        assert_eq!(
+            cache.strip_tab_at(gpui::point(px(50.), px(16.))),
+            Some((10, visible_tab))
+        );
+        // Over the off-screen scrolled tab's layout bounds (outside left strip): ignored!
+        assert_eq!(cache.strip_tab_at(gpui::point(px(500.), px(16.))), None);
     }
 }

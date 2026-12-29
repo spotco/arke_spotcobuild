@@ -568,7 +568,7 @@ impl Sidebar {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
-                        let area = layout.borrow().area();
+                        let area = layout.borrow().strip_area();
                         let out = pin_removed(sidebar, area, e.position, window.viewport_size());
                         // The folders under the pointer report themselves during this same move,
                         // after this listener: once it has been handled, it is known whether one
@@ -593,7 +593,7 @@ impl Sidebar {
                             || crate::press_guard::is_cancel(e)
                             || !pin_removed(
                                 sidebar,
-                                tabs.borrow().area(),
+                                tabs.borrow().strip_area(),
                                 e.position,
                                 window.viewport_size(),
                             )

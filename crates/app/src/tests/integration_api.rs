@@ -141,28 +141,25 @@ fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
     assert_eq!(window["active"], true);
     assert!(window["hwnd"].as_str().unwrap().starts_with("0x"));
     let tabs = &window["tabs"];
-    assert_eq!(tabs.as_array().unwrap().len(), 2);
-    assert_eq!(one_active(tabs), 1);
+    assert_eq!(tabs.as_array().unwrap().len(), 3);
+    assert_eq!(one_active(tabs), 2);
 
-    let split = &tabs[0]["panes"];
-    assert_eq!(split.as_array().unwrap().len(), 2);
-    one_active(split);
     assert_eq!(
-        split[0]["location"],
+        tabs[0]["panes"][0]["location"],
         json!({ "kind": "folder", "path": r"C:\work" })
     );
     // Full paths, in list order.
     assert_eq!(
-        split[0]["selection"],
+        tabs[0]["panes"][0]["selection"],
         json!([in_work("a.txt"), in_work("c.txt")])
     );
     assert_eq!(
-        split[1]["location"],
+        tabs[1]["panes"][0]["location"],
         json!({ "kind": "folder", "path": r"E:\backup" })
     );
-    assert_eq!(split[1]["selection"], json!([]));
+    assert_eq!(tabs[1]["panes"][0]["selection"], json!([]));
 
-    let single = &tabs[1]["panes"];
+    let single = &tabs[2]["panes"];
     assert_eq!(single.as_array().unwrap().len(), 1);
     assert_eq!(single[0]["active"], true);
     assert_eq!(

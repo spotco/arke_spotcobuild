@@ -1630,6 +1630,24 @@ sidebar.unsplit:
   uk: Повернутися до однієї панелі
   sk: Späť na jeden panel
   cs: Zpět na jeden panel
+sidebar.pane_heading:
+  en: "Pane %{n}"
+  zh-TW: "窗格 %{n}"
+  zh-CN: "窗格 %{n}"
+  de: "Bereich %{n}"
+  es: "Panel %{n}"
+  pt-BR: "Painel %{n}"
+  ja: "ペイン %{n}"
+  ru: "Панель %{n}"
+  fr: "Volet %{n}"
+  ko: "창 %{n}"
+  th: "บานหน้าต่าง %{n}"
+  vi: "Ngăn %{n}"
+  it: "Riquadro %{n}"
+  pl: "Okienko %{n}"
+  uk: "Панель %{n}"
+  sk: "Panel %{n}"
+  cs: "Panel %{n}"
 # ─── Tab placement
 sidebar.tabs_to_top:
   en: Move tabs to the top

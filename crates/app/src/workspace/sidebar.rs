@@ -66,7 +66,6 @@ pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
 pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
-pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::in_this_pc;
 pub(super) use tree::place_default_name;
@@ -189,9 +188,8 @@ pub(super) enum SidebarAction {
     MoreWorkspaces,
     /// The command palette (Ctrl+Shift+P), from a tab's menu with the tabs in the title bar.
     OpenCommandPalette,
-    /// The tabs go to the sidebar, from a tab's menu with the tabs in the title bar (the strip's
-    /// own row has a button for it).
-    TabsToSide,
+    /// Activates the owning pane of a sidebar tab group header (`Pane 1`, `Pane 2`, ...).
+    ActivatePane(PaneTarget),
     /// Windows "Map network drive" dialog.
     MapDrive,
     /// Windows "Disconnect network drive" dialog.
@@ -467,12 +465,41 @@ impl TabRow {
     }
 }
 
+/// Identifies which pane a sidebar tab group represents, so clicking the pane header or its tabs
+/// routes directly to the owning pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaneTarget {
+    /// A leaf in recursive dock mode (`Workspace::dock`).
+    DockLeaf(super::dock::DockLeafId),
+    /// Left (`false`) or right (`true`) side in legacy 2-pane sides mode (`Workspace::sides`).
+    Side(bool),
+    /// Single-pane mode.
+    Single,
+}
+
+/// One pane group shown in the sidebar Tabs section (`Pane 1`, `Pane 2`, ...).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PaneTabGroup {
+    /// 1-based pane number for display (`Pane 1`, `Pane 2`, ...).
+    pub(super) number: usize,
+    /// Owning pane target (dock leaf, legacy side, or single pane).
+    pub(super) target: PaneTarget,
+    /// Whether this pane is the currently active/focused pane in the workspace.
+    pub(super) active_pane: bool,
+    /// Indices into `TabsSnapshot::rows` belonging to this pane, in exact pane tab order.
+    pub(super) tabs: Vec<usize>,
+    /// Index into `TabsSnapshot::rows` of the active tab currently displayed in this pane.
+    pub(super) active_tab: Option<usize>,
+}
+
 /// The window's tabs as the sidebar draws them (`Workspace::sidebar_props`). The drag of a tab
 /// and the layout the tabs report stay with the window, which the strip on top shares: the
 /// sidebar reaches them through the handles here.
 #[derive(Clone, Default)]
 pub(super) struct TabsSnapshot {
     pub(super) rows: Vec<TabRow>,
+    /// Pane-grouped tabs for the sidebar Tabs section (`Pane 1`, `Pane 2`, ...).
+    pub(super) groups: Vec<PaneTabGroup>,
     /// The active tab.
     pub(super) active: usize,
     /// The tab the other side shows, with a strip over each side.
@@ -490,6 +517,7 @@ pub(super) struct TabsSnapshot {
 impl PartialEq for TabsSnapshot {
     fn eq(&self, other: &Self) -> bool {
         self.rows == other.rows
+            && self.groups == other.groups
             && self.active == other.active
             && self.beside == other.beside
             && self.dragged == other.dragged
@@ -638,9 +666,12 @@ pub(crate) struct Sidebar {
     /// The highlight of the current folder among the places (a tile or a row) travels to the
     /// new one when it changes (#605).
     pub(super) places_glide: crate::motion::Glide<PathBuf>,
-    /// The highlight of the active tab, in the sidebar's list or on the strip, the same way; the
-    /// second one for the right side's strip.
+    /// The highlight of the active tab on the top strip(s); the second one for the right side's
+    /// strip.
     pub(super) tabs_glide: [crate::motion::Glide<u64>; 2],
+    /// The highlight of the active tab in the sidebar's pane-grouped Tabs list (kept separate from
+    /// the top strip's `tabs_glide` since both are drawn simultaneously).
+    pub(super) sidebar_tabs_glide: crate::motion::Glide<u64>,
     /// While the layout editor is open, the rows of the places' lists slide to their new places
     /// as its sections, or the drives and folders in them, change order (`edit_layout.rs`).
     pub(super) sections_flip: std::rc::Rc<crate::motion::Flip<SectionRow>>,
@@ -724,6 +755,7 @@ impl Sidebar {
             keys: super::sidebar_keys::SidebarKeys::default(),
             places_glide: crate::motion::Glide::default(),
             tabs_glide: Default::default(),
+            sidebar_tabs_glide: crate::motion::Glide::default(),
             sections_flip: std::rc::Rc::default(),
             place_starts: std::cell::RefCell::default(),
             sections_flip_on: std::cell::Cell::new(false),
@@ -930,6 +962,11 @@ impl Sidebar {
     /// Where the active tab's highlight is travelling from, while it travels (#605).
     pub(crate) fn tab_glide(&self) -> Option<Bounds<Pixels>> {
         self.tabs_glide[0].moving_from()
+    }
+
+    /// Where the sidebar tab list's active highlight is travelling from, while it travels (#605).
+    pub(crate) fn sidebar_tab_glide(&self) -> Option<Bounds<Pixels>> {
+        self.sidebar_tabs_glide.moving_from()
     }
 
     /// Scrolls the places `y` down from the top.
@@ -1312,8 +1349,61 @@ impl Workspace {
                 view: tab.view().downgrade(),
             });
         }
+        let groups = if let Some(dock) = &self.dock {
+            dock.leaves()
+                .into_iter()
+                .enumerate()
+                .map(|(idx, leaf_id)| {
+                    let tab_ids = dock.leaf_tabs(leaf_id).unwrap_or_default();
+                    let tabs: Vec<usize> = tab_ids
+                        .iter()
+                        .filter_map(|&id| self.tabs.iter().position(|t| t.id == id))
+                        .collect();
+                    let active_tab = dock
+                        .active_tab_of(leaf_id)
+                        .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+                        .or_else(|| tabs.first().copied());
+                    PaneTabGroup {
+                        number: idx + 1,
+                        target: PaneTarget::DockLeaf(leaf_id),
+                        active_pane: leaf_id == dock.active_leaf,
+                        tabs,
+                        active_tab,
+                    }
+                })
+                .collect()
+        } else if let Some(sides) = &self.sides {
+            let right_active = self.right_in_use();
+            let make_side = |number: usize, right: bool| {
+                let range = self.side_range(right);
+                let tabs: Vec<usize> = range.collect();
+                let shown_id = sides.shown[usize::from(right)];
+                let active_tab = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.id == shown_id && t.right == right)
+                    .or_else(|| tabs.first().copied());
+                PaneTabGroup {
+                    number,
+                    target: PaneTarget::Side(right),
+                    active_pane: right_active == right,
+                    tabs,
+                    active_tab,
+                }
+            };
+            vec![make_side(1, false), make_side(2, true)]
+        } else {
+            vec![PaneTabGroup {
+                number: 1,
+                target: PaneTarget::Single,
+                active_pane: true,
+                tabs: (0..self.tabs.len()).collect(),
+                active_tab: (!self.tabs.is_empty()).then_some(self.active),
+            }]
+        };
         let tabs = TabsSnapshot {
             rows,
+            groups,
             active: self.active,
             beside: self.beside_tab().filter(|_| self.two_strips()),
             dragged: self.tab_drag.tab,

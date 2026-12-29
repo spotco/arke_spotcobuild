@@ -63,9 +63,12 @@ pub(super) enum AreaPart {
 }
 
 /// Where each tab and the tab area were drawn in the last frame, in window coordinates.
+/// Top strip slots/areas and sidebar list slots/areas are kept separate so both can render
+/// simultaneously without colliding hit-test regions or drag axes.
 #[derive(Default)]
 pub(super) struct TabLayoutCache {
-    slots: HashMap<u64, Bounds<Pixels>>,
+    strip_slots: HashMap<u64, Bounds<Pixels>>,
+    list_slots: HashMap<u64, Bounds<Pixels>>,
     area: HashMap<AreaPart, Bounds<Pixels>>,
     /// [`Self::list_room`] of the last frame that drew the vertical list, kept past [`Self::clear`]:
     /// the sidebar decides on it while the frame being drawn hasn't recorded anything yet.
@@ -76,7 +79,8 @@ impl TabLayoutCache {
     /// Forgets the last frame; the next one records what it draws.
     pub(super) fn clear(&mut self) {
         self.room = self.drawn_room().or(self.room);
-        self.slots.clear();
+        self.strip_slots.clear();
+        self.list_slots.clear();
         self.area.clear();
     }
 
@@ -93,9 +97,19 @@ impl TabLayoutCache {
         Some(end.bottom() - head.bottom())
     }
 
-    /// The tab area: the strip, or the vertical list from its heading to the bottom.
-    pub(super) fn area(&self) -> Option<Bounds<Pixels>> {
-        self.area.values().copied().reduce(|a, b| a.union(&b))
+    /// The top tab strip area (union of `Strip` and `RightStrip`).
+    pub(super) fn strip_area(&self) -> Option<Bounds<Pixels>> {
+        [AreaPart::Strip, AreaPart::RightStrip]
+            .into_iter()
+            .filter_map(|p| self.area.get(&p).copied())
+            .reduce(|a, b| a.union(&b))
+    }
+
+    /// The sidebar vertical tab list area (from `ListHead` down to `ListEnd`).
+    pub(super) fn list_area(&self) -> Option<Bounds<Pixels>> {
+        let head = self.area.get(&AreaPart::ListHead).copied()?;
+        let end = self.area.get(&AreaPart::ListEnd).copied()?;
+        Some(head.union(&end))
     }
 }
 
@@ -116,10 +130,18 @@ fn recorder(
     .into_any_element()
 }
 
-/// Records in `cache` where tab `id` is drawn (inside its slot, which is `relative`).
+/// Records in `cache` where tab `id` is drawn on the top strip (inside its slot, which is
+/// `relative`).
 pub(super) fn slot_recorder(cache: &Rc<RefCell<TabLayoutCache>>, id: u64) -> AnyElement {
     recorder(cache, move |cache, bounds| {
-        cache.slots.insert(id, bounds);
+        cache.strip_slots.insert(id, bounds);
+    })
+}
+
+/// Records in `cache` where tab `id` is drawn in the sidebar's pane-grouped tab list.
+pub(super) fn list_slot_recorder(cache: &Rc<RefCell<TabLayoutCache>>, id: u64) -> AnyElement {
+    recorder(cache, move |cache, bounds| {
+        cache.list_slots.insert(id, bounds);
     })
 }
 
@@ -345,7 +367,14 @@ impl Workspace {
         let grab = self
             .tabs
             .first()
-            .and_then(|t| self.tab_layout.borrow().slots.get(&t.id).copied())
+            .and_then(|t| {
+                let layout = self.tab_layout.borrow();
+                layout
+                    .strip_slots
+                    .get(&t.id)
+                    .or_else(|| layout.list_slots.get(&t.id))
+                    .copied()
+            })
             .map_or_else(|| point(px(120.), px(60.)), |b| b.center())
             // Tabs on top, scrolled sideways: where the first tab is in the new window, unscrolled.
             - point(self.strips[0].scroll.offset().x, px(0.));
@@ -360,7 +389,7 @@ impl Workspace {
 
     /// Where a tab dropped at `local` from another window goes: between the tabs under it, or at
     /// the end when it isn't over the tabs. With two sides, on the one it is over.
-    pub(super) fn drop_slot(&self, local: Point<Pixels>, cx: &App) -> Slot {
+    pub(super) fn drop_slot(&self, local: Point<Pixels>, _cx: &App) -> Slot {
         let one_strip = !self.two_strips();
         let right = if one_strip {
             self.right_in_use()
@@ -368,19 +397,21 @@ impl Workspace {
             local.x >= crate::theme::sidebar_width() + self.divider_at()
         };
         let layout = self.tab_layout.borrow();
-        if !layout.area().is_some_and(|a| a.contains(&local)) {
+        let on_strip = layout.strip_area().is_some_and(|a| a.contains(&local));
+        let on_list = !on_strip && layout.list_area().is_some_and(|a| a.contains(&local));
+        if !on_strip && !on_list {
             return Slot {
                 at: self.side_range(right).end,
                 right,
             };
         }
-        let range = if one_strip {
+        let range = if one_strip || on_list {
             0..self.tabs.len()
         } else {
             self.side_range(right)
         };
-        let at = range.start + self.index_under(local, range, &layout, cx);
-        if one_strip {
+        let at = range.start + self.index_under(local, range, &layout, on_strip);
+        if one_strip || on_list {
             self.slot_at(at)
         } else {
             Slot { at, right }
@@ -394,23 +425,28 @@ impl Workspace {
         local: Point<Pixels>,
         range: Range<usize>,
         layout: &TabLayoutCache,
-        cx: &App,
+        horizontal: bool,
     ) -> usize {
         let count = range.len();
+        let map = if horizontal {
+            &layout.strip_slots
+        } else {
+            &layout.list_slots
+        };
         let slots: Vec<Bounds<Pixels>> = self.tabs[range]
             .iter()
-            .filter_map(|t| layout.slots.get(&t.id).copied())
+            .filter_map(|t| map.get(&t.id).copied())
             .collect();
         if slots.len() != count {
             return count;
         }
-        insert_index(&slots, local, Self::horizontal_tabs(cx))
+        insert_index(&slots, local, horizontal)
     }
 
     /// Where a tab let go at `local`, over the strip of side `right`, goes among its tabs.
-    pub(super) fn strip_index(&self, local: Point<Pixels>, right: bool, cx: &App) -> usize {
+    pub(super) fn strip_index(&self, local: Point<Pixels>, right: bool, _cx: &App) -> usize {
         let range = self.side_range(right);
-        range.start + self.index_under(local, range, &self.tab_layout.borrow(), cx)
+        range.start + self.index_under(local, range, &self.tab_layout.borrow(), true)
     }
 
     /// Tab `ix` as it would move to another window. `None` when no pane shows a folder.

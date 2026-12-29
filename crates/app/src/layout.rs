@@ -292,12 +292,11 @@ impl Item {
         }
     }
 
-    /// Whether it can be taken off. The tabs stay, as they are what is open (moving them on top
-    /// is the tab strip's own button). Back and Forward can go too (#948): Alt+Left and Alt+Right
-    /// and the mouse's side buttons still go back and forward, and the path bar's ⌄ still lists
-    /// the folders visited last.
+    /// Whether it can be taken off. Every sidebar section (including the sidebar Tabs section,
+    /// since top tab strips are always shown) and nav/pane-bar item can be hidden.
     pub(crate) const fn hideable(self) -> bool {
-        !matches!(self, Self::Tabs)
+        let _ = self;
+        true
     }
 
     /// Whether it moves among the others of its region (for the navigation group's buttons,
@@ -348,6 +347,7 @@ impl Item {
             Self::Shelf => SidebarSection::Shelf,
             Self::ThisPc => SidebarSection::ThisPc,
             Self::Network => SidebarSection::Network,
+            Self::Tabs => SidebarSection::Tabs,
             _ => return None,
         })
     }
@@ -361,6 +361,7 @@ impl Item {
             SidebarSection::Shelf => Self::Shelf,
             SidebarSection::ThisPc => Self::ThisPc,
             SidebarSection::Network => Self::Network,
+            SidebarSection::Tabs => Self::Tabs,
         }
     }
 
@@ -1444,7 +1445,7 @@ mod tests {
     }
 
     /// Hiding keeps the sidebar's sections in `hidden_sections` (0.11 reads it), the rest in
-    /// their own lists; the tabs stay.
+    /// their own lists; the sidebar Tabs section can be hidden too since top tab strips remain.
     #[test]
     fn hidden_items_come_back_from_their_area() {
         let mut s = Settings::default();
@@ -1460,19 +1461,24 @@ mod tests {
         assert_eq!(s.nav_hidden.as_deref(), Some(&["refresh".to_owned()][..]));
         assert_eq!(
             s.hidden_sections,
-            [SidebarSection::Network, SidebarSection::Shelf]
+            [
+                SidebarSection::Network,
+                SidebarSection::Shelf,
+                SidebarSection::Tabs
+            ]
         );
         assert_eq!(hidden_items(Area::PaneBar, &s), [Item::Cut]);
         assert_eq!(hidden_items(Area::Nav, &s), [Item::Refresh]);
         assert_eq!(
             hidden_items(Area::Sidebar, &s),
-            [Item::Shelf, Item::Network]
+            [Item::Shelf, Item::Network, Item::Tabs]
         );
         let bar = Bar::of(&s);
         assert!(!bar.shows(Item::Cut) && !bar.shows(Item::Refresh));
         assert!(bar.shows(Item::Copy) && bar.shows(Item::Back));
         set_hidden(&mut s, Item::Cut, false);
         set_hidden(&mut s, Item::Network, false);
+        set_hidden(&mut s, Item::Tabs, false);
         assert_eq!(s.pane_bar_hidden.as_deref(), Some(&[][..]));
         assert_eq!(s.hidden_sections, [SidebarSection::Shelf]);
     }

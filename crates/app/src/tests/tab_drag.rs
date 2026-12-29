@@ -269,9 +269,10 @@ fn dropping_a_tab_on_another_windows_tabs_moves_it_there(cx: &mut TestAppContext
     cx.simulate_resize(size(px(800.), px(1000.)));
     cx.run_until_parked();
 
-    // c goes to a new window to the right.
+    // c goes to a new window to the right (top strip tab 0 sits right of the sidebar, so tear off
+    // far enough right to place the new window beside the 800 px source window).
     start_tab_drag(cx, "tab-2");
-    release_at(cx, point(px(1100.), px(400.)), Modifiers::none());
+    release_at(cx, point(px(1250.), px(400.)), Modifiers::none());
     let windows = workspaces(cx);
     assert_eq!(windows.len(), 2);
     let (source, other) = (windows[0], windows[1]);

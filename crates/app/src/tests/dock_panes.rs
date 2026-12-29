@@ -1453,31 +1453,19 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     assert_eq!(pane_folders(&ws, cx), [r"C:\b"]);
 }
 
-/// Promoting from a legacy split tab (`Tab::is_split()` in vertical-tabs mode) cleanly parts it
-/// into two single-pane tabs in a 2-leaf `DockTree` with zero split tabs remaining.
+/// Promoting from a legacy split tab (`Tab::is_split()`) cleanly parts it into two single-pane
+/// tabs in a 2-leaf `DockTree` with zero split tabs remaining.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn promote_to_dock_from_legacy_split_tab_parts_into_two_leaves(cx: &mut TestAppContext) {
     let dirs = [r"C:\a", r"C:\b"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
-                cx,
-            );
-        });
-    });
-    settle(cx);
     ws.update_in(cx, |ws, window, cx| {
-        ws.split(0, p(r"C:\b"), window, cx);
-    });
-    wait_active(&ws, cx, r"C:\b");
-    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
-
-    ws.update_in(cx, |ws, _, cx| {
+        ws.split_tab(0, p(r"C:\b"), window, cx);
+        assert_eq!(ws.tab_views().count(), 1);
         ws.promote_to_dock(cx);
     });
+    wait_active(&ws, cx, r"C:\b");
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
     assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
@@ -2507,4 +2495,160 @@ fn clicking_close_on_pinned_sole_dock_tab_collapses_leaf_and_last_tab_home(
         Some(t!("home.title").into_owned()),
         "closing the last tab under LastTabAction::Home must open Home"
     );
+}
+
+/// Unified Top + Sidebar Tabs Grouped by Pane:
+/// - In a 3-pane dock (`Pane 1`, `Pane 2`, `Pane 3`), BOTH per-pane top dock strips AND the
+///   sidebar's pane-grouped Tabs section are visible simultaneously.
+/// - Each pane's tabs appear indented beneath its `Pane N` header in exact reading order.
+/// - Clicking a tab under `Pane 2` activates BOTH `Pane 2` AND that tab.
+/// - Clicking the `Pane 1` header activates `Pane 1`.
+/// - Clicking `×` on a tab under `Pane 2` closes it (and collapses `Pane 2` when its sole tab
+///   closes).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestAppContext) {
+    let dirs = [
+        r"C:\downloads",
+        r"C:\pictures",
+        r"C:\documents",
+        r"C:\music",
+        r"C:\videos",
+    ];
+    let (ws, cx) = dock_window(cx, &dirs, 1440., 960.);
+
+    // Build a 3-pane dock:
+    // Pane 1: downloads, pictures
+    // Pane 2: documents, music
+    // Pane 3: videos (sole tab)
+    let (leaf1, leaf2, leaf3) = ws.update_in(cx, |ws, window, cx| {
+        let l1 = ws.promote_to_dock(cx);
+        ws.open_folder_in_dock_leaf(l1, p(r"C:\pictures"), window, cx);
+        let l2 = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\documents")), window, cx)
+            .expect("split pane 2");
+        ws.open_folder_in_dock_leaf(l2, p(r"C:\music"), window, cx);
+        let l3 = ws
+            .split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\videos")), window, cx)
+            .expect("split pane 3");
+        (l1, l2, l3)
+    });
+    wait_active(&ws, cx, r"C:\videos");
+    settle(cx);
+
+    // Per-pane dock strips AND sidebar Tabs section are both visible simultaneously; toggle gone.
+    for leaf in [leaf1, leaf2, leaf3] {
+        assert!(
+            cx.debug_bounds(Box::leak(
+                format!("dock-tab-strip-{}", leaf.0).into_boxed_str()
+            ))
+            .is_some(),
+            "dock strip for leaf {} visible",
+            leaf.0
+        );
+    }
+    assert!(cx.debug_bounds("tabs-header").is_some());
+    assert!(
+        cx.debug_bounds("toggle-tab-layout").is_none(),
+        "tab layout toggle button removed"
+    );
+
+    let g1 = bounds_of(cx, "sidebar-pane-group-1".to_owned());
+    let g2 = bounds_of(cx, "sidebar-pane-group-2".to_owned());
+    let g3 = bounds_of(cx, "sidebar-pane-group-3".to_owned());
+    assert!(
+        g1.bottom() < g2.top() && g2.bottom() < g3.top(),
+        "Pane 1 -> Pane 2 -> Pane 3 stacked vertically: g1={g1:?}, g2={g2:?}, g3={g3:?}"
+    );
+
+    let ix_dl = tab_index_for_path(&ws, cx, r"C:\downloads");
+    let ix_pic = tab_index_for_path(&ws, cx, r"C:\pictures");
+    let ix_doc = tab_index_for_path(&ws, cx, r"C:\documents");
+    let ix_mus = tab_index_for_path(&ws, cx, r"C:\music");
+    let ix_vid = tab_index_for_path(&ws, cx, r"C:\videos");
+
+    let b_dl = bounds_of(cx, format!("sidebar-tab-{ix_dl}"));
+    let b_pic = bounds_of(cx, format!("sidebar-tab-{ix_pic}"));
+    let b_doc = bounds_of(cx, format!("sidebar-tab-{ix_doc}"));
+    let b_mus = bounds_of(cx, format!("sidebar-tab-{ix_mus}"));
+    let b_vid = bounds_of(cx, format!("sidebar-tab-{ix_vid}"));
+
+    // Exact grouping & indentation beneath each pane header.
+    assert!(
+        b_dl.top() >= g1.bottom() - px(1.) && b_pic.top() >= b_dl.bottom() - px(1.) && b_pic.bottom() <= g2.top() + px(1.),
+        "Pane 1 tabs sit between Pane 1 and Pane 2 headers"
+    );
+    assert!(
+        b_doc.top() >= g2.bottom() - px(1.) && b_mus.top() >= b_doc.bottom() - px(1.) && b_mus.bottom() <= g3.top() + px(1.),
+        "Pane 2 tabs sit between Pane 2 and Pane 3 headers"
+    );
+    assert!(
+        b_vid.top() >= g3.bottom() - px(1.),
+        "Pane 3 tab sits beneath Pane 3 header"
+    );
+    for tab_b in [b_dl, b_pic, b_doc, b_mus, b_vid] {
+        assert!(
+            tab_b.left() > g1.left(),
+            "sidebar tabs are subtly indented beneath their pane header: {tab_b:?} vs {g1:?}"
+        );
+    }
+
+    // Clicking `documents` under `Pane 2` activates BOTH `Pane 2` AND `documents`.
+    cx.simulate_click(
+        point(b_doc.left() + px(24.), b_doc.center().y),
+        Modifiers::none(),
+    );
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        leaf2,
+        "clicking tab under Pane 2 must switch active pane to Pane 2"
+    );
+    assert_eq!(
+        ws.read_with(cx, |ws, cx| ws
+            .active_view()
+            .read(cx)
+            .display_path()
+            .map(Path::to_path_buf)),
+        Some(p(r"C:\documents")),
+        "clicking tab under Pane 2 must activate that tab"
+    );
+
+    // Clicking the `Pane 1` header activates `Pane 1`.
+    cx.simulate_click(g1.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        leaf1,
+        "clicking Pane 1 header must activate Pane 1"
+    );
+
+    // Clicking `×` on `music` under `Pane 2` closes `music`, leaving `documents` in `Pane 2`.
+    let close_mus = bounds_of(cx, format!("sidebar-tab-close-{ix_mus}"));
+    cx.simulate_click(close_mus.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(leaf2).unwrap().len()),
+        1
+    );
+
+    // Clicking `×` on `documents` (now the sole tab of `Pane 2`) closes it and collapses `Pane 2`,
+    // leaving 2 pane groups (`Pane 1` and `Pane 2`, no `Pane 3`).
+    let ix_doc_now = tab_index_for_path(&ws, cx, r"C:\documents");
+    let close_doc = bounds_of(cx, format!("sidebar-tab-close-{ix_doc_now}"));
+    cx.simulate_click(close_doc.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_count()),
+        2,
+        "closing sole tab of Pane 2 collapses that pane"
+    );
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_some());
+    assert!(
+        cx.debug_bounds("sidebar-pane-group-3").is_none(),
+        "Pane 3 group removed after collapse"
+    );
+    assert_dock_invariants(&ws, cx);
 }

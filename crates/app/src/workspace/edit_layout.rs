@@ -69,7 +69,7 @@ use crate::key_reorder::KeyMove;
 use crate::layout::marks::{self, Mark, Marks};
 use crate::layout::{self, Item, Region, Snapshot};
 use crate::reorder::Reorder;
-use crate::settings::{NavPlace, Settings, SettingsStore, TabLayout, TabStripPlace};
+use crate::settings::{NavPlace, Settings, SettingsStore, TabStripPlace};
 use crate::theme::{self, UiFont as _};
 
 mod places;
@@ -176,30 +176,27 @@ enum Stop {
     Done,
 }
 
-/// Where the tabs are: in the sidebar, or on top with their strip in the title bar or in a row
-/// of its own (#388: all three are one choice, so the title bar is found from the sidebar too).
+/// Where the top tab strip sits: in the title bar or in a row of its own (the sidebar Tabs
+/// section is always available alongside top tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TabsAt {
-    Sidebar,
     TitleBar,
     OwnRow,
 }
 
 impl TabsAt {
-    const ALL: [Self; 3] = [Self::Sidebar, Self::TitleBar, Self::OwnRow];
+    const ALL: [Self; 2] = [Self::TitleBar, Self::OwnRow];
 
-    fn of(s: &Settings) -> Self {
-        match (s.tab_layout, s.tab_strip_place) {
-            (TabLayout::Vertical, _) => Self::Sidebar,
-            (TabLayout::Horizontal, TabStripPlace::TitleBar) => Self::TitleBar,
-            (TabLayout::Horizontal, TabStripPlace::OwnRow) => Self::OwnRow,
+    const fn of(s: &Settings) -> Self {
+        match s.tab_strip_place {
+            TabStripPlace::TitleBar => Self::TitleBar,
+            TabStripPlace::OwnRow => Self::OwnRow,
         }
     }
 
     /// The locale key of its name.
     const fn name(self) -> &'static str {
         match self {
-            Self::Sidebar => "settings.tabs_side",
             Self::TitleBar => "layout.place_title_bar",
             Self::OwnRow => "layout.place_own_row",
         }
@@ -208,7 +205,6 @@ impl TabsAt {
     /// Its choice's element id.
     const fn id(self) -> &'static str {
         match self {
-            Self::Sidebar => "layout-tabs-side",
             Self::TitleBar => "layout-strip-title",
             Self::OwnRow => "layout-strip-row",
         }
@@ -382,8 +378,8 @@ struct Arrangement {
 }
 
 /// The items `item` moves among where it is drawn (hidden ones too): the navigation group's
-/// at its place, the pane bar's in `scene`, the sidebar's sections (the tabs only while they
-/// are in the sidebar). One in the sidebar's bottom row keeps its place there.
+/// at its place, the pane bar's in `scene`, the sidebar's sections (including the sidebar Tabs
+/// section). One in the sidebar's bottom row keeps its place there.
 fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
     let region = item.region();
     if region == Region::Nav {
@@ -392,28 +388,17 @@ fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
     if layout::foot(s).contains(&item) {
         return vec![item];
     }
-    let vertical = s.tab_layout == TabLayout::Vertical;
     let order = if region == Region::Sidebar {
         layout::sections(s)
     } else {
         layout::order(region, s)
     };
-    order
-        .into_iter()
-        .filter(|i| scene.shows(*i) && (*i != Item::Tabs || vertical))
-        .collect()
+    order.into_iter().filter(|i| scene.shows(*i)).collect()
 }
 
 impl Arrangement {
     fn of(s: &Settings, scene: Scene) -> Self {
-        let horizontal = s.tab_layout == TabLayout::Horizontal;
-        let mut sections = Vec::new();
-        for item in layout::sections(s) {
-            if item == Item::Tabs && horizontal {
-                continue;
-            }
-            sections.push(item);
-        }
+        let sections = layout::sections(s);
         let bar = |region| {
             layout::order(region, s)
                 .into_iter()
@@ -530,24 +515,16 @@ fn place_foot(s: &mut Settings, item: Item, to_foot: bool) -> Option<String> {
     layout::move_foot(s, item, to_foot).then(|| layout::foot_text(item, to_foot))
 }
 
-/// The tabs go to `at`: the sidebar, or on top with their strip in the title bar or a row of its
-/// own (from the sidebar too, in one step). What screen readers are told, or `None` when they
-/// are there already.
+/// The top tab strip goes to `at` (the title bar or a row of its own). What screen readers are
+/// told, or `None` when it is there already.
 fn place_tabs(s: &mut Settings, at: TabsAt) -> Option<String> {
     if TabsAt::of(s) == at {
         return None;
     }
-    match at {
-        TabsAt::Sidebar => s.tab_layout = TabLayout::Vertical,
-        TabsAt::TitleBar | TabsAt::OwnRow => {
-            s.tab_layout = TabLayout::Horizontal;
-            s.tab_strip_place = if at == TabsAt::TitleBar {
-                TabStripPlace::TitleBar
-            } else {
-                TabStripPlace::OwnRow
-            };
-        }
-    }
+    s.tab_strip_place = match at {
+        TabsAt::TitleBar => TabStripPlace::TitleBar,
+        TabsAt::OwnRow => TabStripPlace::OwnRow,
+    };
     Some(placed_text(&t!("sidebar.tabs"), t!(at.name())))
 }
 
@@ -987,8 +964,8 @@ fn scene_choices(paint: &Paint, now: Scene, cx: &Context<Workspace>) -> Div {
         }))
 }
 
-/// A small window with the tabs at `place`: in its title bar, in a row under it, or one under
-/// another in a column at the left; lit in the accent when `here` is the place chosen.
+/// A small window with the top tab strip at `place`: in its title bar or in a row under it;
+/// lit in the accent when `here` is the place chosen.
 fn tabs_picture(place: TabsAt, here: bool) -> Div {
     let tab = || {
         div()
@@ -1017,20 +994,6 @@ fn tabs_picture(place: TabsAt, here: bool) -> Div {
             .border_b_1()
             .border_color(theme::line())
     };
-    let column = || {
-        div()
-            .w(theme::scaled_px(20.))
-            .h_full()
-            .pt(theme::scaled_px(3.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(theme::scaled_px(2.))
-            .border_r_1()
-            .border_color(theme::line())
-            .child(tab())
-            .child(tab())
-    };
     div()
         .w(theme::scaled_px(64.))
         .h(theme::scaled_px(40.))
@@ -1043,12 +1006,9 @@ fn tabs_picture(place: TabsAt, here: bool) -> Div {
         .flex_col()
         .child(match place {
             TabsAt::TitleBar => row().child(tabs()),
-            TabsAt::Sidebar | TabsAt::OwnRow => row(),
+            TabsAt::OwnRow => row(),
         })
         .when(place == TabsAt::OwnRow, |d| d.child(row().child(tabs())))
-        .when(place == TabsAt::Sidebar, |d| {
-            d.child(div().flex_1().flex().child(column()))
-        })
 }
 
 /// The tabs' three places as pictures to choose from: the sidebar, or on top in the title bar or
@@ -2225,7 +2185,7 @@ impl Workspace {
             _ => None,
         };
         if let Some((row, item)) = row {
-            let runs = super::sidebar::SectionRuns::of(Self::horizontal_tabs(cx), cx);
+            let runs = super::sidebar::SectionRuns::of(cx);
             let part = if runs.below.contains(&item) {
                 Some(Part::Below)
             } else {
@@ -2654,14 +2614,18 @@ mod tests {
         );
         assert_eq!(s.pane_bar_hidden.as_deref(), Some(&["cut".to_owned()][..]));
         assert_eq!(land(&mut s, Target::Tray, Item::Cut, all), None, "already");
-        // Back and Forward can be hidden too (#1046); the tabs can't.
+        // Back, Forward, and sidebar Tabs can all be hidden (#948, unified tabs).
         assert_eq!(
             land(&mut s, Target::Tray, Item::Back, all),
             Some(layout::hidden_text(Item::Back, true))
         );
         assert!(s.nav_hidden.as_deref().is_some_and(|h| !h.is_empty()));
         layout::show_all_nav(&mut s);
-        assert_eq!(land(&mut s, Target::Tray, Item::Tabs, all), None);
+        assert_eq!(
+            land(&mut s, Target::Tray, Item::Tabs, all),
+            Some(layout::hidden_text(Item::Tabs, true))
+        );
+        layout::set_hidden(&mut s, Item::Tabs, false);
         // Refresh goes alone; let go anywhere on the pane bar, it goes there.
         assert!(land(&mut s, Target::Item(Item::Sort), Item::Refresh, all).is_some());
         assert_eq!(layout::nav_order(NavPlace::PaneBar, &s), [Item::Refresh]);
@@ -2695,34 +2659,19 @@ mod tests {
         );
     }
 
-    /// The tabs' place is one choice of three: from the sidebar straight into the title bar
-    /// (#388), into a row of their own, and back to the sidebar; the bin refuses what can't be
-    /// hidden.
+    /// The top tab strip's place switches between the title bar and a row of its own; the bin
+    /// accepts any hideable item (including the sidebar Tabs section).
     #[test]
     fn the_tabs_place_is_chosen_and_the_bin_refuses() {
         let mut s = Settings::default();
         assert_eq!(TabsAt::of(&s), TabsAt::OwnRow);
         assert_eq!(place_tabs(&mut s, TabsAt::OwnRow), None);
-        assert!(place_tabs(&mut s, TabsAt::Sidebar).is_some());
-        assert_eq!(TabsAt::of(&s), TabsAt::Sidebar);
-        assert_eq!(place_tabs(&mut s, TabsAt::Sidebar), None);
         assert!(place_tabs(&mut s, TabsAt::TitleBar).is_some());
-        assert_eq!(
-            (s.tab_layout, s.tab_strip_place),
-            (TabLayout::Horizontal, TabStripPlace::TitleBar)
-        );
+        assert_eq!(s.tab_strip_place, TabStripPlace::TitleBar);
         assert_eq!(place_tabs(&mut s, TabsAt::TitleBar), None);
         assert!(place_tabs(&mut s, TabsAt::OwnRow).is_some());
         assert_eq!(s.tab_strip_place, TabStripPlace::OwnRow);
-        assert!(place_tabs(&mut s, TabsAt::Sidebar).is_some());
-        assert_eq!(s.tab_layout, TabLayout::Vertical);
-        assert_eq!(
-            s.tab_strip_place,
-            TabStripPlace::OwnRow,
-            "kept for the next time"
-        );
-        assert!(!takes(Target::Tray, Item::Tabs));
-        for item in [Item::Back, Item::Forward, Item::EditLayout] {
+        for item in [Item::Tabs, Item::Back, Item::Forward, Item::EditLayout] {
             assert!(takes(Target::Tray, item), "{item:?}");
         }
     }
@@ -2797,10 +2746,9 @@ mod tests {
             [Stop::Reset, Stop::Cancel, Stop::Done]
         );
         layout::put_nav_at(&mut s, NavPlace::PaneBar);
-        s.tab_layout = TabLayout::Horizontal;
         let stops = Arrangement::of(&s, Scene::All).stops();
         assert_eq!(stops[0], Stop::Piece(Item::Home));
-        assert!(!stops.contains(&Stop::Piece(Item::Tabs)));
+        assert!(stops.contains(&Stop::Piece(Item::Tabs)));
         let back = stops.iter().position(|s| *s == Stop::Piece(Item::Back));
         let paste = stops.iter().position(|s| *s == Stop::Piece(Item::Paste));
         let strip = stops

@@ -165,8 +165,8 @@ fn tabs_in_the_title_bar_share_its_row(cx: &mut TestAppContext) {
     );
     assert!(!drawn(cx, "filter-box"), "no search box in the title row");
     assert!(
-        drawn(cx, "toggle-tab-layout"),
-        "the tabs go back to the sidebar from the row, as from the strip's own row"
+        !drawn(cx, "toggle-tab-layout"),
+        "the obsolete tab layout toggle button is removed"
     );
     assert!(!drawn(cx, "all-tabs"), "one tab fits");
     let row = bounds(cx, "pane-row");
@@ -206,10 +206,9 @@ fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
             !drawn(cx, "title-drag"),
             "the window's own title row isn't drawn"
         );
-        assert_eq!(drawn(cx, "tab-strip"), strip_row);
-        if strip_row {
-            assert!(bounds(cx, "tab-strip").top() >= title.bottom() - px(0.5));
-        }
+        assert!(drawn(cx, "tab-strip"), "top strip is always shown");
+        assert!(bounds(cx, "tab-strip").top() >= title.bottom() - px(0.5));
+        assert!(drawn(cx, "tabs-header"), "sidebar Tabs is also shown");
     }
 }
 

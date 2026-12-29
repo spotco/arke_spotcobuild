@@ -101,11 +101,17 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
                 Some(PathBuf::from(r"C:\t\two"))
             ]
         );
-        assert_eq!(
-            ws.session_snapshot(cx),
-            session,
-            "snapshot should match the restored session"
-        );
+        let snapshot = ws.session_snapshot(cx);
+        assert_eq!(snapshot.tabs.len(), 3);
+        assert!(snapshot.tabs[0].pinned);
+        assert_eq!(snapshot.tabs[0].panes, [PathBuf::from(r"C:\t")]);
+        assert_eq!(snapshot.tabs[1].panes, [PathBuf::from(r"C:\t\one")]);
+        assert_eq!(snapshot.tabs[2].panes, [PathBuf::from(r"C:\t\two")]);
+        let split = snapshot.split.expect("legacy split tab parted into sides");
+        assert_eq!(split.right_from, 2);
+        assert_eq!(split.shown, [1, 2]);
+        assert!((split.ratio - 0.3).abs() < 1e-5);
+        assert!(split.synced);
     });
 }
 

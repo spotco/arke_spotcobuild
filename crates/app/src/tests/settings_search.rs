@@ -273,7 +273,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
         (
             3,
             &[
-                "settings.tabs",
+                "settings.double_click_closes_tab",
                 "settings.one_tab_per_folder",
                 "settings.new_tab",
                 "settings.last_tab",

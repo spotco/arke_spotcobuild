@@ -1015,13 +1015,13 @@ impl Sidebar {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let horizontal = Workspace::horizontal_tabs(cx);
         let home_open = self.props.home_open;
         let toggle_hidden = Workspace::sidebar_toggle_hidden(cx);
         // The sections in the order arranged, as in the full sidebar (R-10): the tabs part them
         // into the buttons above the tabs and the ones below. Hidden sections (#323) leave the
         // rail as they leave the full sidebar.
-        let runs = super::sidebar::SectionRuns::of(horizontal, cx);
+        let runs = super::sidebar::SectionRuns::of(cx);
+        let tabs_shown = runs.tabs_drawn;
         let home_hidden = super::sidebar::section_hidden(SidebarSection::Home, cx);
         let places = self.rail_places(&runs.above, home_open, cx);
         let below = self.rail_places(&runs.below, home_open, cx);
@@ -1029,12 +1029,19 @@ impl Sidebar {
         let sticky_home = runs.sticky_home && !home_hidden;
         // Whether anything is drawn above the tabs, which then have a rule over them.
         let above_tabs = nav.is_some() || sticky_home || !places.is_empty();
-        let tabs: Vec<AnyElement> = if horizontal {
-            Vec::new()
+        let tabs: Vec<AnyElement> = if tabs_shown {
+            let mut out = Vec::new();
+            for (g_ix, group) in self.props.tabs.groups.iter().enumerate() {
+                if g_ix > 0 && !group.tabs.is_empty() && !out.is_empty() {
+                    out.push(divider());
+                }
+                for &ix in &group.tabs {
+                    out.push(self.rail_tab(group.target, ix, cx));
+                }
+            }
+            out
         } else {
-            (0..self.props.tabs.rows.len())
-                .map(|ix| self.rail_tab(ix, cx))
-                .collect()
+            Vec::new()
         };
         let workspaces = self.foot_workspaces(Shape::Rail, cx);
         let foot = self.rail_foot(cx);
@@ -1051,9 +1058,9 @@ impl Sidebar {
             + usize::from(toggle)
             + nav.as_ref().map_or(0, |_| 2)
             + usize::from(sticky_home)
-            + usize::from(!horizontal)
+            + usize::from(tabs_shown)
             + foot.len();
-        let rules = usize::from(!horizontal && above_tabs) + usize::from(!below.is_empty());
+        let rules = usize::from(tabs_shown && above_tabs) + usize::from(!below.is_empty());
         let fixed = fixed_h(buttons, rules);
         let [places_kept, below_kept, workspaces_kept, tabs_kept] = kept_in_view(
             window.viewport_size().height - fixed,
@@ -1092,7 +1099,7 @@ impl Sidebar {
                     list_frame(places_kept).flex_shrink(TABS_GIVE_WAY),
                 ))
             })
-            .when(!horizontal, |d| {
+            .when(tabs_shown, |d| {
                 d.children(self.rail_tab_list(
                     tabs,
                     tabs_kept,
@@ -1662,11 +1669,17 @@ impl Sidebar {
     }
 
     /// One vertical tab in the rail: its folder or page icon, its name on hover.
-    fn rail_tab(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn rail_tab(
+        &self,
+        target: super::sidebar::PaneTarget,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs = &self.props.tabs;
         let Some(tab) = tabs.rows.get(ix) else {
             return div().into_any_element();
         };
+        let tab_id = tab.id;
         let active = ix == tabs.active;
         let title = tab.titles.get(tab.active_pane).cloned().unwrap_or_default();
         let icon_el = if let Some(page_icon) = tab.page {
@@ -1676,17 +1689,23 @@ impl Sidebar {
             let custom = self.tab_icons(tab, cx).get(tab.active_pane).cloned();
             Self::tab_icon(tab, tab.active_pane, custom.flatten())
         };
-        rail_button(("rail-tab", ix), icon_el, &title, None, active)
+        rail_button(("rail-tab", tab_id), icon_el, &title, None, active)
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-                this.activate(ix, window, cx);
+                match target {
+                    super::sidebar::PaneTarget::DockLeaf(leaf_id) => {
+                        this.activate_dock_tab(leaf_id, tab_id, window, cx);
+                    }
+                    super::sidebar::PaneTarget::Side(_) | super::sidebar::PaneTarget::Single => {
+                        if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
+                            this.activate(ix, window, cx);
+                        }
+                    }
+                }
             }))
             .on_mouse_down(
                 MouseButton::Middle,
                 self.on_window(move |this, _: &MouseDownEvent, window, cx| {
-                    // Pinned tabs don't close by accident, as in the full sidebar.
-                    if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
-                        this.close_tab(ix, window, cx);
-                    }
+                    this.close_tab_by_id(tab_id, window, cx);
                 }),
             )
             .into_any_element()

@@ -17,8 +17,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::Sidebar;
-use super::sections::{section_id, section_label, section_rule};
-use super::tabs::tab_layout_button;
+use super::sections::{heading_chevron, section_id, section_label, section_rule};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::Target as DropTarget;
@@ -125,14 +124,14 @@ fn scroll_shadow() -> AnyElement {
         .into_any_element()
 }
 
-/// Where the sidebar's sections go, in the order arranged (R-10): the tabs (in the sidebar) part
+/// Where the sidebar's sections go, in the order arranged (R-10): the sidebar Tabs section parts
 /// them into the places above the tabs and the ones below, each list scrolling on its own. The
 /// Home row stays above the places, still while they scroll, while it is the first section shown.
 pub(in crate::workspace) struct SectionRuns {
     /// The Home row is drawn above the places' list, not in it.
     pub(in crate::workspace) sticky_home: bool,
-    /// The sections drawn above the tabs (or all of them, with the tabs on top), hidden ones too:
-    /// each knows to draw nothing then.
+    /// The sections drawn above the tabs (or all of them when the sidebar Tabs section is hidden),
+    /// hidden ones too: each knows to draw nothing then.
     pub(in crate::workspace) above: Vec<Item>,
     /// The sections drawn below the tabs.
     pub(in crate::workspace) below: Vec<Item>,
@@ -140,13 +139,16 @@ pub(in crate::workspace) struct SectionRuns {
     /// either while the layout editor is open (the list keeps its place for a section dragged
     /// back). Otherwise, with nothing in it, it isn't: no empty room above the tabs.
     pub(in crate::workspace) above_drawn: bool,
+    /// Whether the sidebar Tabs section is shown (not explicitly hidden in `hidden_sections`).
+    pub(in crate::workspace) tabs_drawn: bool,
     /// The list below the tabs is drawn: something there is shown.
     pub(in crate::workspace) below_drawn: bool,
 }
 
 impl SectionRuns {
-    /// The runs as arranged now, with the tabs on top (`horizontal`) or in the sidebar.
-    pub(in crate::workspace) fn of(horizontal: bool, cx: &App) -> Self {
+    /// The runs as arranged now (the sidebar Tabs section is always active alongside top tabs
+    /// unless explicitly hidden in `hidden_sections`).
+    pub(in crate::workspace) fn of(cx: &App) -> Self {
         let Some(store) = SettingsStore::try_global(cx) else {
             return Self {
                 sticky_home: true,
@@ -154,10 +156,11 @@ impl SectionRuns {
                     .items()
                     .iter()
                     .copied()
-                    .filter(|i| !crate::layout::fits_foot(*i))
+                    .filter(|i| !crate::layout::fits_foot(*i) && *i != Item::Tabs)
                     .collect(),
                 below: Vec::new(),
                 above_drawn: true,
+                tabs_drawn: true,
                 below_drawn: false,
             };
         };
@@ -166,10 +169,12 @@ impl SectionRuns {
         // among the sections.
         let order = crate::layout::sections(s);
         let shown = |item: &Item| !crate::layout::is_hidden(*item, s);
-        let tabs_at = if horizontal {
-            None
-        } else {
+        let editing = crate::layout::marks::on();
+        let tabs_drawn = shown(&Item::Tabs);
+        let tabs_at = if tabs_drawn || editing {
             order.iter().position(|i| *i == Item::Tabs)
+        } else {
+            None
         };
         let (mut above, below): (Vec<Item>, Vec<Item>) = match tabs_at {
             Some(ix) => (order[..ix].to_vec(), order[ix + 1..].to_vec()),
@@ -178,13 +183,9 @@ impl SectionRuns {
                 Vec::new(),
             ),
         };
-        let first = order
-            .iter()
-            .find(|i| shown(i) && (**i != Item::Tabs || !horizontal))
-            .copied();
+        let first = order.iter().find(|i| shown(i)).copied();
         // While the layout editor is open Home is a row of the list like the other sections, so
         // dragging it doesn't change what the sidebar is made of under the drag.
-        let editing = crate::layout::marks::on();
         let sticky_home = !editing && first == Some(Item::Home);
         if sticky_home {
             above.retain(|i| *i != Item::Home);
@@ -198,6 +199,7 @@ impl SectionRuns {
             above,
             below,
             above_drawn,
+            tabs_drawn,
             below_drawn,
         }
     }
@@ -238,7 +240,7 @@ impl Sidebar {
     /// Whether the Home row is drawn above the places, still while they scroll (see
     /// [`SectionRuns`]).
     pub(in crate::workspace) fn home_sticky(cx: &App) -> bool {
-        SectionRuns::of(Workspace::horizontal_tabs(cx), cx).sticky_home
+        SectionRuns::of(cx).sticky_home
     }
 
     /// The rows of `sections`, in their order, for one of the places' lists. Only the first drawn
@@ -436,31 +438,48 @@ impl Sidebar {
         items
     }
 
-    /// The tabs' heading: its title and the saved workspace's name, New tab, the workspaces and
-    /// the button that puts the tabs on top. A section of its own, which Shift+Alt with Up and
-    /// Down and its menu move among the others (R-10). `count`: how many tabs there are, shown
-    /// after the title while they are stacked.
-    fn tabs_heading(&self, count: Option<usize>, cx: &gpui::App) -> AnyElement {
+    /// The tabs' heading: its title (or saved workspace name), collapse chevron, and New tab "+".
+    /// A section of its own, which Shift+Alt with Up and Down and its menu move among the others
+    /// (R-10), and which collapses or hides cleanly via `collapsed_sections` / `hidden_sections`.
+    /// `count`: how many tabs there are, shown after the title while they are stacked.
+    fn tabs_heading(
+        &self,
+        collapsed: bool,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let layout = &self.props.tabs.layout;
         let lists = crate::saved_workspaces::WorkspaceStore::try_global(cx)
             .is_some_and(|store| !store.read(cx).workspaces().list().is_empty());
-        // The tabs don't collapse: they are what's open (hiding the whole sidebar makes room).
-        // New tab is a button in the heading, so the row it took goes to the tabs (#301).
+        let (cued, cue) = &self.section_cue;
+        let glyph = heading_chevron(
+            "tabs-header",
+            collapsed,
+            (*cued == Some(SidebarSection::Tabs)).then_some(cue),
+        );
         let header = div()
             .id("tabs-header")
             .debug_selector(|| "tabs-header".to_owned())
+            .group("tabs-header")
             .a11y(
                 gpui::Role::Heading,
                 super::super::saved::tabs_label_of(self.props.workspace_name.clone()),
             )
-            // With workspaces saved, a click lists them, as on the current one's icon at the foot.
+            .a11y_open_close(!collapsed, cx.entity().downgrade(), move |this, _, cx| {
+                this.toggle_section(SidebarSection::Tabs, cx);
+            })
+            .cursor_pointer()
             .when(lists, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(theme::wash()))
+                d.hover(|s| s.bg(theme::wash()))
                     .child(self.heading_at.noted())
                     .on_click(self.on_window(|this, _: &ClickEvent, _, cx| {
                         this.open_workspace_list(super::foot::ListAt::Heading, cx);
                     }))
+            })
+            .when(!lists, |d| {
+                d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.toggle_section(SidebarSection::Tabs, cx);
+                }))
             })
             // Where the layout editor finds the tabs' section (`layout/marks.rs`).
             .map(|d| {
@@ -512,26 +531,60 @@ impl Sidebar {
                                     .text_size(theme::fs_12())
                                     .text_color(theme::text_subtle())
                                     .child(n.to_string())
-                            })),
+                            }))
+                            .child(
+                                div()
+                                    .id("tabs-header-chevron")
+                                    .h(theme::h_row_side())
+                                    .ml(-theme::s_4())
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .when(!collapsed, |d| {
+                                        d.invisible()
+                                            .group_hover("tabs-header", gpui::Styled::visible)
+                                    })
+                                    .when(lists, |d| {
+                                        d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_section(SidebarSection::Tabs, cx);
+                                        }))
+                                    })
+                                    .child(glyph),
+                            ),
                     )
-                    .child(self.new_tab_button(cx))
-                    .child(tab_layout_button(false)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.new_tab_button(cx)),
+                    ),
             });
         self.nav_row(
             header,
             SharedString::from("section-tabs-header"),
             false,
-            || NavRow {
+            move || NavRow {
                 depth: 0,
-                expanded: None,
-                // The saved workspaces; without any, nothing: the tabs are the rows under it,
-                // reached with the mouse or Ctrl+Tab.
+                expanded: Some(!collapsed),
                 open: Rc::new(move |this, _, cx| {
                     if lists {
                         this.open_workspace_list(super::foot::ListAt::Heading, cx);
+                    } else {
+                        this.sidebar
+                            .update(cx, |s, cx| s.toggle_section(SidebarSection::Tabs, cx));
                     }
                 }),
-                expand: None,
+                expand: Some(Rc::new(move |this, want, cx| {
+                    if want == collapsed {
+                        this.sidebar
+                            .update(cx, |s, cx| s.toggle_section(SidebarSection::Tabs, cx));
+                    }
+                })),
                 menu: Some(Rc::new(|this, cx| this.tabs_heading_menu(cx))),
                 pin: None,
                 section: Some(Item::Tabs),
@@ -560,13 +613,17 @@ impl Sidebar {
         }
         let current = self.here(cx);
         let places = Arc::clone(&view.read(cx).places);
-        // Places (pins, This PC, Network) and the vertical tab list each scroll on their own. When
-        // they don't both fit, the tab list gives way first, down to three tabs, so opening many
-        // tabs doesn't squeeze the places; only then do the places shrink too. The tabs never
-        // fall below the fold, where nothing showed they were there. With room to spare, nothing
-        // changes: the places take their height and the tabs follow right under them.
-        let horizontal = Workspace::horizontal_tabs(cx);
-        let runs = SectionRuns::of(horizontal, cx);
+        // Places (pins, This PC, Network) and the sidebar's pane-grouped Tabs list each scroll on
+        // their own. When they don't both fit, the tab list gives way first so opening many tabs
+        // doesn't squeeze the places; only then do the places shrink too.
+        let editing = crate::layout::marks::on();
+        let runs = SectionRuns::of(cx);
+        let tabs_collapsed = !editing
+            && SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_collapsed(SidebarSection::Tabs);
+        let tabs_expanded = runs.tabs_drawn && !tabs_collapsed;
         // The favorites, their list and the Shelf.
         self.favorite_drag
             .tiles
@@ -606,8 +663,8 @@ impl Sidebar {
             .flex_col()
             .gap(theme::s_2());
         // The line between the places and the tabs dragged (now, or before): the places take
-        // at most that height, as far as the tabs' three rows leave room.
-        let split = (!horizontal).then(|| self.places_split(cx)).flatten();
+        // at most that height, as far as the tabs leave room.
+        let split = tabs_expanded.then(|| self.places_split(cx)).flatten();
         let places_area = scrolling_over(
             Some(self.places_glide.layer(self.places_scroll.clone())),
             places_list,
@@ -620,9 +677,9 @@ impl Sidebar {
                     use crate::layout::marks::{Mark, mark};
                     mark(d, Mark::SidebarPlaces)
                 })
-                // With tabs on top there is nothing below, so the places fill the sidebar.
-                .when(horizontal, gpui::Styled::flex_1)
-                .when(!horizontal, gpui::Styled::flex_initial)
+                // When the Tabs list isn't expanded below, the places fill the sidebar.
+                .when(!tabs_expanded && !runs.below_drawn, gpui::Styled::flex_1)
+                .when(tabs_expanded || runs.below_drawn, gpui::Styled::flex_initial)
                 // The dragged height is an upper limit: shorter places leave the line right under
                 // them (#453), and it goes back down as they grow. Style only, one layout pass.
                 .when_some(split, gpui::Styled::max_h)
@@ -690,29 +747,78 @@ impl Sidebar {
                 }),
             )
             .when(runs.above_drawn, |d| d.child(places_area));
-        if horizontal {
-            return sidebar.children(foot);
+        if !runs.tabs_drawn {
+            let sidebar = if editing {
+                sidebar.child(hidden_section_row(Item::Tabs))
+            } else {
+                sidebar
+            };
+            if !runs.below_drawn {
+                return sidebar.children(foot);
+            }
+            return sidebar
+                .child(
+                    scrolling(
+                        div()
+                            .id("sidebar-places-below")
+                            .flex()
+                            .flex_col()
+                            .gap(theme::s_2()),
+                        below_items,
+                        &self.places_below_scroll,
+                        div()
+                            .debug_selector(|| "sidebar-places-below".to_owned())
+                            .flex_initial()
+                            .min_h(theme::h_row_side() * 2.),
+                    )
+                    .relative()
+                    .children(crate::explorer::places_edge_scroller(
+                        self.places_below_scroll.clone(),
+                        cx,
+                    ))
+                    .child(
+                        crate::scrollbar::scrollbar(
+                            self.places_below_scroll.clone(),
+                            Rc::clone(&self.places_below_bar),
+                        )
+                        .right(-theme::s_8()),
+                    ),
+                )
+                .child(div().debug_selector(|| "sidebar-space".to_owned()).flex_1())
+                .children(foot);
         }
-        // Too little room for two tabs: one card for them all (#318), with their count by the
+        // Too little room for two rows: one card for them all (#318), with their count by the
         // heading.
-        let stacked = self.tabs_stacked(runs.below_drawn);
+        let stacked = !tabs_collapsed && self.tabs_stacked(runs.below_drawn);
         let sidebar = sidebar
-            .when(runs.above_drawn, |d| d.child(self.render_places_split(cx)))
-            .child(self.tabs_heading(stacked.then_some(self.props.tabs.rows.len()), cx));
-        let sidebar = if stacked {
+            .when(runs.above_drawn && tabs_expanded, |d| {
+                d.child(self.render_places_split(cx))
+            })
+            .child(self.tabs_heading(
+                tabs_collapsed,
+                stacked.then_some(self.props.tabs.rows.len()),
+                cx,
+            ));
+        let sidebar = if tabs_collapsed {
+            sidebar
+        } else if stacked {
             sidebar.child(self.render_tab_stack(cx))
         } else {
-            let tabs = &self.props.tabs;
-            let active = tabs.rows.get(tabs.active).map(|t| t.id);
-            self.tabs_glide[0].target(active.as_ref());
-            let rows: Vec<AnyElement> = (0..tabs.rows.len())
-                .map(|ix| self.render_tab(ix, cx))
-                .collect();
-            let tab_count = rows.len();
-            self.reveal_tab(tabs.active);
+            let active_id = self
+                .props
+                .tabs
+                .rows
+                .get(self.props.tabs.active)
+                .map(|t| t.id);
+            self.sidebar_tabs_glide.target(active_id.as_ref());
+            let (rows, active_row) = self.render_sidebar_tab_rows(cx);
+            let row_count = rows.len();
+            if let Some(active_row) = active_row {
+                self.reveal_tab(active_row);
+            }
             sidebar.child(
                 scrolling_over(
-                    Some(self.tabs_glide[0].layer(self.tabs_scroll.clone())),
+                    Some(self.sidebar_tabs_glide.layer(self.tabs_scroll.clone())),
                     div()
                         .id("tab-list")
                         .a11y(
@@ -726,12 +832,12 @@ impl Sidebar {
                         .on_drop(self.on_window(Workspace::drop_tab_at_end)),
                     rows,
                     &self.tabs_scroll,
-                    // Keeps a tab in view however short the window gets.
+                    // Keeps tabs in view however short the window gets.
                     {
                         let frame = div()
                             .debug_selector(|| "sidebar-tabs-frame".to_owned())
                             .flex_initial();
-                        let min = Workspace::tab_list_min_height(tab_count);
+                        let min = Workspace::tab_list_min_height(row_count);
                         match (lead, split) {
                             // The line under the tabs dragged: the tabs take up to that height
                             // and the sections below give way first, as the places above the
@@ -743,7 +849,7 @@ impl Sidebar {
                             // take theirs.
                             (true, None) => frame
                                 .flex_shrink(TABS_GIVE_WAY)
-                                .min_h(Workspace::tab_lead_min_height(tab_count)),
+                                .min_h(Workspace::tab_lead_min_height(row_count)),
                             _ => frame.flex_shrink(TABS_GIVE_WAY).min_h(min),
                         }
                     },
@@ -769,41 +875,45 @@ impl Sidebar {
         };
         // Dropping in the empty space below the last tab moves it to the end. With sections below
         // the tabs it is a strip: the room left over goes under them (#1091).
-        let sidebar = sidebar.child(
-            div()
-                .id("tab-list-end")
-                .debug_selector(|| "tab-list-end".to_owned())
-                .relative()
-                .child(super::super::tabmove::area_recorder(
-                    &self.props.tabs.layout,
-                    super::super::tabmove::AreaPart::ListEnd,
-                ))
-                .when(runs.below_drawn, |d| d.flex_none().h(theme::s_12()))
-                // With the tabs first the strip lies over the line under them, not above it: the
-                // line is as close to the last tab as it is to the places when the tabs are last
-                // (#2267).
-                .when(lead, |d| d.mb(-(theme::s_12() + theme::s_2())))
-                // Stacked, a tab dropped on the stack goes to the end already: this space gives
-                // its least height to the places (it only grows once they have all of theirs).
-                // The same while the tabs scroll (#1631): a tab let go over the last one lands
-                // last, and the gaps between rows take drops too.
-                .when(!runs.below_drawn, |d| {
-                    let room = self.props.tabs.layout.borrow().list_room();
-                    let least = if stacked {
-                        px(0.)
-                    } else {
-                        Self::end_strip_least(self.props.tabs.rows.len(), room)
-                    };
-                    // After the recorder above, whose room it reads.
-                    d.flex_1().min_h(least).child(self.room_check(stacked))
-                })
-                .on_drop(self.on_window(Workspace::drop_tab_at_end)),
-        );
+        let sidebar = sidebar.when(!tabs_collapsed, |d| {
+            d.child(
+                div()
+                    .id("tab-list-end")
+                    .debug_selector(|| "tab-list-end".to_owned())
+                    .relative()
+                    .child(super::super::tabmove::area_recorder(
+                        &self.props.tabs.layout,
+                        super::super::tabmove::AreaPart::ListEnd,
+                    ))
+                    .when(runs.below_drawn, |d| d.flex_none().h(theme::s_12()))
+                    // With the tabs first the strip lies over the line under them, not above it: the
+                    // line is as close to the last tab as it is to the places when the tabs are last
+                    // (#2267).
+                    .when(lead, |d| d.mb(-(theme::s_12() + theme::s_2())))
+                    // Stacked, a tab dropped on the stack goes to the end already: this space gives
+                    // its least height to the places (it only grows once they have all of theirs).
+                    // The same while the tabs scroll (#1631): a tab let go over the last one lands
+                    // last, and the gaps between rows take drops too.
+                    .when(!runs.below_drawn, |d| {
+                        let room = self.props.tabs.layout.borrow().list_room();
+                        let least = if stacked {
+                            px(0.)
+                        } else {
+                            Self::end_strip_least(self.sidebar_tab_row_count(), room)
+                        };
+                        // After the recorder above, whose room it reads.
+                        d.flex_1().min_h(least).child(self.room_check(stacked))
+                    })
+                    .on_drop(self.on_window(Workspace::drop_tab_at_end)),
+            )
+        });
         if !runs.below_drawn {
             return sidebar.children(foot);
         }
         // With the tabs first, the line that sets their height is under them (#1866).
-        let sidebar = sidebar.when(lead, |d| d.child(self.render_places_split(cx)));
+        let sidebar = sidebar.when(lead && tabs_expanded, |d| {
+            d.child(self.render_places_split(cx))
+        });
         // The sections moved below the tabs, right under them, scrolling on their own as the
         // places above do.
         let sidebar = sidebar.child(
@@ -840,12 +950,11 @@ impl Sidebar {
             .children(foot)
     }
 
-    /// The tabs are the first thing in the sidebar (vertical tabs with nothing drawn above them):
+    /// The tabs are the first thing in the sidebar (with nothing drawn above them):
     /// the line that was above them is under them then, and sets their height (#1866).
     pub(in crate::workspace) fn tabs_lead(cx: &App) -> bool {
-        let horizontal = Workspace::horizontal_tabs(cx);
-        let runs = SectionRuns::of(horizontal, cx);
-        !horizontal && !runs.above_drawn && runs.below_drawn
+        let runs = SectionRuns::of(cx);
+        runs.tabs_drawn && !runs.above_drawn && runs.below_drawn
     }
 
     /// How tall the part the dividing line sets is drawn: the places above the tabs, or with the

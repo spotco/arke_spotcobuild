@@ -211,7 +211,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
 
-    // Shift+Enter opens in a split.
+    // Shift+Enter opens in a split pane on the right side.
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\two");
@@ -219,13 +219,13 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let panes = ws.pane_views();
-        assert_eq!(panes.len(), 2, "the same tab should become a split");
+        assert_eq!(panes.len(), 2, "both sides should be shown");
         assert_eq!(ws.active_pane(), 1);
         assert_eq!(
             panes[1].read(cx).display_path(),
             Some(Path::new(r"C:\t\two"))
         );
-        assert_eq!(tab_paths(ws, cx).len(), 2, "no extra tab should open");
+        assert_eq!(tab_paths(ws, cx).len(), 3, "the right side holds its tab");
     });
 }
 
@@ -270,18 +270,18 @@ fn a_folder_opens_in_the_other_pane_from_its_command_and_menu(cx: &mut TestAppCo
     );
     cx.simulate_keystrokes("escape");
 
-    // Not split yet, the menu on "one": the tab splits and the new side shows it.
+    // Not split yet, the menu on "one": the right side opens on it.
     right_click(&first, cx, Some(0));
     run_command(&first, cx, MenuCommand::OpenInSplit);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let panes = ws.pane_views();
-        assert_eq!(panes.len(), 2, "the tab became a split");
+        assert_eq!(panes.len(), 2, "both sides are shown");
         assert_eq!(
             panes[1].read(cx).display_path(),
             Some(Path::new(r"C:\t\one"))
         );
-        assert_eq!(tab_paths(ws, cx).len(), 1, "no extra tab");
+        assert_eq!(tab_paths(ws, cx).len(), 2, "one tab per side");
     });
 
     // Split already, and the left side asks for "two": the other side goes there.
@@ -408,17 +408,11 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
         other => panic!("expected a copy, got {other:?}"),
     }
 
-    // Unsplit: the other side closes, as a closed tab would (#796) ...
+    // Unsplit: back to one pane, keeping both tabs on one strip.
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.pane_views().len(), 1);
-        assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\one"))]);
-    });
-    // ... and Ctrl+Shift+T brings it back as a tab of its own, after the one it was in.
-    cx.dispatch_action(crate::workspace::ReopenClosedTab);
-    cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx),
             [

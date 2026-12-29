@@ -93,10 +93,9 @@ pub(crate) struct RemovedFavorite {
     default_tiles: bool,
 }
 
-/// A sidebar section. Favorites, the Windows folders, This PC and Network collapse to their
-/// heading; Home and the Recycle Bin (their rows) never collapse, nor do the tabs. Every one but
-/// the tabs can be hidden (#323); the tiles belong to Favorites. The Shelf hides but doesn't
-/// collapse here: its own row opens and closes its items.
+/// A sidebar section. Favorites, This PC, Network and Tabs collapse to their heading; Home and
+/// the Recycle Bin (their rows) never collapse. Any section can be hidden (#323); the tiles belong
+/// to Favorites. The Shelf hides but doesn't collapse here: its own row opens and closes its items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SidebarSection {
@@ -109,6 +108,8 @@ pub(crate) enum SidebarSection {
     /// The Recycle Bin's row, a section of its own since 0.13 (#1026): hidden while it isn't
     /// pinned (`Settings::recycle_pinned`), never stored in `hidden_sections`.
     RecycleBin,
+    /// The pane-grouped Tabs section shown in the sidebar alongside top tab strips.
+    Tabs,
 }
 
 /// A part of the Home page that can be hidden on its own (#1551), in the order Home draws them.
@@ -2784,7 +2785,7 @@ fn decode(bytes: &[u8]) -> serde_json::Result<Settings> {
 }
 
 /// [`decode`], and the keys of the settings that can't be read.
-fn decode_noting(bytes: &[u8]) -> serde_json::Result<(Settings, Vec<String>)> {
+pub(crate) fn decode_noting(bytes: &[u8]) -> serde_json::Result<(Settings, Vec<String>)> {
     let (mut settings, unread) = read::from_slice(bytes)?;
     // Not a migration: every version writes Acrylic this way, for 0.10's sake.
     settings.read_backdrop(bytes);
@@ -3815,11 +3816,10 @@ mod tests {
         // The new key wins once it is there.
         let both = read(br#"{"this_pc_collapsed": true, "collapsed_sections": ["network"]}"#);
         assert_eq!(both.collapsed_sections, vec![SidebarSection::Network]);
-        // The tabs collapsed for a while during 0.8's development; that's dropped.
-        assert!(
-            read(br#"{"collapsed_sections": ["tabs"]}"#)
-                .collapsed_sections
-                .is_empty()
+        // The sidebar Tabs section collapses too now that top tabs are always shown.
+        assert_eq!(
+            read(br#"{"collapsed_sections": ["tabs"]}"#).collapsed_sections,
+            vec![SidebarSection::Tabs]
         );
         let later = read(br#"{"collapsed_sections": ["network", "someday", "network"]}"#);
         assert_eq!(later.collapsed_sections, vec![SidebarSection::Network]);

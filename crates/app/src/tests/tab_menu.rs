@@ -105,13 +105,7 @@ fn close_tabs_to_the_right_closes_what_follows(cx: &mut TestAppContext) {
         "nothing is after the last tab"
     );
 
-    layout(cx, TabLayout::Vertical);
-    let labels = menu(cx, 1);
-    assert!(
-        labels.contains(&below) && !labels.contains(&right),
-        "{labels:?}"
-    );
-    side_menus::run_tab_menu(cx, 1, &below);
+    side_menus::run_tab_menu(cx, 1, &right);
     assert_eq!(shown(&ws, cx), [r"C:\a", r"C:\b"]);
     assert_eq!(ws.update(cx, |ws, _| ws.active), 1, "the tab asked stays");
 }
