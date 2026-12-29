@@ -1318,7 +1318,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .children(self.render_brand_row(false, cx))
-            .children(self.render_sidebar_op_center(false, window, cx))
+            .children(self.render_sidebar_op_center(false, true, window, cx))
             // Above the places while it is the first section (R-10); among them otherwise.
             .children(
                 Self::home_sticky(cx)

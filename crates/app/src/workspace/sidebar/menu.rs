@@ -1465,7 +1465,15 @@ impl Workspace {
     fn menu_row_enabled(&self, action: &SidebarAction, window: &Window) -> bool {
         match action {
             SidebarAction::ReopenClosedTab => !self.closed.is_empty(),
-            SidebarAction::WindowMove | SidebarAction::WindowResize => !window.is_maximized(),
+            _ => Self::window_action_enabled(action, window.is_maximized()),
+        }
+    }
+
+    /// Whether a window-menu action is enabled for the given maximized state (Move and Resize are
+    /// disabled while maximized).
+    const fn window_action_enabled(action: &SidebarAction, maximized: bool) -> bool {
+        match action {
+            SidebarAction::WindowMove | SidebarAction::WindowResize => !maximized,
             _ => true,
         }
     }
@@ -1733,7 +1741,12 @@ impl Workspace {
     pub(in crate::workspace) fn arke_window_menu_rows(
         window: &Window,
     ) -> Vec<(SharedString, SidebarAction)> {
-        let size = if window.is_maximized() {
+        Self::arke_window_menu_rows_for(window.is_maximized())
+    }
+
+    /// The rows of the Arke icon's window menu for `maximized`.
+    fn arke_window_menu_rows_for(maximized: bool) -> Vec<(SharedString, SidebarAction)> {
+        let size = if maximized {
             (t!("window.restore"), SidebarAction::WindowRestore)
         } else {
             (t!("window.maximize"), SidebarAction::WindowMaximize)
@@ -1761,6 +1774,21 @@ impl Workspace {
             ),
         ]);
         items
+    }
+
+    /// The Arke window menu's `(label, enabled)` pairs for `maximized`, used by tests because
+    /// GPUI's `TestWindow::is_maximized` always returns `false`.
+    #[cfg(test)]
+    pub(crate) fn arke_window_menu_states(maximized: bool) -> Vec<(String, bool)> {
+        Self::arke_window_menu_rows_for(maximized)
+            .into_iter()
+            .map(|(label, action)| {
+                (
+                    label.to_string(),
+                    Self::window_action_enabled(&action, maximized),
+                )
+            })
+            .collect()
     }
 
     /// Right click on the draggable title bar area: Arke's window menu instead of the Windows system menu.

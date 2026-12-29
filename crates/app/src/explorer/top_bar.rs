@@ -61,10 +61,16 @@ impl gpui::Global for AdminAlone {}
 /// Windows' shield marking an administrator session, which says on hover that Arke runs as
 /// administrator and what that means.
 pub(crate) fn admin_mark() -> AnyElement {
+    admin_mark_id("admin-mark")
+}
+
+/// [`admin_mark`] with a caller-supplied element ID (so the collapsed-sidebar `peek` overlay does
+/// not collide with the underlying rail's `"admin-mark"`).
+pub(crate) fn admin_mark_id(id: &'static str) -> AnyElement {
     let text = t!("title.admin");
     div()
-        .id("admin-mark")
-        .debug_selector(|| "admin-mark".to_owned())
+        .id(id)
+        .debug_selector(move || id.to_owned())
         .a11y(gpui::Role::Image, text.to_string())
         .relative()
         .flex_none()

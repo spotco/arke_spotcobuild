@@ -138,6 +138,22 @@ pub(super) fn labels(cx: &mut VisualTestContext) -> Option<Vec<String>> {
     Some(labels)
 }
 
+/// The labels and enabled flags (`!aria.disabled`) of the open menu's rows, in order; `None`
+/// when no menu is open.
+pub(super) fn enabled_states(cx: &mut VisualTestContext) -> Option<Vec<(String, bool)>> {
+    let mut menu = menu_window(cx)?;
+    let screen = Screen::read(&mut menu);
+    let states: Vec<(String, bool)> = rows(&screen)
+        .into_iter()
+        .filter(|n| n.role() == "MenuItem")
+        .map(|n| {
+            let disabled = n.json()["aria"]["disabled"].as_bool().unwrap_or(false);
+            (n.label().to_owned(), !disabled)
+        })
+        .collect();
+    Some(states)
+}
+
 /// Chooses the row labelled `label` in the open menu, as a click on it does.
 pub(super) fn pick(cx: &mut VisualTestContext, label: &str) {
     let mut menu = menu_window(cx).unwrap_or_else(|| panic!("no menu open to pick {label:?}"));

@@ -175,8 +175,8 @@ pub(crate) use preview::{PreviewBody, PreviewData};
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use selection::{OnRelease, press_selection};
 pub(crate) use top_bar::{
-    AdminAlone, TitleLayout, admin_mark, page_search_row, tabs_in_title_bar, title_name_width,
-    title_search_place,
+    AdminAlone, TitleLayout, admin_mark, admin_mark_id, page_search_row, tabs_in_title_bar,
+    title_name_width, title_search_place,
 };
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).

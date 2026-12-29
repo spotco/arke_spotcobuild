@@ -210,18 +210,24 @@ impl Explorer {
     /// Top bar button plus its open list, with the line a screen reader is told of the jobs
     /// ([`crate::op_news`]).
     pub(super) fn render_op_center(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        self.render_sidebar_op_center(OpButtonStyle::TitleBar, window, cx)
+        self.render_sidebar_op_center(OpButtonStyle::TitleBar, true, window, cx)
     }
 
     /// Operation history trigger button and its flyout list, rendered in the sidebar (expanded row
     /// or collapsed rail icon) or title-bar fallback, always visible even with zero jobs.
+    /// When `draw_flyout` is `false` (the hidden collapsed rail underneath an open `peek`
+    /// overlay), only the button itself is rendered so flyout/scrim/row IDs never duplicate.
     pub(crate) fn render_sidebar_op_center(
         &self,
         style: OpButtonStyle,
+        draw_flyout: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let button = self.op_center_and_list(style, window, cx);
+        let button = self.op_center_and_list(style, draw_flyout, window, cx);
+        if !draw_flyout {
+            return button;
+        }
         let (turn, line) = OpCenter::news(cx).unzip();
         let news_id = match style {
             OpButtonStyle::SidebarRow { peek: true } => "peek-op-news",
@@ -241,6 +247,7 @@ impl Explorer {
     fn op_center_and_list(
         &self,
         style: OpButtonStyle,
+        draw_flyout: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -299,6 +306,9 @@ impl Explorer {
             .find_map(crate::op_center::Job::speed_text);
         let ring = busy.then(|| self.header_ring(&running, overall, cx));
         let button = button(style, ring, unseen, open, tip, speed, cx);
+        if !draw_flyout {
+            return button.into_any_element();
+        }
         let viewport = window.viewport_size();
         // A short window: the list ends above the window's edge (and scrolls) rather than being
         // pushed up over its own button.

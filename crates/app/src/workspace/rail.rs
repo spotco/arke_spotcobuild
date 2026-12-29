@@ -559,7 +559,11 @@ impl Sidebar {
                     .collect()
             },
         );
-        if editing { here } else { Self::fitting(here) }
+        if editing {
+            here
+        } else {
+            Self::fitting(here, cx)
+        }
     }
 
     /// Clickable Arke winged-folder icon at the top-left of the expanded sidebar: opens the
@@ -672,10 +676,72 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// Leading top-left window drag area (#1116) paired with the clickable Arke icon (as siblings,
+    /// so the drag region never intercepts clicks on `arke-menu-button`).
+    fn render_brand_lead(&self, peek: bool) -> gpui::Div {
+        let lead_id = if peek {
+            "peek-brand-lead"
+        } else {
+            "brand-lead"
+        };
+        div()
+            .h_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(
+                super::drag_area_of(lead_id, self.workspace.clone())
+                    .debug_selector(move || lead_id.to_owned())
+                    .w(theme::s_12())
+                    .h_full()
+                    .flex_none(),
+            )
+            .child(self.render_brand_mark(peek))
+    }
+
+    /// Top of the collapsed rail: top and side sibling drag handles (#1116) around the clickable
+    /// Arke icon without wrapping it.
+    fn render_rail_brand_header(&self) -> gpui::Div {
+        div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(
+                super::drag_area_of("rail-brand-top", self.workspace.clone())
+                    .debug_selector(|| "rail-brand-top".to_owned())
+                    .w_full()
+                    .h(theme::s_6())
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(BUTTON))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        super::drag_area_of("rail-brand-left", self.workspace.clone())
+                            .debug_selector(|| "rail-brand-left".to_owned())
+                            .flex_1()
+                            .h_full(),
+                    )
+                    .child(self.render_rail_brand())
+                    .child(
+                        super::drag_area_of("rail-brand-right", self.workspace.clone())
+                            .debug_selector(|| "rail-brand-right".to_owned())
+                            .flex_1()
+                            .h_full(),
+                    ),
+            )
+    }
+
     /// Operation history row immediately below the Arke top row in the expanded sidebar.
     pub(super) fn render_sidebar_op_center(
         &self,
         peek: bool,
+        draw_flyout: bool,
         window: &Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -683,6 +749,7 @@ impl Sidebar {
         Some(view.update(cx, |e, cx| {
             e.render_sidebar_op_center(
                 crate::explorer::OpButtonStyle::SidebarRow { peek },
+                draw_flyout,
                 window,
                 cx,
             )
@@ -692,8 +759,14 @@ impl Sidebar {
     /// Operation history icon button immediately below the Arke icon in the collapsed sidebar rail.
     fn render_rail_op_center(&self, window: &Window, cx: &mut App) -> Option<AnyElement> {
         let view = self.props.view.clone()?;
+        let draw_flyout = !self.peek.is_open();
         Some(view.update(cx, |e, cx| {
-            e.render_sidebar_op_center(crate::explorer::OpButtonStyle::Rail, window, cx)
+            e.render_sidebar_op_center(
+                crate::explorer::OpButtonStyle::Rail,
+                draw_flyout,
+                window,
+                cx,
+            )
         }))
     }
 
@@ -775,12 +848,17 @@ impl Sidebar {
             let toggle = Workspace::sidebar_toggle(self.workspace.clone(), cx);
             div().when(toggle_hidden, |d| d.opacity(0.35)).child(toggle)
         });
-        let admin = (!peek
-            && Workspace::compact_chrome(cx)
+        let admin = (Workspace::compact_chrome(cx)
             && cx.has_global::<crate::explorer::AdminAlone>())
-        .then(crate::explorer::admin_mark);
+        .then(|| {
+            crate::explorer::admin_mark_id(if peek {
+                "peek-admin-mark"
+            } else {
+                "admin-mark"
+            })
+        });
         // Keep the brand row even when every top-left button is hidden so the Arke mark, top-left
-        // window drag area, and sidebar alignment with the pane top edge stay intact.
+        // window drag area (#1116), and sidebar alignment with the pane top edge stay intact.
         Some(
             marks::mark(div(), Mark::SidebarTop)
                 .w(theme::sidebar_full_width())
@@ -789,15 +867,7 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                .child(
-                    div()
-                        .h_full()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .pl(theme::s_12())
-                        .child(self.render_brand_mark(peek)),
-                )
+                .child(self.render_brand_lead(peek))
                 .children(buttons)
                 .children(toggle)
                 .children(admin)
@@ -810,14 +880,23 @@ impl Sidebar {
         )
     }
 
-    /// The buttons of the sidebar's top row a narrow sidebar has room for, beside the mark and the
-    /// sidebar's own button, which they pushed out over the tabs (#985). The layout editor's goes
-    /// first (it is in the menus too), then Refresh (F5), then Forward.
-    fn fitting(mut here: Vec<(crate::layout::Item, bool)>) -> Vec<(crate::layout::Item, bool)> {
+    /// The buttons of the sidebar's top row a narrow sidebar has room for, beside the mark, the
+    /// sidebar's own button, and any admin shield, which they pushed out over the tabs (#985). The
+    /// layout editor's goes first (it is in the menus too), then Refresh (F5), then Forward.
+    fn fitting(
+        mut here: Vec<(crate::layout::Item, bool)>,
+        cx: &App,
+    ) -> Vec<(crate::layout::Item, bool)> {
         use crate::layout::Item;
         let mark = theme::s_2() + crate::brand::sidebar_mark_size() + theme::s_8() + theme::s_2();
         let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
-        let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle;
+        let admin =
+            if Workspace::compact_chrome(cx) && cx.has_global::<crate::explorer::AdminAlone>() {
+                theme::h_ctl() + theme::s_2()
+            } else {
+                px(0.)
+            };
+        let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle - admin;
         let button = theme::h_ctl() + theme::s_2();
         for item in [Item::EditLayout, Item::Refresh, Item::Forward] {
             if button * here.len() as f32 <= room {
@@ -981,9 +1060,10 @@ impl Sidebar {
             [places.len(), below.len(), workspaces.len(), tabs.len()],
         );
         self.rail_column(cx)
-            // Top-left Arke icon opening the window menu, followed immediately by file-operation
-            // history, optional admin badge in compact chrome, and the expand toggle.
-            .child(self.render_rail_brand())
+            // Top-left drag margins (#1116) around the clickable Arke icon (never wrapping it),
+            // followed immediately by file-operation history, optional admin badge in compact
+            // chrome, and the expand toggle.
+            .child(self.render_rail_brand_header())
             .children(op_center)
             .children(admin)
             .when(toggle, |d| {
@@ -1066,7 +1146,6 @@ impl Sidebar {
             .flex_col()
             .items_center()
             .gap(theme::s_2())
-            .pt(theme::s_6())
             // The last button's bottom lines up with the paper's.
             .pb(theme::paper_gap())
             // Leaving cancels a rest under way; coming in, the move says where the pointer is.
@@ -1706,7 +1785,7 @@ impl Sidebar {
             .border_color(theme::line())
             .shadow(theme::elev_float())
             .children(self.render_brand_row(true, cx))
-            .children(self.render_sidebar_op_center(true, window, cx))
+            .children(self.render_sidebar_op_center(true, self.peek.is_open(), window, cx))
             .children(
                 Self::home_sticky(cx)
                     .then(|| self.render_home_button(false, cx))

@@ -535,3 +535,188 @@ fn compact_chrome_is_safe_at_narrow_normal_and_multi_pane_layouts(cx: &mut TestA
     );
     assert!(dock.size.height >= px(800.) - px(2.));
 }
+
+/// 7. Opening the operation-history panel while the collapsed sidebar `peek` overlay is open
+/// renders a single active `op-center-panel` cleanly (no duplicate flyout/scrim/row IDs), and
+/// preserves the admin shield in `peek`'s brand row when elevated.
+#[gpui::test]
+fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestAppContext) {
+    let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
+    cx.update(|_, cx| {
+        cx.set_global(crate::explorer::AdminAlone);
+        let (id, _) = OpCenter::begin(cx, "op.copy", Some(("peek-test.txt".to_owned(), 1)));
+        OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+    });
+    set_settings(cx, |st| {
+        st.sidebar_peek = true;
+        st.sidebar_collapsed = true;
+    });
+
+    // Hover the left edge to open the collapsed sidebar `peek` overlay.
+    let rail = bounds(cx, "sidebar-rail");
+    cx.simulate_mouse_move(
+        gpui::point(px(2.), rail.center().y),
+        None,
+        Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx);
+    assert!(drawn(cx, "sidebar-peek"), "peek overlay should be open");
+    assert!(
+        drawn(cx, "peek-admin-mark"),
+        "admin shield stays visible in peek's brand row"
+    );
+
+    // Click the operation-history button inside `peek`: a single flyout opens without duplicate
+    // IDs or panics, and renders the job row cleanly.
+    let peek_ops = bounds(cx, "peek-op-center");
+    cx.simulate_click(peek_ops.center(), Modifiers::none());
+    settle(cx);
+    assert!(
+        drawn(cx, "op-center-panel"),
+        "op-center panel opens over peek"
+    );
+    assert!(drawn(cx, "op-center-row-0"), "job row renders cleanly");
+
+    // Verify accessibility tree has only one operation-history panel (no duplicate flyout).
+    super::screen::connect(cx);
+    let screen = super::screen::Screen::read(cx);
+    let ops_title = t!("ops.center_title").into_owned();
+    let panel_count = screen
+        .with_role("List")
+        .filter(|n| n.label() == ops_title)
+        .count();
+    assert_eq!(panel_count, 1, "exactly one op-center flyout rendered");
+
+    // Clicking `peek-op-center` again closes the panel cleanly.
+    cx.simulate_click(peek_ops.center(), Modifiers::none());
+    settle(cx);
+    assert!(!drawn(cx, "op-center-panel"), "second click closes flyout");
+}
+
+/// 8. Arke window menu enables Move and Resize when unmaximized and disables them (and swaps
+/// Maximize for Restore) when the window is maximized.
+#[gpui::test]
+fn arke_window_menu_disables_move_and_resize_when_maximized(cx: &mut TestAppContext) {
+    let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
+    let move_label = t!("window.move").into_owned();
+    let resize_label = t!("window.resize").into_owned();
+    let max_label = t!("window.maximize").into_owned();
+    let restore_label = t!("window.restore").into_owned();
+    let min_label = t!("window.minimize").into_owned();
+    let close_label = t!("window.close").into_owned();
+
+    // Unmaximized: Maximize, Move, Resize (Windows), Minimize, Close are all enabled.
+    let icon = bounds(cx, "arke-menu-button");
+    cx.simulate_click(icon.center(), Modifiers::none());
+    settle(cx);
+    let states = super::side_menus::enabled_states(cx).expect("window menu opens");
+    assert!(
+        states.contains(&(max_label.clone(), true)),
+        "unmaximized shows enabled Maximize: {states:?}"
+    );
+    assert!(
+        states.contains(&(move_label.clone(), true)),
+        "unmaximized enables Move: {states:?}"
+    );
+    #[cfg(windows)]
+    assert!(
+        states.contains(&(resize_label.clone(), true)),
+        "unmaximized enables Resize: {states:?}"
+    );
+    assert!(states.contains(&(min_label.clone(), true)));
+    assert!(states.contains(&(close_label.clone(), true)));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // Unmaximized live popup menu matches `arke_window_menu_states(false)`.
+    assert_eq!(states, Workspace::arke_window_menu_states(false));
+
+    // Maximized: Restore replaces Maximize, and Move & Resize are disabled while Minimize & Close
+    // remain enabled.
+    let states = Workspace::arke_window_menu_states(true);
+    assert!(
+        states.contains(&(restore_label, true)),
+        "maximized shows enabled Restore: {states:?}"
+    );
+    assert!(
+        !states.iter().any(|(l, _)| l == &max_label),
+        "Maximize omitted when maximized: {states:?}"
+    );
+    assert!(
+        states.contains(&(move_label, false)),
+        "maximized disables Move: {states:?}"
+    );
+    #[cfg(windows)]
+    assert!(
+        states.contains(&(resize_label, false)),
+        "maximized disables Resize: {states:?}"
+    );
+    assert!(states.contains(&(min_label, true)));
+    assert!(states.contains(&(close_label, true)));
+}
+
+/// 9. Top-left sibling drag handles (`brand-lead` in expanded sidebar, `rail-brand-top` and
+/// `rail-brand-left` in collapsed rail) sit flush at the left edge of the window (#1116) without
+/// overlapping the clickable `arke-menu-button`.
+#[gpui::test]
+fn top_left_drag_handle_sits_at_left_edge_without_overlapping_arke_button(cx: &mut TestAppContext) {
+    let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
+
+    // Expanded sidebar (compact and conventional chrome).
+    for compact in [true, false] {
+        set_settings(cx, |st| st.compact_chrome = compact);
+        let lead = bounds(cx, "brand-lead");
+        let arke = bounds(cx, "arke-menu-button");
+        assert_eq!(
+            lead.left(),
+            px(0.),
+            "compact={compact}: brand-lead starts at left edge"
+        );
+        assert_eq!(
+            lead.top(),
+            px(0.),
+            "compact={compact}: brand-lead starts at top edge"
+        );
+        assert!(
+            lead.size.width >= theme::s_12() - px(1.),
+            "compact={compact}: brand-lead has grabbable width ({lead:?})"
+        );
+        assert!(
+            arke.left() >= lead.right() - px(0.5),
+            "compact={compact}: brand-lead does not overlap arke-menu-button ({lead:?} vs {arke:?})"
+        );
+    }
+
+    // Collapsed sidebar rail.
+    set_settings(cx, |st| {
+        st.compact_chrome = true;
+        st.sidebar_collapsed = true;
+    });
+    let top = bounds(cx, "rail-brand-top");
+    let left = bounds(cx, "rail-brand-left");
+    let arke = bounds(cx, "arke-menu-button");
+    assert_eq!(top.left(), px(0.), "rail-brand-top starts at left edge");
+    assert_eq!(top.top(), px(0.), "rail-brand-top starts at top edge");
+    assert!(
+        top.bottom() <= arke.top() + px(0.5),
+        "rail-brand-top sits above arke-menu-button ({top:?} vs {arke:?})"
+    );
+    assert_eq!(left.left(), px(0.), "rail-brand-left starts at left edge");
+    assert!(
+        left.size.width > px(0.),
+        "rail-brand-left has positive width ({left:?})"
+    );
+    assert!(
+        left.right() <= arke.left() + px(0.5),
+        "rail-brand-left does not overlap arke-menu-button ({left:?} vs {arke:?})"
+    );
+
+    // Clicking `arke-menu-button` is unaffected by the sibling drag handles.
+    cx.simulate_click(arke.center(), Modifiers::none());
+    settle(cx);
+    assert!(
+        super::side_menus::labels(cx).is_some(),
+        "arke-menu-button remains clickable beside drag handles"
+    );
+}
