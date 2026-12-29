@@ -126,18 +126,6 @@ pub(super) fn last_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEleme
     )
 }
 
-/// Also on the right-click menu of the collapsed sidebar; off by default.
-pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    card(
-        Icon::Sidebar,
-        t!("settings.sidebar_peek"),
-        None,
-        switch("sidebar-peek", p.s.sidebar_peek, |st| {
-            st.sidebar_peek = !st.sidebar_peek;
-        }),
-    )
-}
-
 /// Compact window chrome (#380): hides the standalone title row and persistent window buttons to
 /// reclaim vertical space for folder panes; the Arke icon at top-left opens the window menu.
 pub(super) fn compact_chrome(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {

@@ -84,7 +84,7 @@ impl Sidebar {
         if drawn > px(0.) {
             drawn
         } else {
-            theme::sidebar_full_width() - theme::s_12() - theme::s_8()
+            (theme::sidebar_full_width() - theme::s_12() - theme::s_8()).max(px(0.))
         }
     }
 

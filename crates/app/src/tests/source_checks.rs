@@ -384,8 +384,7 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/home_page.rs render_home_button",
     // The sidebar's bottom row: square buttons, raised while what they stand for is shown.
     "workspace/sidebar/foot.rs foot_button",
-    // The collapsed sidebar's rail: square buttons the rail's width, named on hover.
-    "workspace/rail.rs rail_button",
+    // The sidebar's toggle button in the top row.
     "workspace/rail.rs sidebar_toggle",
     // Settings sections and rows built from the components (Card, Switch, Button and the
     // dropdown); `card` is a settings row, not the Card component.
@@ -879,12 +878,6 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "a tab on the drag-to-dock overlay (compass, edges, outer paddles)",
     ),
     ("workspace/pindrop.rs", 1, 0, "a tab on the favorites"),
-    (
-        "workspace/rail.rs",
-        0,
-        2,
-        "the collapsed sidebar's folders and the zips among its favorites",
-    ),
     ("workspace/render.rs", 1, 0, "a tab after the last one"),
     (
         "workspace/settings_panel/sorting.rs",

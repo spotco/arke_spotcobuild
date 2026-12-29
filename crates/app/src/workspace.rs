@@ -94,7 +94,6 @@ pub(crate) use follow_rename::{
 };
 pub(crate) use home_page::home_on;
 pub(crate) use look::{apply_theme, chosen_accent};
-pub(crate) use rail::BUTTON as RAIL_BUTTON;
 pub(crate) use report_page::{ReportDraft, ReportNote};
 pub(crate) use sidebar::location_name;
 // Tests read the Settings page's own state.

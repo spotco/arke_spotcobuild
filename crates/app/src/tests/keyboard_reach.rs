@@ -783,7 +783,7 @@ fn check(surface: &Surface, cx: &mut TestAppContext, setup: Setup) -> Vec<String
             crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
                 s.update(
                     |st| {
-                        st.sidebar_collapsed = collapse;
+                        st.sidebar_width = if collapse { 0. } else { -1. };
                         st.tab_layout = crate::settings::TabLayout::Horizontal;
                         st.search_default = crate::explorer::scope::Scope::Subfolders;
                         st.density = crate::theme::Density::Compact;

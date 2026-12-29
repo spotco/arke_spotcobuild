@@ -20,7 +20,6 @@ use super::{
     ToggleSyncBrowsing, Workspace, drag_area, strip_drag_area, tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
-use crate::settings::SettingsStore;
 use crate::theme::{self, UiFont as _};
 use crate::workspace::TooltipBelowExt as _;
 
@@ -102,11 +101,7 @@ impl Render for Workspace {
         // Every sidebar section hidden (including the sidebar Tabs section) and no foot items:
         // the sidebar has nothing to show, and its column goes (the layout editor brings it back
         // while open, the hidden ones faded).
-        let by_hand = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .sidebar_collapsed;
-        let gone = self.edit.is_none() && !by_hand && {
+        let gone = self.edit.is_none() && {
             let runs = super::sidebar::SectionRuns::of(cx);
             // Its bottom row stays for the Shelf and the Recycle Bin. With neither, Settings and
             // the workspaces go to the title row (`window_lead`).
@@ -458,14 +453,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Left column: title row (window drag area) and sidebar, or the column of icons it
-        // collapses to. The sidebar draws itself, as a view of its own.
+        // Left column: full sidebar, clipped cleanly when narrowed arbitrarily (down to 0 px).
         let left = div()
             .id("sidebar-column")
             .debug_selector(|| "sidebar-column".to_owned())
             .w(theme::sidebar_width())
             .flex_none()
             .h_full()
+            .overflow_hidden()
             .relative()
             .flex()
             .flex_col()

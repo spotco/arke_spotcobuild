@@ -59,7 +59,7 @@ fn a_narrow_window_keeps_the_sidebar_expanded(cx: &mut TestAppContext) {
     assert_eq!(width(cx), gpui::px(180.));
     assert!(!settings(cx).sidebar_collapsed);
 
-    // Dragging past the collapse threshold still manually collapses, and expanding restores it.
+    // Dragging smoothly below 100 px and all the way to 0 px never snaps to a rail.
     let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
     cx.simulate_mouse_down(edge, gpui::MouseButton::Left, none);
     cx.simulate_mouse_move(
@@ -73,18 +73,18 @@ fn a_narrow_window_keeps_the_sidebar_expanded(cx: &mut TestAppContext) {
         none,
     );
     cx.run_until_parked();
-    assert_eq!(width(cx), theme::rail_w());
-    assert!(settings(cx).sidebar_collapsed);
+    assert_eq!(width(cx), gpui::px(60.));
+    assert!((settings(cx).sidebar_width - 60.).abs() < 1e-3);
     assert!(cx.debug_bounds("sidebar-edge").is_some());
 
-    // Widening does not override manual collapse.
+    // Widening does not override the custom dragged width.
     resize(cx, 1000.);
-    assert_eq!(width(cx), theme::rail_w());
-    assert!(settings(cx).sidebar_collapsed);
+    assert_eq!(width(cx), gpui::px(60.));
+    assert!((settings(cx).sidebar_width - 60.).abs() < 1e-3);
 }
 
-/// Ctrl+B in a narrow window manually collapses and expands the sidebar (persisting the setting)
-/// rather than opening a temporary overlay, and resizing never flips the user's choice.
+/// Ctrl+B in a narrow window hides the sidebar to 0 px and restores it (persisting the width),
+/// and resizing never flips the user's choice.
 #[gpui::test]
 fn ctrl_b_toggles_sidebar_manually_in_a_narrow_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -107,21 +107,20 @@ fn ctrl_b_toggles_sidebar_manually_in_a_narrow_window(cx: &mut TestAppContext) {
     resize(cx, 500.);
     assert!(keys_in_sidebar(cx));
 
-    // Ctrl+B manually collapses to the rail and moves focus back to the folder list.
+    // Ctrl+B hides the sidebar to 0 px and moves focus back to the folder list.
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
-    assert_eq!(width(cx), theme::rail_w());
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
-    assert!(cx.debug_bounds("sidebar-peek").is_none());
-    assert!(settings(cx).sidebar_collapsed);
+    assert_eq!(width(cx), gpui::px(0.));
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!((settings(cx).sidebar_width - 0.).abs() < 1e-3);
     assert!(!keys_in_sidebar(cx));
 
-    // Ctrl+B again expands back to the full sidebar.
+    // Ctrl+B again restores the full sidebar width.
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
     assert_eq!(width(cx), theme::sidebar_full_width());
-    assert!(cx.debug_bounds("sidebar-rail").is_none());
-    assert!(!settings(cx).sidebar_collapsed);
+    assert!(theme::sidebar_full_width() > gpui::px(0.));
+    assert!(settings(cx).sidebar_width < 0.);
 
     // Resizing wide and back to narrow keeps it expanded.
     resize(cx, 1000.);
@@ -130,8 +129,7 @@ fn ctrl_b_toggles_sidebar_manually_in_a_narrow_window(cx: &mut TestAppContext) {
     assert_eq!(width(cx), theme::sidebar_full_width());
 }
 
-/// In the smallest window the buttons at the bottom of the collapsed rail and the palette are
-/// whole, and the expanded sidebar leaves the file pane intact without clipping the palette.
+/// In a small window the palette stays inside the window and arbitrary tiny widths render cleanly.
 #[gpui::test]
 fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -139,30 +137,15 @@ fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
-    change(cx, |st| {
-        st.tab_layout = crate::settings::TabLayout::Vertical;
-    });
     ws.update_in(cx, |ws, window, cx| {
         for at in 1..4 {
             ws.open_tab(PathBuf::from(r"C:\a"), at, true, window, cx);
         }
     });
-    cx.update(|_, cx| {
-        crate::saved_workspaces::WorkspaceStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |w| {
-                    for name in ["One", "Two", "Three"] {
-                        let _ = w.save(name, vec![saved_tab(r"C:\a", false)], 0);
-                    }
-                },
-                cx,
-            );
-        });
-    });
     resize(cx, 500.);
     assert_eq!(width(cx), theme::sidebar_full_width());
 
-    // Palette stays inside the smallest window even with the full sidebar open.
+    // Palette stays inside the window even with the full sidebar open.
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let palette = cx.debug_bounds("location-palette").unwrap();
@@ -171,17 +154,14 @@ fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // Manually collapsed rail in the smallest window still keeps its bottom buttons inside.
-    change(cx, |st| st.sidebar_collapsed = true);
-    assert_eq!(width(cx), theme::rail_w());
-    assert!(cx.debug_bounds("rail One").is_some());
-    let settings = format!("rail {}", t!("settings.title"));
-    let bottom = cx.debug_bounds(settings.leak()).unwrap().bottom();
-    assert!(bottom <= gpui::px(480.), "{bottom:?}");
+    // Hiding the sidebar to 0 px leaves the full width to the pane.
+    change(cx, |st| st.sidebar_width = 0.);
+    assert_eq!(width(cx), gpui::px(0.));
+    assert!(cx.debug_bounds("sidebar-edge").is_some());
 }
 
-/// In a narrow (<720 px) window the sidebar starts expanded, clicking the toggle button manually
-/// collapses it to the rail (preserving hover-peek when enabled), and clicking again re-expands it.
+/// In a narrow (<720 px) window the sidebar starts expanded, clicking the toggle button hides it
+/// to 0 px, and Ctrl+B restores it cleanly.
 #[gpui::test]
 fn toggle_button_and_hover_peek_work_in_a_narrow_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -190,37 +170,25 @@ fn toggle_button_and_hover_peek_work_in_a_narrow_window(cx: &mut TestAppContext)
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
     change(cx, |st| {
-        st.sidebar_peek = true;
         crate::layout::show_all_nav(st);
     });
 
     resize(cx, 540.);
     assert_eq!(width(cx), theme::sidebar_full_width(), "stays expanded");
     assert!(cx.debug_bounds("sidebar-rail").is_none());
-    assert!(!settings(cx).sidebar_collapsed);
 
-    // Click the sidebar toggle button to manually collapse.
+    // Click the sidebar toggle button to hide to 0 px.
     let toggle = cx.debug_bounds("sidebar-toggle").unwrap().center();
     cx.simulate_click(toggle, gpui::Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(width(cx), theme::rail_w());
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
-    assert!(settings(cx).sidebar_collapsed);
+    assert_eq!(width(cx), gpui::px(0.));
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert!((settings(cx).sidebar_width - 0.).abs() < 1e-3);
 
-    // Hovering at the left edge opens the peek overlay while manually collapsed.
-    let rail = cx.debug_bounds("sidebar-rail").unwrap().center();
-    let edge = gpui::point(gpui::px(2.), rail.y);
-    cx.simulate_mouse_move(edge, None, gpui::Modifiers::none());
-    cx.executor().advance_clock(Duration::from_millis(600));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sidebar-peek").is_some());
-
-    // Click the toggle button again to manually expand back to the full sidebar.
-    let toggle = cx.debug_bounds("sidebar-toggle").unwrap().center();
-    cx.simulate_click(toggle, gpui::Modifiers::none());
+    // Ctrl+B restores back to the full sidebar.
+    cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
     assert_eq!(width(cx), theme::sidebar_full_width());
-    assert!(cx.debug_bounds("sidebar-rail").is_none());
-    assert!(cx.debug_bounds("sidebar-peek").is_none());
-    assert!(!settings(cx).sidebar_collapsed);
+    assert!(theme::sidebar_full_width() > gpui::px(0.));
+    assert!(settings(cx).sidebar_width < 0.);
 }

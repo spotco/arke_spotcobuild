@@ -272,7 +272,7 @@ impl Render for PieceGhost {
             .ui_font();
         if let Some(name) = self.row.clone() {
             lifted
-                .w(theme::sidebar_full_width() - theme::s_16())
+                .w((theme::sidebar_full_width() - theme::s_16()).max(theme::h_ctl()))
                 .h(theme::h_row_side())
                 .px(theme::s_8())
                 .rounded(theme::r_8())
@@ -447,18 +447,19 @@ impl Arrangement {
         stops
     }
 
-    /// The stops that are drawn now: a page (Home) has no pane bar, and the collapsed sidebar
-    /// neither its top row's buttons nor the sections' headings. On one of those the keyboard
-    /// would be nowhere, with no ring and nothing read.
+    /// The stops that are drawn now: a page (Home) has no pane bar, and a `0 px` hidden sidebar
+    /// has no visible buttons or sections. On one of those the keyboard would be nowhere, with no
+    /// ring and nothing read.
     fn drawn_stops(&self, drawn: &Drawn) -> Vec<Stop> {
+        let sidebar_visible = theme::sidebar_full_width() > px(0.);
         let mut stops = self.stops();
         stops.retain(|stop| match stop {
             Stop::Piece(item) if self.window_pieces().any(|piece| piece == *item) => {
-                drawn.contains_key(&Mark::Item(*item))
+                sidebar_visible && drawn.contains_key(&Mark::Item(*item))
             }
             // On the editor's own bar, drawn over the pane's.
             Stop::Piece(_) => drawn.contains_key(&Mark::PaneBar),
-            Stop::Place(key) => drawn.contains_key(&Mark::Place(*key)),
+            Stop::Place(key) => sidebar_visible && drawn.contains_key(&Mark::Place(*key)),
             Stop::Scene(_) | Stop::Tabs(_) | Stop::Reset | Stop::Cancel | Stop::Done => true,
         });
         stops

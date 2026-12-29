@@ -144,14 +144,9 @@ fn a_drive_that_isnt_connected_is_listed_as_such(cx: &mut TestAppContext) {
     // From outside the window, as a drive's news comes: a window being updated is passed over.
     cx.cx.update(|cx| {
         crate::workspace::reload_places_everywhere(cx);
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = true, cx);
-        });
     });
     // Home, which is still shown, has the mark.
     wait_for_mark(cx, true);
-    let button: &'static str = format!("rail {unconnected}").leak();
-    assert!(cx.debug_bounds(button).is_some(), "the column of icons");
 }
 
 /// Expanding it in the sidebar connects it; it closes again when that fails, with its arrow, and

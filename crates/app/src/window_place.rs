@@ -31,37 +31,11 @@ pub(crate) fn main_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDis
     })
 }
 
-/// The smallest window, at 100%. Microsoft asks for a width of at most 500 so a window fits the
-/// snap layouts (#480).
-const MIN_WINDOW: (f32, f32) = (500., 480.);
+/// Degenerate size floor so restored bounds never have zero or negative dimensions.
+const DEGENERATE_MIN: gpui::Size<gpui::Pixels> = size(px(1.), px(1.));
 
-/// The smallest window at the interface's scale.
-fn min_size() -> gpui::Size<gpui::Pixels> {
-    size(
-        crate::theme::scaled_px(MIN_WINDOW.0),
-        crate::theme::scaled_px(MIN_WINDOW.1),
-    )
-}
-
-/// Gives `window` the smallest size of the interface's scale: it opened before the settings were
-/// read, or the scale was changed since.
-pub(crate) fn follow_scale(window: &mut Window, cx: &App) {
-    let display = window.display(cx).map(|d| d.id());
-    let min = min_window_size(display, cx);
-    window.set_min_size(min);
-}
-
-/// [`min_size`] for a window on the screen `display` (the main one with `None`): never more than
-/// the screen has, or its edges would be out of reach (#2497).
-pub(crate) fn min_window_size(
-    display: Option<gpui::DisplayId>,
-    cx: &App,
-) -> gpui::Size<gpui::Pixels> {
-    let screen = display
-        .and_then(|id| cx.find_display(id))
-        .or_else(|| main_display(cx));
-    screen.map_or_else(min_size, |d| min_size().min(&d.visible_bounds().size))
-}
+/// Unrestricted window sizing: scaling no longer imposes a minimum window size.
+pub(crate) const fn follow_scale(_window: &mut Window, _cx: &App) {}
 
 /// New window size: 75% of the usable screen (so large screens don't get a tiny window), clamped to
 /// 1180×760 .. 2200×1400.
@@ -86,16 +60,23 @@ fn default_size_on(screen: gpui::Size<gpui::Pixels>) -> gpui::Size<gpui::Pixels>
     )
 }
 
-/// The size a later window (not the first) opens at: the remembered window size, at most the
-/// screen's usable area and at least the window minimum (unless the screen is smaller). Where it
-/// goes is [`place_later`]'s to say, not the remembered position.
+/// The size a later window (not the first) opens at: the remembered window size, clamped only
+/// against degenerate `<= 0` dimensions and the screen's usable area (no minimum size restriction).
 fn remembered_size(
     place: settings::WindowPlace,
     usable: gpui::Size<gpui::Pixels>,
 ) -> gpui::Size<gpui::Pixels> {
-    size(px(place.width), px(place.height))
-        .max(&min_size())
-        .min(&usable)
+    let w = if place.width.is_finite() {
+        place.width
+    } else {
+        1.
+    };
+    let h = if place.height.is_finite() {
+        place.height
+    } else {
+        1.
+    };
+    size(px(w), px(h)).max(&DEGENERATE_MIN).min(&usable)
 }
 
 /// Where a window opened while another one exists goes, as File Explorer does it: on the screen of
@@ -283,13 +264,22 @@ fn place_on_screens(
     screens: &[(gpui::DisplayId, Bounds<gpui::Pixels>)],
     main: Option<Bounds<gpui::Pixels>>,
 ) -> Option<Restored> {
+    if !place.x.is_finite()
+        || !place.y.is_finite()
+        || !place.width.is_finite()
+        || !place.height.is_finite()
+    {
+        return None;
+    }
     let bounds = Bounds::new(
         gpui::point(px(place.x), px(place.y)),
-        size(px(place.width), px(place.height)).max(&min_size()),
+        size(px(place.width), px(place.height)).max(&DEGENERATE_MIN),
     );
+    let min_vis_w = px(240.).min((bounds.size.width * 0.5).max(px(1.)));
+    let min_vis_h = px(120.).min((bounds.size.height * 0.5).max(px(1.)));
     let shown = |screen: &Bounds<gpui::Pixels>| {
         let overlap = screen.intersect(&bounds);
-        (overlap.size.width >= px(240.) && overlap.size.height >= px(120.))
+        (overlap.size.width >= min_vis_w && overlap.size.height >= min_vis_h)
             .then(|| f32::from(overlap.size.width) * f32::from(overlap.size.height))
     };
     let screen = screens
@@ -430,7 +420,7 @@ mod tests {
             place_on_screens(place(2500., 100., false), &screens, Some(main)),
             None
         );
-        // Small saved sizes grow to the window's minimum.
+        // Small saved sizes are preserved without any artificial minimum size floor.
         let small = settings::WindowPlace {
             width: 100.,
             height: 100.,
@@ -438,7 +428,17 @@ mod tests {
         };
         assert_eq!(
             place_on_screens(small, &screens, Some(main)).map(|r| r.bounds),
-            Some(WindowBounds::Windowed(screen(10., 10., 500., 480.)))
+            Some(WindowBounds::Windowed(screen(10., 10., 100., 100.)))
+        );
+        // Degenerate non-positive dimensions still clamp to 1×1.
+        let degenerate = settings::WindowPlace {
+            width: 0.,
+            height: -5.,
+            ..place(10., 10., false)
+        };
+        assert_eq!(
+            place_on_screens(degenerate, &screens, Some(main)).map(|r| r.bounds),
+            Some(WindowBounds::Windowed(screen(10., 10., 1., 1.)))
         );
     }
 
@@ -606,8 +606,8 @@ mod tests {
         );
     }
 
-    /// Later windows open at the remembered size, never larger than the usable screen and never
-    /// below the window minimum.
+    /// Later windows open at the remembered size, clamped only against degenerate `<= 0`
+    /// dimensions and the usable screen (no artificial minimum window size).
     #[test]
     fn a_later_window_uses_the_remembered_size() {
         let usable = size(px(1920.), px(1040.));
@@ -623,17 +623,30 @@ mod tests {
         assert_eq!(remembered_size(huge, usable), usable);
         let tiny = settings::WindowPlace {
             width: 100.,
-            height: 100.,
+            height: 80.,
             ..place(0., 0., false)
         };
         assert_eq!(
             remembered_size(tiny.clone(), usable),
-            size(px(500.), px(480.))
+            size(px(100.), px(80.))
         );
-        // A screen smaller than the minimum wins over the minimum.
+        // Degenerate zero or negative dimensions clamp safely to 1×1.
+        let degenerate = settings::WindowPlace {
+            width: 0.,
+            height: -50.,
+            ..place(0., 0., false)
+        };
         assert_eq!(
-            remembered_size(tiny, size(px(440.), px(400.))),
-            size(px(440.), px(400.))
+            remembered_size(degenerate, usable),
+            size(px(1.), px(1.))
+        );
+        // Tiny saved windows on-screen still restore cleanly without being rejected as off-screen.
+        let screens = [(gpui::DisplayId::new(1), screen(0., 0., 1920., 1080.))];
+        let restored = place_on_screens(tiny, &screens, Some(screens[0].1))
+            .expect("tiny window on screen restores cleanly");
+        assert_eq!(
+            restored.bounds,
+            WindowBounds::Windowed(screen(0., 0., 100., 80.))
         );
     }
 }

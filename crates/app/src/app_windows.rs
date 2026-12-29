@@ -579,7 +579,7 @@ fn open_workspace_window(
             focus: start.focus,
             app_id: window_app_id(),
             display_id: start.display,
-            window_min_size: Some(crate::window_place::min_window_size(start.display, cx)),
+            window_min_size: None,
             // Windows 11: Mica shows through the frame (sidebar, top bar); the list is a layer on
             // top.
             window_background: if theme::mica() {

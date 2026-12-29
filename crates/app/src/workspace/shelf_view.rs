@@ -209,20 +209,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Shelf's button in the collapsed sidebar: its items need the full one's width, which
-    /// opens over the content with them.
-    pub(super) fn show_shelf_over(&mut self, cx: &mut Context<Self>) {
-        if !self.sidebar.read(cx).shelf_open {
-            self.toggle_shelf(cx);
-        }
-        self.sidebar.update(cx, |s, _| {
-            s.peek.open_now();
-        });
-        cx.notify();
-    }
-
-    /// Opens the menu of the shelf's row, or of its button in the collapsed sidebar (#2018), at
-    /// `position`: its own actions, then Hide and the sections to show again (#323).
+    /// Opens the menu of the shelf's row (#2018), at `position`: its own actions, then Hide and
+    /// the sections to show again (#323).
     pub(super) fn open_shelf_menu(
         &mut self,
         position: gpui::Point<gpui::Pixels>,

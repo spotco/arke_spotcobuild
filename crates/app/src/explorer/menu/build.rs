@@ -318,7 +318,7 @@ impl Explorer {
 
         // Refresh, Layout customization & Sidebar toggle.
         let (_, _, can_refresh) = self.nav_state();
-        let sidebar_label = if crate::theme::sidebar_collapsed() {
+        let sidebar_label = if crate::theme::sidebar_full_width() <= gpui::px(0.) {
             t!("sidebar.expand")
         } else {
             t!("sidebar.collapse")

@@ -657,32 +657,18 @@ fn the_shelf_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(notice(cx), Some(t!("shelf.nothing_held").into_owned()));
 
     cx.simulate_keystrokes("ctrl-a ctrl-shift-a");
-    for collapsed in [false, true] {
-        cx.update(|_, cx| {
-            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-                s.update(move |st| st.sidebar_collapsed = collapsed, cx);
-            });
-        });
-        cx.run_until_parked();
-        cx.dispatch_action(ShowShelf);
-        let item = focused(cx).expect("an item");
-        assert!(item.starts_with("a.txt"), "{item}");
-        // Enter opens it, and Escape gives the keyboard back to the list.
-        shell.opened.lock().clear();
-        cx.simulate_keystrokes("down enter");
-        wait_shell_in(cx, "opened", || !shell.opened.lock().is_empty());
-        assert_eq!(*shell.opened.lock(), [PathBuf::from(r"C:\one\b.txt")]);
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(
-            cx.debug_bounds("shelf-row").is_none(),
-            collapsed,
-            "the sidebar opened for the keyboard goes with it"
-        );
-    }
+    cx.run_until_parked();
+    cx.dispatch_action(ShowShelf);
+    let item = focused(cx).expect("an item");
+    assert!(item.starts_with("a.txt"), "{item}");
+    // Enter opens it, and Escape gives the keyboard back to the list.
+    shell.opened.lock().clear();
+    cx.simulate_keystrokes("down enter");
+    wait_shell_in(cx, "opened", || !shell.opened.lock().is_empty());
+    assert_eq!(*shell.opened.lock(), [PathBuf::from(r"C:\one\b.txt")]);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shelf-row").is_some());
 
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(r"C:\dest"), NavKind::New, cx);

@@ -1170,13 +1170,6 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(compact_chrome)),
     // Sidebar and Home.
     Row::new(
-        (P::SidebarHome, G::Sidebar, 10),
-        "sidebar-peek",
-        "settings.sidebar_peek",
-        tabs_sidebar::sidebar_peek,
-    )
-    .holds(on_off!(sidebar_peek)),
-    Row::new(
         (P::SidebarHome, G::Sidebar, 20),
         "sidebar-follow",
         "settings.sidebar_follow",

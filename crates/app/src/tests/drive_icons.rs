@@ -75,10 +75,10 @@ fn drives_are_drawn_as_what_they_are(cx: &mut TestAppContext) {
     };
     // Nothing asks for a redraw here: the views follow what is found by themselves.
     wait_for_icons(cx, "the sidebar");
-    // Home alone, without the sidebar's icons.
+    // Home alone, with the sidebar hidden to 0 px.
     ws.update(cx, |_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = true, cx);
+            s.update(|st| st.sidebar_width = 0., cx);
         });
     });
     open_home(cx, false);

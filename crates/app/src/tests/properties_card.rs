@@ -700,7 +700,7 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
         ),
         (100., 80., 800.)
     );
-    // A width from the old, narrow window would give a single column: the new default is used.
+    // Narrow saved widths are preserved without imposing a minimum width floor.
     cx.update(|_, cx| {
         SettingsStore::global(cx).read(cx).state.change(|s| {
             s.properties_window = Some(PropertiesPlace {
@@ -714,7 +714,7 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
         });
     });
     let bounds = cx.update(|_, cx| crate::properties::start_bounds(None, cx));
-    assert_eq!(f32::from(bounds.size.width), 760.);
+    assert_eq!(f32::from(bounds.size.width), 500.);
     assert_eq!(f32::from(bounds.size.height), 520.);
     // A place that is on no screen any more is not used.
     cx.update(|_, cx| {

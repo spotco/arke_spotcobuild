@@ -23,8 +23,7 @@ use crate::theme;
 /// height of the screen (only what does not fit on the screen scrolls).
 const WIDTH: f32 = 760.;
 const START_HEIGHT: f32 = 520.;
-/// The window is never smaller than this, and keeps this much of the screen free.
-const MIN_WIDTH: f32 = 620.;
+/// Floor used only when auto-fitting height to content (not a user resize minimum).
 const MIN_HEIGHT: f32 = 440.;
 const SCREEN_MARGIN: f32 = 72.;
 /// How long after the window resized itself a size change is still its own.
@@ -66,7 +65,7 @@ pub(crate) fn open(
             window_decorations: Some(crate::chrome::DECORATIONS),
             focus: true,
             app_id: crate::app_windows::window_app_id(),
-            window_min_size: Some(size(px(sc(MIN_WIDTH)), px(sc(MIN_HEIGHT)))),
+            window_min_size: None,
             window_background: if theme::mica() {
                 gpui::WindowBackgroundAppearance::MicaBackdrop
             } else {
@@ -111,12 +110,11 @@ pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui
     let height = saved
         .as_ref()
         .and_then(|p| p.height)
+        .filter(|h| h.is_finite() && *h > 0.)
         .unwrap_or_else(|| sc(START_HEIGHT));
-    // A width saved by the old, narrow window would only give a single column: start afresh.
-    let narrow = saved.as_ref().is_some_and(|p| p.width < sc(MIN_WIDTH));
     let width = saved
         .as_ref()
-        .filter(|p| !narrow && p.width >= sc(MIN_WIDTH))
+        .filter(|p| p.width.is_finite() && p.width > 0.)
         .map_or_else(|| sc(WIDTH), |p| p.width.min(sc(1200.)));
     let fresh = size(px(width), px(height));
     // Only the monitor `open` passes to gpui. Each monitor has its own logical pixels, so the
@@ -130,8 +128,7 @@ pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui
     let saved = saved.map(|p| Saved {
         origin: gpui::point(px(p.x), px(p.y)),
         size: fresh,
-        // The fresh width is already at this window's scale.
-        scale: if narrow { None } else { p.scale },
+        scale: p.scale,
     });
     place_window(source, &displays, fresh, saved)
         .unwrap_or_else(|| Bounds::centered(None, fresh, cx))

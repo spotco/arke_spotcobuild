@@ -525,9 +525,9 @@ fn the_card_is_in_the_window(cx: &mut TestAppContext) {
     refresh(cx);
     card(cx);
     cx.simulate_resize(size(px(1300.), px(800.)));
-    change(cx, |st| st.sidebar_collapsed = true);
+    change(cx, |st| st.sidebar_width = 0.);
     let column = bounds(cx, "sidebar-column").right();
-    assert!(card(cx).left() > px(0.) && column < px(100.));
+    assert!(card(cx).left() >= px(0.) && column == px(0.));
 }
 
 /// With more icons than there is room for, a window that opens on tabs in no workspace shows the
@@ -736,35 +736,6 @@ fn the_workspace_shown_reads_as_pressed(cx: &mut TestAppContext) {
         assert_eq!(state(shown).as_deref(), Some("True"), "{shown}");
         assert_eq!(state(other).as_deref(), Some("False"), "{other}");
     }
-}
-
-/// Collapsed to icons, the same buttons are one above the other at the sidebar's foot, under the
-/// places.
-#[gpui::test]
-fn the_collapsed_sidebar_stacks_the_row(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx, TabLayout::Vertical);
-    save_as(cx, "Work");
-    open(&ws, cx, r"C:\x");
-    save_as(cx, "Home");
-    cx.dispatch_action(crate::workspace::ToggleSidebar);
-    refresh(cx);
-    let names = [
-        "Work".to_owned(),
-        "Home".to_owned(),
-        t!("shelf.title").into_owned(),
-        t!("recycle.title").into_owned(),
-    ];
-    let rows: Vec<Bounds<Pixels>> = names
-        .iter()
-        .map(|name| bounds(cx, &format!("rail {name}")))
-        .collect();
-    for pair in rows.windows(2) {
-        assert_eq!(pair[0].left(), pair[1].left(), "one column");
-        assert!(pair[0].bottom() <= pair[1].top(), "in the row's order");
-    }
-    click(cx, "rail Work");
-    let shown = ws.update(cx, |ws, cx| ws.shown_workspace_name(cx));
-    assert_eq!(shown.as_deref(), Some("Work"));
 }
 
 /// The Shelf opens over the row and the list above gives way: the row stays, and so does the list

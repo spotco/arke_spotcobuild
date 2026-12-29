@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! The sidebar's dividers: its right edge, dragged to resize it, to collapse it to its column of
-//! icons and open it again (#772), or double-clicked back to the default width, and the places'
-//! height the line above the tabs was dragged to.
+//! The sidebar's dividers: its right edge, dragged smoothly to any width (including down to
+//! `0 px` with no minimum clamp or snap-to-rail) or double-clicked back to the default width,
+//! and the places' height the line above the tabs was dragged to.
 
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, Pixels, Window, div, prelude::*, px};
 
@@ -14,8 +14,9 @@ use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
 
 impl Workspace {
-    /// Saves the sidebar width the drag ended on (if one was under way).
-    pub(crate) fn finish_sidebar_drag(&mut self, cx: &mut Context<Self>) {
+    /// Saves the sidebar width the drag ended on (if one was under way). If dragged down to
+    /// `0 px` while the sidebar holds keyboard focus, returns focus to the active pane.
+    pub(crate) fn finish_sidebar_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.dividers.sidebar) {
             log::debug!(target: "arke::splitter", "sidebar-edge: no drag under way");
             return;
@@ -23,6 +24,11 @@ impl Workspace {
         let width = theme::sidebar_base();
         log::debug!(target: "arke::splitter", "sidebar-edge: drag ended, width {width} saved");
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_width = width, cx));
+        if theme::sidebar_full_width() <= px(0.)
+            && self.sidebar.read(cx).focus.contains_focused(window, cx)
+        {
+            self.focus_active(window, cx);
+        }
         cx.notify();
     }
 
@@ -43,31 +49,27 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Double-click on the sidebar edge: back to the default width.
+    /// Double-click on the sidebar edge: back to the default width (`248 px`).
     pub(crate) fn reset_sidebar_width(cx: &mut Context<Self>) {
-        theme::set_sidebar_base(0.);
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_width = 0., cx));
+        theme::set_sidebar_base(-1.);
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_width = -1., cx));
         cx.notify();
     }
 
-    /// Drag handle on the sidebar's right edge: the full sidebar's, or the column of icons' it
-    /// collapses to (#772), which is dragged open; not while the full sidebar is open over the
-    /// column.
+    /// Drag handle on the sidebar's right edge. Stays reachable on the window's left edge even
+    /// when the sidebar is dragged all the way down to `0 px`.
     pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let collapsed = theme::sidebar_collapsed();
-        if collapsed && !self.dividers.sidebar && self.sidebar.read(cx).peek.covers() {
-            return None;
-        }
-        let at = if collapsed {
-            theme::rail_w()
+        let at = theme::sidebar_full_width();
+        let max_left = if self.last_viewport_width > px(0.) {
+            (self.last_viewport_width - px(8.)).max(px(0.))
         } else {
-            theme::sidebar_full_width()
+            at
         };
         let hit = div()
             .absolute()
             .top_0()
             .bottom_0()
-            .left(at - px(4.))
+            .left((at - px(4.)).clamp(px(0.), max_left))
             .w(px(8.));
         let line = div().h_full().w(px(2.)).mx_auto();
         Some(
@@ -85,41 +87,21 @@ impl Workspace {
                 .on_drag(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                     this.drag_sidebar_edge(e.position.x, window, cx);
                 }))
-                .on_end(cx.listener(|this, _: &DragEnd, _, cx| this.finish_sidebar_drag(cx)))
+                .on_end(cx.listener(|this, _: &DragEnd, window, cx| {
+                    this.finish_sidebar_drag(window, cx);
+                }))
                 .render(hit, line)
                 .into_any_element(),
         )
     }
 
-    /// The sidebar's edge dragged to `x`: the sidebar takes that width, within its limits. Past
-    /// halfway down to the column of icons it collapses to the column, keeping the width it had
-    /// when the drag began; the column's edge dragged past the same point expands it again, as
-    /// wide as the pointer is (#772). The settings page's categories turn to icons the same way,
-    /// with the window's width.
-    fn drag_sidebar_edge(&mut self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let base = f32::from(x) * 100. / theme::scale_pct() as f32;
-        let collapse = base < theme::SIDEBAR_COLLAPSE_BELOW;
-        if collapse != theme::sidebar_collapsed() {
-            log::debug!(
-                target: "arke::splitter",
-                "sidebar-edge: {} at {base}",
-                if collapse { "collapses" } else { "expands" }
-            );
-            if collapse {
-                theme::set_sidebar_base(self.dividers.sidebar_from);
-            }
-            self.collapse_sidebar(collapse, false, window, cx);
-            if !collapse {
-                // The setting just changed applies the saved width again: give it the pointer's,
-                // which the drag's end saves anyway.
-                theme::set_sidebar_base(base);
-                let width = theme::sidebar_base();
-                SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(|st| st.sidebar_width = width, cx);
-                });
-            }
-        }
-        if !collapse && theme::set_sidebar_base(base) {
+    /// The sidebar's edge dragged to `x`: smoothly tracks the pointer to any width down to `0 px`
+    /// without clamping to a minimum width or snapping to a collapsed rail.
+    fn drag_sidebar_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let scale = theme::scale_pct() as f32 / 100.;
+        let max_base = (f32::from(window.viewport_size().width) - 8.).max(0.) / scale;
+        let base = (f32::from(x) / scale).clamp(0., max_base);
+        if theme::set_sidebar_base(base) {
             cx.notify();
         }
     }

@@ -341,10 +341,10 @@ impl SidebarKeys {
 }
 
 impl Workspace {
-    /// Whether the sidebar can take the keyboard (shown, not collapsed to its icons).
+    /// Whether the sidebar can take the keyboard (shown with positive width).
     pub(super) fn sidebar_takes_keys() -> bool {
-        // Not while it is collapsed, nor while it has nothing to show and isn't drawn.
-        !crate::theme::sidebar_gone() && !Self::sidebar_is_rail()
+        // Not while hidden (`0 px`) or while it has nothing to show and isn't drawn.
+        !crate::theme::sidebar_gone() && crate::theme::sidebar_full_width() > gpui::px(0.)
     }
 
     /// The part of the window the keyboard is in.

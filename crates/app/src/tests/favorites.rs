@@ -1637,14 +1637,6 @@ fn a_favorite_with_its_folder_gone_can_be_removed_everywhere(cx: &mut TestAppCon
     open_home(cx, false);
     refresh(cx);
     assert!(has_remove(cx, "home-favorite gone1"), "a card on Home");
-
-    change(cx, |st| st.sidebar_collapsed = true);
-    refresh(cx);
-    assert!(
-        has_remove(cx, "rail gone1"),
-        "a button of the collapsed sidebar"
-    );
-    assert!(has_remove(cx, "rail gone2"), "a list button of it");
 }
 
 /// On Home, a favorite's menu has the items of "More options" in it as well when Settings ›
@@ -1835,52 +1827,6 @@ fn a_favorite_can_have_an_icon_of_its_own(cx: &mut TestAppContext) {
     side_menus::right_click(cx, "tile-slot-0");
     side_menus::pick(cx, &reset_icon);
     assert_eq!(current(cx).favorite_icon(&p("a")), None);
-}
-
-/// #1400: the collapsed sidebar draws a pinned Downloads, Documents, Pictures, Music or Videos
-/// with the icon the list gives it, not a plain folder; any other pinned folder keeps the folder.
-#[gpui::test]
-fn the_collapsed_sidebar_keeps_the_icons_of_pinned_known_folders(cx: &mut TestAppContext) {
-    let known = [
-        ("Downloads", KnownFolder::Downloads, "KfDownload"),
-        ("Documents", KnownFolder::Documents, "KfDocuments"),
-        ("Pictures", KnownFolder::Pictures, "KfPictures"),
-        ("Music", KnownFolder::Music, "KfMusic"),
-        ("Videos", KnownFolder::Videos, "KfVideos"),
-    ];
-    let home = PathBuf::from(r"C:\Users\me");
-    let fs = FakeFs::new();
-    fs.insert_dir(r"C:\w", vec![dir("plain")]);
-    fs.insert_dir(p("plain"), Vec::new());
-    fs.insert_dir(&home, known.iter().map(|(name, ..)| dir(name)).collect());
-    let shell = Arc::new(FakeShell::default());
-    for (name, kind, _) in known {
-        fs.insert_dir(home.join(name), Vec::new());
-        shell.extra_places.lock().push(Place {
-            label: name.into(),
-            path: home.join(name),
-            kind: PlaceKind::Folder(kind),
-        });
-    }
-    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\w"));
-    wait_until(cx, &view, "places", |v| v.places.len() > 5);
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    let mut pinned: Vec<PathBuf> = known.iter().map(|(name, ..)| home.join(name)).collect();
-    pinned.push(p("plain"));
-    change(cx, |st| {
-        st.pinned = pinned;
-        st.sidebar_collapsed = true;
-    });
-    refresh(cx);
-    for (name, _, icon) in known {
-        assert!(
-            drawn(cx, &format!("rail-pin-icon {name} Some({icon})")),
-            "{name} keeps its icon"
-        );
-    }
-    assert!(drawn(cx, "rail-pin-icon plain Some(Folder)"));
 }
 
 /// #807: a space typed in a favorite's rename box is part of the name; it doesn't open the row,

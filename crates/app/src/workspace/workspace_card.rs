@@ -803,7 +803,7 @@ impl Workspace {
         let back = self.saved.card_return.take();
         if card.read(cx).has_keys(window, cx) || window.focused(cx).is_none() {
             let sidebar = self.sidebar.read(cx).focus.clone();
-            let shown = !theme::sidebar_collapsed() && !theme::sidebar_gone();
+            let shown = theme::sidebar_full_width() > gpui::px(0.) && !theme::sidebar_gone();
             if shown && back.is_some_and(|back| back == sidebar) {
                 window.focus(&sidebar, cx);
             } else {

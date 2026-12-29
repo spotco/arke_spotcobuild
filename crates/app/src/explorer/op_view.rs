@@ -164,8 +164,6 @@ pub(crate) enum OpButtonStyle {
     /// Full-width row immediately below the Arke top row in the expanded sidebar (`peek`: drawn
     /// inside the collapsed-sidebar hover peek overlay, using a distinct element ID).
     SidebarRow { peek: bool },
-    /// Square icon button immediately below the Arke icon in the collapsed sidebar rail.
-    Rail,
 }
 
 impl Explorer {
@@ -327,7 +325,6 @@ impl Explorer {
         let top = match style {
             OpButtonStyle::TitleBar => (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4(),
             OpButtonStyle::SidebarRow { .. } => theme::h_bar() + theme::h_row_side() + theme::s_8(),
-            OpButtonStyle::Rail => px(crate::workspace::RAIL_BUTTON) + theme::s_12(),
         };
         let width = panel_w(viewport.width);
         let max_h = panel_max_h()
@@ -415,13 +412,6 @@ impl Explorer {
                     .absolute()
                     .top(theme::h_row_side() + theme::s_4())
                     .left(theme::s_12()),
-            ),
-            OpButtonStyle::Rail => (
-                gpui::Anchor::TopLeft,
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(crate::workspace::RAIL_BUTTON) + theme::s_8()),
             ),
         };
         let flyout = deferred(
@@ -620,14 +610,6 @@ fn button(
                     .filter(|_| !open)
                     .map(|failed| unseen_dot(failed, peek)),
             ),
-        OpButtonStyle::Rail => base
-            .size(px(crate::workspace::RAIL_BUTTON))
-            .justify_center()
-            .when(open, |d| d.bg(theme::wash_strong()))
-            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
-            .child(glyph)
-            .children(unseen.filter(|_| !open).map(corner_dot))
-            .when(!open, |d| d.tooltip(crate::workspace::tooltip(tip))),
         OpButtonStyle::TitleBar => base
             .h(theme::h_ctl())
             .min_w(theme::h_ctl())

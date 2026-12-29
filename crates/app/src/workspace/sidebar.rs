@@ -60,9 +60,9 @@ mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::{favorite_label, home_favorites, recycle_menu};
-pub(super) use foot::{Place as DrawnAt, Shape, noting};
-pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
+pub(super) use favorites::{home_favorites, recycle_menu};
+pub(super) use foot::{Place as DrawnAt, noting};
+pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
@@ -230,8 +230,6 @@ pub(super) enum SidebarAction {
     EmptyRecycleBin,
     /// "Restore all" from the same menu, asked first the same way.
     RestoreAllRecycled,
-    /// The collapsed sidebar opens over the content on hover (#122).
-    SetSidebarPeek(bool),
     /// "Expand to open folder" in the menu of the sidebar's empty space, checked while the tree
     /// follows the current folder (`true`): picked, it is turned off or on (#416).
     ToggleFollow(bool),
@@ -592,12 +590,6 @@ pub(crate) struct Sidebar {
     pub(super) tab_turn: std::cell::Cell<(u64, bool)>,
     /// What the wheel has moved over the stack short of a whole card (smooth scrolling).
     pub(super) tab_wheel: std::cell::Cell<gpui::Pixels>,
-    /// The column of icons' workspaces.
-    pub(super) rail_foot_scroll: gpui::ScrollHandle,
-    pub(super) rail_places_scroll: gpui::ScrollHandle,
-    pub(super) rail_tabs_scroll: gpui::ScrollHandle,
-    /// The column of icons' buttons for the sections arranged below the tabs.
-    pub(super) rail_below_scroll: gpui::ScrollHandle,
     /// The mapped drive or network place being renamed in place.
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite, or the group of them, being renamed in place (#259, #1272).
@@ -719,10 +711,6 @@ impl Sidebar {
             tab_peek: std::cell::Cell::new(None),
             tab_turn: std::cell::Cell::new((0, true)),
             tab_wheel: std::cell::Cell::new(gpui::px(0.)),
-            rail_foot_scroll: ScrollHandle::new(),
-            rail_places_scroll: ScrollHandle::new(),
-            rail_tabs_scroll: ScrollHandle::new(),
-            rail_below_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
             tab_rename: None,
@@ -942,19 +930,14 @@ impl Sidebar {
         sliding
     }
 
-    /// Whether the full sidebar is open over the collapsed one.
-    pub(crate) const fn peek_open(&self) -> bool {
-        self.peek.is_open()
+    /// Whether the sidebar's focus handle is currently focused.
+    pub(crate) fn keys_focused_for_test(&self) -> bool {
+        self.keys.focused.get()
     }
 
     /// Sets the cue of the section heading last clicked playing or not.
     pub(crate) fn set_section_cue_playing(&mut self, playing: bool) {
         self.section_cue.1.set_playing_for_test(playing);
-    }
-
-    /// Changes each time expanding the sidebar plays its slide.
-    pub(crate) const fn expand_serial(&self) -> u64 {
-        self.expand_cue.serial()
     }
 
     /// Where the active tab's highlight is travelling from, while it travels (#605).
@@ -1470,19 +1453,13 @@ impl Render for Sidebar {
             self.sections_flip_on.set(editing);
         }
         self.sections_flip.frame();
-        let collapsed = theme::sidebar_collapsed();
-        // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
-        // sidebar slides, so the panes are laid out once, at their new size.
         let column = div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
-            .when(collapsed, |d| d.child(self.render_rail(window, cx)))
-            .children(self.render_peek(window, cx))
-            .when(!collapsed, |d| {
-                d.child(self.render_full_sidebar(window, cx))
-            });
+            .overflow_hidden()
+            .child(self.render_full_sidebar(window, cx));
         // A transition drawn in the sidebar (rows dropping in, a tab just opened to scroll to) is
         // still playing.
         if self.frame_wanted.take() {

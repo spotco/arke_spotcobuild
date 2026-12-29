@@ -404,17 +404,23 @@ line_box!(h_header, 30.);
 
 // Sidebar width, including the left margin.
 pub(crate) const SIDEBAR_W_BASE: f32 = 248.;
-pub(crate) const SIDEBAR_MIN: f32 = 180.;
-pub(crate) const SIDEBAR_MAX: f32 = 420.;
+/// Sentinel stored in [`SIDEBAR_BASE`] when the user hasn't dragged a custom width (uses
+/// [`SIDEBAR_W_BASE`]), distinct from `0.0_f32.to_bits()` which represents an explicit `0 px`
+/// dragged sidebar width.
+const SIDEBAR_DEFAULT_BITS: u32 = u32::MAX;
 
-static SIDEBAR_BASE: AtomicU32 = AtomicU32::new(0);
+static SIDEBAR_BASE: AtomicU32 = AtomicU32::new(SIDEBAR_DEFAULT_BITS);
 
-/// Sets the dragged sidebar width (at 100%); 0 is the default. Returns whether it changed.
+/// Sets the dragged sidebar width (at 100%); negative or non-finite values reset to the default
+/// (`248 px`), while any non-negative value (including `0 px`) is applied smoothly with no
+/// minimum width clamp. Returns whether it changed.
 pub fn set_sidebar_base(base: f32) -> bool {
-    let bits = if base <= 0. {
-        0
+    let bits = if !base.is_finite() || base < 0. {
+        SIDEBAR_DEFAULT_BITS
+    } else if base == 0. {
+        0.0_f32.to_bits()
     } else {
-        base.clamp(SIDEBAR_MIN, SIDEBAR_MAX).to_bits()
+        base.to_bits()
     };
     if SIDEBAR_BASE.swap(bits, Ordering::Relaxed) == bits {
         return false;
@@ -423,29 +429,27 @@ pub fn set_sidebar_base(base: f32) -> bool {
     true
 }
 
-/// The dragged sidebar width at 100% (0 when it is the default).
+/// The dragged sidebar width at 100% (`-1.0` when using the default width).
 pub fn sidebar_base() -> f32 {
-    f32::from_bits(SIDEBAR_BASE.load(Ordering::Relaxed))
+    let bits = SIDEBAR_BASE.load(Ordering::Relaxed);
+    if bits == SIDEBAR_DEFAULT_BITS {
+        -1.
+    } else {
+        f32::from_bits(bits)
+    }
 }
 
 /// Full sidebar width, including the left margin.
 pub fn sidebar_full_width() -> Pixels {
     let bits = SIDEBAR_BASE.load(Ordering::Relaxed);
-    scaled_px(if bits == 0 {
+    scaled_px(if bits == SIDEBAR_DEFAULT_BITS {
         SIDEBAR_W_BASE
     } else {
         f32::from_bits(bits)
     })
 }
-// Width of the collapsed sidebar: a column of icons (#91), whose buttons are as wide as a row is
-// high.
+// Legacy rail width kept only for backwards-compatible layout helpers.
 line_box!(rail_w, 52.);
-
-/// Where (at 100%) a drag of the sidebar's edge collapses it to its column of icons, and a drag
-/// of the column's edge expands it again (#772): halfway between the column ([`rail_w`], 52) and
-/// the narrowest sidebar, so neither is reached by a small slip, as Files' sidebar snaps to its
-/// compact pane.
-pub const SIDEBAR_COLLAPSE_BELOW: f32 = f32::midpoint(52., SIDEBAR_MIN);
 
 // --- Gaps around the paper (#429) ---
 
@@ -550,20 +554,14 @@ pub fn h_photo_timeline() -> Pixels {
     height_for_text(for_room(34., 40., 44.), 1., 14.)
 }
 
-static SIDEBAR_COLLAPSED: AtomicBool = AtomicBool::new(false);
-
-/// Collapses or expands the sidebar. Returns whether it changed; windows must repaint if so.
-pub fn set_sidebar_collapsed(collapsed: bool) -> bool {
-    let changed = SIDEBAR_COLLAPSED.swap(collapsed, Ordering::Relaxed) != collapsed;
-    if changed {
-        LOOK.fetch_add(1, Ordering::Relaxed);
-    }
-    changed
+/// Collapsed rail mode is retired; sidebar resizing smoothly covers all widths down to `0 px`.
+pub const fn set_sidebar_collapsed(_collapsed: bool) -> bool {
+    false
 }
 
-/// Whether the sidebar is collapsed to its rail by the user.
-pub fn sidebar_collapsed() -> bool {
-    SIDEBAR_COLLAPSED.load(Ordering::Relaxed)
+/// Collapsed rail mode is retired; always `false`.
+pub const fn sidebar_collapsed() -> bool {
+    false
 }
 
 static SIDEBAR_GONE: AtomicBool = AtomicBool::new(false);
@@ -583,13 +581,10 @@ pub fn sidebar_gone() -> bool {
     SIDEBAR_GONE.load(Ordering::Relaxed)
 }
 
-/// The sidebar's width now: full, the column of icons, or when it has nothing to show the
-/// [`paper_gap`] the window leaves before the paper there instead, as on the right.
+/// The sidebar's width now: dragged/default width, or [`paper_gap`] when every section is hidden.
 pub fn sidebar_width() -> Pixels {
     if sidebar_gone() {
         paper_gap()
-    } else if sidebar_collapsed() {
-        rail_w()
     } else {
         sidebar_full_width()
     }

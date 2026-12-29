@@ -2494,16 +2494,15 @@ fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
-    assert!(settings(cx).sidebar_collapsed);
-    assert_eq!(crate::theme::sidebar_width(), crate::theme::rail_w());
+    assert_eq!(crate::theme::sidebar_width(), gpui::px(0.));
     assert!(
-        cx.debug_bounds("sidebar-rail").is_some(),
-        "the column of icons shows"
+        cx.debug_bounds("sidebar-rail").is_none(),
+        "collapsed rail mode is retired"
     );
 
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
-    assert!(!settings(cx).sidebar_collapsed);
+    assert!(crate::theme::sidebar_width() > gpui::px(0.));
     assert_eq!(
         crate::theme::sidebar_width(),
         crate::theme::sidebar_full_width()
@@ -2511,10 +2510,8 @@ fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-rail").is_none());
 }
 
-/// Ctrl+B gives the sidebar's column its new width at once, so the panes are laid out once, at
-/// their new size, and nothing waits on the motion. Collapsing, the full sidebar goes at once,
-/// leaving no ghost over the column and the content (#1046); expanding, it slides out from the
-/// column, already drawn where it takes clicks.
+/// Ctrl+B gives the sidebar's column its new width at once (`0 px` when hidden, restored width
+/// when shown), leaving no ghost over the content.
 #[gpui::test]
 fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     crate::motion::force_for_test(true);
@@ -2524,34 +2521,29 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:"));
     let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-column").unwrap().size.width;
-    let expanded =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).expand_serial());
 
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
-    assert!(settings(cx).sidebar_collapsed);
-    assert_eq!(width(cx), crate::theme::rail_w(), "the new width at once");
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
+    assert_eq!(width(cx), gpui::px(0.), "the new width at once");
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
     assert!(
         cx.debug_bounds("sidebar-leaving").is_none(),
         "gone at once, no ghost over the content"
     );
 
-    let before = expanded(cx);
     cx.simulate_keystrokes("ctrl-b");
     cx.run_until_parked();
-    assert!(!settings(cx).sidebar_collapsed);
     assert_eq!(
         width(cx),
         crate::theme::sidebar_full_width(),
         "the new width at once"
     );
+    assert!(width(cx) > gpui::px(0.));
     assert!(cx.debug_bounds("sidebar-rail").is_none());
     assert!(
         cx.debug_bounds("sidebar-edge").is_some(),
         "resizable right away"
     );
-    assert_ne!(expanded(cx), before, "expanding slides it out");
     crate::motion::force_for_test(false);
 }
 
@@ -2560,242 +2552,6 @@ fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Setti
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
     });
     cx.run_until_parked();
-}
-
-/// #122: collapsed, the column also has the pinned folders, the Recycle Bin, the Shelf and the
-/// drives (as their letters).
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_many(r"C:\a", 1);
-    fs.insert_many(r"C:\work", 1);
-    let shell = Arc::new(FakeShell::default());
-    shell.extra_places.lock().push(crate::shell::Place {
-        label: "Local Disk (C:)".into(),
-        path: p(r"C:\"),
-        kind: crate::shell::PlaceKind::Drive {
-            remote: false,
-            space: None,
-        },
-    });
-    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\a"));
-    change(cx, |st| {
-        st.pinned = vec![p(r"C:\work")];
-        st.recycle_pinned = true;
-        st.sidebar_collapsed = true;
-    });
-    // debug_bounds takes static names.
-    let wanted: Vec<&'static str> = [
-        "rail work".to_owned(),
-        format!("rail {}", t!("recycle.title")),
-        format!("rail {}", t!("shelf.title")),
-        "rail Local Disk (C:)".to_owned(),
-    ]
-    .into_iter()
-    .map(|s| &*Box::leak(s.into_boxed_str()))
-    .collect();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while wanted.iter().any(|s| cx.debug_bounds(s).is_none()) {
-        assert!(Instant::now() < deadline, "missing in the rail");
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // The pinned folder opens here.
-    let at = cx.debug_bounds("rail work").unwrap().center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    wait_until(cx, &view, "work", loaded(r"C:\work"));
-
-    // #323: the hidden sections leave the column too. Home takes its button, Favorites the
-    // tiles and the pinned folders (#463), This PC the drives; the Shelf and the Recycle Bin,
-    // sections of their own (#1026), stay.
-    let [_, bin, kept_shelf, letter] = wanted[..] else {
-        unreachable!()
-    };
-    let home: &'static str = Box::leak(format!("rail {}", t!("home.title")).into_boxed_str());
-    change(cx, |st| {
-        st.favorites = Some(vec![p(r"C:\a")]);
-        st.pinned = vec![p(r"C:\kept")];
-    });
-    let pin = "rail kept";
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    let tile = "rail a";
-    assert!(cx.debug_bounds(home).is_some(), "home in the rail");
-    assert!(cx.debug_bounds(tile).is_some(), "the tile in the rail");
-    change(cx, |st| {
-        use crate::settings::SidebarSection as S;
-        st.hidden_sections = vec![S::Home, S::Favorites, S::ThisPc];
-    });
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    for gone in [home, tile, pin, letter] {
-        assert!(cx.debug_bounds(gone).is_none(), "{gone} is hidden");
-    }
-    assert!(cx.debug_bounds(kept_shelf).is_some(), "the Shelf stays");
-    assert!(cx.debug_bounds(bin).is_some(), "the Recycle Bin stays");
-
-    change(cx, |st| {
-        st.hidden_sections = vec![crate::settings::SidebarSection::Home];
-    });
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds(home).is_none());
-    for shown in [tile, pin, bin, letter, kept_shelf] {
-        assert!(cx.debug_bounds(shown).is_some(), "{shown} is back");
-    }
-}
-
-/// #122: resting the pointer at the window's left edge, beside the collapsed column's buttons,
-/// opens the full sidebar over the content; it closes once the pointer moves past it, and a pass
-/// straight across opens nothing. Resting on the buttons themselves opens nothing (#1154). Right
-/// click turns it off.
-#[gpui::test]
-fn the_collapsed_sidebar_opens_while_the_pointer_rests_at_the_edge(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_many(r"C:\a", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\a"));
-    // Off unless turned on.
-    change(cx, |st| st.sidebar_collapsed = true);
-    assert!(!settings(cx).sidebar_peek, "off by default");
-    change(cx, |st| st.sidebar_peek = true);
-    let peek =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).peek_open());
-    let rail = cx.debug_bounds("sidebar-rail").unwrap().center();
-    // The window's left edge, at the column's middle.
-    let edge = gpui::point(gpui::px(2.), rail.y);
-    let content = gpui::point(crate::theme::sidebar_full_width() + gpui::px(200.), rail.y);
-    let none = gpui::Modifiers::none();
-
-    // Resting on the buttons, on the way to one, opens nothing (#1154).
-    cx.simulate_mouse_move(rail, None, none);
-    cx.executor().advance_clock(Duration::from_millis(600));
-    cx.run_until_parked();
-    assert!(!peek(cx), "rested on the buttons, not at the edge");
-    // Off the edge again before the moment is up: nothing either.
-    cx.simulate_mouse_move(edge, None, none);
-    cx.executor().advance_clock(Duration::from_millis(100));
-    cx.simulate_mouse_move(rail, None, none);
-    cx.executor().advance_clock(Duration::from_millis(500));
-    cx.run_until_parked();
-    assert!(!peek(cx), "left the edge for the buttons");
-
-    // Crossing the edge without resting opens nothing.
-    cx.simulate_mouse_move(edge, None, none);
-    cx.executor().advance_clock(Duration::from_millis(100));
-    cx.simulate_mouse_move(content, None, none);
-    cx.executor().advance_clock(Duration::from_millis(500));
-    cx.run_until_parked();
-    assert!(!peek(cx));
-
-    // Moving along it keeps it from opening: the rest starts over with each move.
-    cx.simulate_mouse_move(edge, None, none);
-    for step in 1..=4 {
-        cx.executor().advance_clock(Duration::from_millis(150));
-        let nudge = gpui::point(gpui::px(0.), gpui::px(step as f32));
-        cx.simulate_mouse_move(edge + nudge, None, none);
-    }
-    cx.run_until_parked();
-    assert!(!peek(cx), "never still long enough");
-    // A click is a pick, not a rest.
-    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, none);
-    cx.simulate_mouse_up(edge, gpui::MouseButton::Left, none);
-    cx.executor().advance_clock(Duration::from_millis(700));
-    cx.run_until_parked();
-    assert!(!peek(cx), "clicked, not rested");
-
-    // Resting at the edge, still, opens it over the content.
-    cx.simulate_mouse_move(edge + gpui::point(gpui::px(0.), gpui::px(8.)), None, none);
-    cx.executor().advance_clock(Duration::from_millis(600));
-    cx.run_until_parked();
-    assert!(peek(cx));
-    assert!(cx.debug_bounds("sidebar-peek").is_some());
-    assert!(settings(cx).sidebar_collapsed, "only shown, not expanded");
-
-    // Moving within it keeps it; leaving closes it.
-    cx.simulate_mouse_move(
-        gpui::point(crate::theme::sidebar_full_width() - gpui::px(20.), rail.y),
-        None,
-        none,
-    );
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert!(peek(cx));
-    // Out and straight back over it: stays open.
-    cx.simulate_mouse_move(content, None, none);
-    cx.executor().advance_clock(Duration::from_millis(100));
-    cx.simulate_mouse_move(
-        gpui::point(crate::theme::sidebar_full_width() - gpui::px(20.), rail.y),
-        None,
-        none,
-    );
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert!(peek(cx), "came back before it closed");
-    cx.simulate_mouse_move(content, None, none);
-    cx.executor().advance_clock(Duration::from_millis(300));
-    cx.run_until_parked();
-    assert!(!peek(cx));
-    assert!(cx.debug_bounds("sidebar-peek").is_none());
-
-    // Off: resting does nothing.
-    change(cx, |st| st.sidebar_peek = false);
-    cx.simulate_mouse_move(edge, None, none);
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert!(!peek(cx));
-}
-
-/// #841: the pointer leaving the window (to the left, with no move over the content) closes the
-/// sidebar opened over the collapsed one, after the same moment as moving past its edge; coming
-/// back in before then keeps it.
-#[gpui::test]
-fn the_open_collapsed_sidebar_closes_when_the_pointer_leaves_the_window(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_many(r"C:\a", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\a"));
-    change(cx, |st| {
-        st.sidebar_collapsed = true;
-        st.sidebar_peek = true;
-    });
-    let peek =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).peek_open());
-    let rail = cx.debug_bounds("sidebar-rail").unwrap().center();
-    let none = gpui::Modifiers::none();
-    let leave = |cx: &mut VisualTestContext| {
-        cx.simulate_event(gpui::MouseExitEvent {
-            position: gpui::point(gpui::px(0.), rail.y),
-            ..Default::default()
-        });
-    };
-
-    // Rested at the window's edge (#1154).
-    cx.simulate_mouse_move(gpui::point(gpui::px(2.), rail.y), None, none);
-    cx.executor().advance_clock(Duration::from_millis(600));
-    cx.run_until_parked();
-    assert!(peek(cx));
-
-    // Out to the left, and back in before it closed: stays.
-    leave(cx);
-    cx.executor().advance_clock(Duration::from_millis(100));
-    cx.simulate_mouse_move(rail, None, none);
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert!(peek(cx), "came back before it closed");
-
-    // Out and gone: it closes.
-    leave(cx);
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert!(!peek(cx), "the pointer left the window");
-    assert!(cx.debug_bounds("sidebar-peek").is_none());
 }
 
 /// A tab in the background keeps following its folder (its watcher sleeps until a change instead
@@ -5189,7 +4945,7 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
 }
 
 /// #599, #657: a middle click on Home or Settings opens the page in a new tab behind the active
-/// one, on the sidebar's rows and on the collapsed sidebar's buttons alike.
+/// one.
 #[gpui::test]
 fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton};
@@ -5198,14 +4954,6 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
-    let set_collapsed = |cx: &mut VisualTestContext, collapsed: bool| {
-        cx.update(|_, cx| {
-            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-                s.update(|st| st.sidebar_collapsed = collapsed, cx);
-            });
-        });
-        settle(cx);
-    };
     let middle_click = |cx: &mut VisualTestContext, selector: &'static str| {
         let at = cx
             .debug_bounds(selector)
@@ -5217,30 +4965,16 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
     };
     let home = t!("home.title").into_owned();
     let settings = t!("settings.title").into_owned();
-    for (collapsed, home_at, settings_at) in [
-        (false, "open-home".to_owned(), "open-settings".to_owned()),
-        (true, format!("rail {home}"), format!("rail {settings}")),
-    ] {
-        // The tabs are read where the open sidebar lists them.
-        let before = tab_names(cx).len();
-        set_collapsed(cx, collapsed);
-        // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
-        let home_at: &'static str = Box::leak(home_at.into_boxed_str());
-        let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
-        middle_click(cx, home_at);
-        middle_click(cx, settings_at);
-        assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
-        set_collapsed(cx, false);
-        let titles = tab_names(cx);
-        assert!(
-            titles.len() > before && titles.contains(&settings),
-            "collapsed: {collapsed}: {titles:?}"
-        );
-        assert!(titles.contains(&home), "collapsed: {collapsed}: {titles:?}");
-        // Back to one folder tab for the next round.
-        ws.update_in(cx, Workspace::close_all_tabs);
-        cx.run_until_parked();
-    }
+    let before = tab_names(cx).len();
+    middle_click(cx, "open-home");
+    middle_click(cx, "open-settings");
+    assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
+    let titles = tab_names(cx);
+    assert!(
+        titles.len() > before && titles.contains(&settings),
+        "{titles:?}"
+    );
+    assert!(titles.contains(&home), "{titles:?}");
 }
 
 /// #660: closing a Home, Settings or Recycle Bin tab and pressing Ctrl+Shift+T brings that page

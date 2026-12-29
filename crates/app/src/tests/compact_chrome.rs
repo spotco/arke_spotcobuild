@@ -238,13 +238,8 @@ fn arke_icon_opens_window_menu_in_expanded_collapsed_and_sidebar_gone_modes(
     // Expanded sidebar
     verify_menu(cx, "expanded sidebar");
 
-    // Collapsed sidebar rail
-    set_settings(cx, |st| st.sidebar_collapsed = true);
-    verify_menu(cx, "collapsed rail");
-
     // Horizontal tabs with every sidebar section hidden (`sidebar_gone`)
     set_settings(cx, |st| {
-        st.sidebar_collapsed = false;
         st.tab_layout = TabLayout::Horizontal;
         st.tab_strip_place = TabStripPlace::OwnRow;
         for section in [
@@ -305,8 +300,8 @@ fn sidebar_places_arke_icon_at_top_and_op_history_immediately_below_in_both_mode
 
     check_order_and_empty_panel(cx, "expanded");
 
-    set_settings(cx, |st| st.sidebar_collapsed = true);
-    check_order_and_empty_panel(cx, "collapsed");
+    set_settings(cx, |st| st.sidebar_width = 160.);
+    check_order_and_empty_panel(cx, "narrow");
 
     // Start and finish a job: history lists it and Clear removes it.
     let progress: Arc<OpProgress> = cx.update(|_, cx| {
@@ -484,30 +479,30 @@ fn settings_toggle_switches_between_compact_and_conventional_chrome(cx: &mut Tes
 }
 
 /// 6. Narrow window (520×600), normal (1280×800), and 3-pane docked layouts render cleanly in
-/// compact chrome without overlapping sidebar rail controls or clipping out of the viewport.
+/// compact chrome without overlapping sidebar controls or clipping out of the viewport.
 #[gpui::test]
 fn compact_chrome_is_safe_at_narrow_normal_and_multi_pane_layouts(cx: &mut TestAppContext) {
     let (ws, _fs, _shell, cx) = open_workspace(cx, 520., 600.);
 
-    // Narrow window with collapsed sidebar rail: Arke icon and op-center do not overlap and stay
-    // inside the viewport.
-    set_settings(cx, |st| st.sidebar_collapsed = true);
+    // Narrow window with narrow dragged sidebar (120 px): Arke icon and op-center do not overlap
+    // and pane fits cleanly beside the sidebar.
+    set_settings(cx, |st| st.sidebar_width = 120.);
     let arke = bounds(cx, "arke-menu-button");
     let ops = bounds(cx, "op-center");
-    let rail = bounds(cx, "sidebar-rail");
+    let column = bounds(cx, "sidebar-column");
     assert!(
-        arke.top() >= rail.top() && ops.top() >= arke.bottom() && ops.bottom() <= rail.bottom(),
-        "narrow rail controls cleanly stacked: arke={arke:?}, ops={ops:?}, rail={rail:?}"
+        arke.top() >= column.top() && ops.top() >= arke.bottom() && ops.bottom() <= column.bottom(),
+        "narrow sidebar controls cleanly stacked: arke={arke:?}, ops={ops:?}, column={column:?}"
     );
     let paper = bounds(cx, "paper");
     assert!(
-        paper.left() >= rail.right() - px(1.) && paper.right() <= px(520.) + px(1.),
-        "narrow pane fits cleanly beside rail: paper={paper:?}, rail={rail:?}"
+        paper.left() >= column.right() - px(1.) && paper.right() <= px(520.) + px(1.),
+        "narrow pane fits cleanly beside sidebar: paper={paper:?}, column={column:?}"
     );
 
     // Normal 1280×800 with 3-pane docked layout in compact chrome.
     cx.simulate_resize(size(px(1280.), px(800.)));
-    set_settings(cx, |st| st.sidebar_collapsed = false);
+    set_settings(cx, |st| st.sidebar_width = -1.);
     ws.update_in(cx, |ws, window, cx| {
         ws.split_pane_in_direction(
             DockAxis::Horizontal,
@@ -537,9 +532,9 @@ fn compact_chrome_is_safe_at_narrow_normal_and_multi_pane_layouts(cx: &mut TestA
     assert!(dock.size.height >= px(800.) - px(2.));
 }
 
-/// 7. Opening the operation-history panel while the collapsed sidebar `peek` overlay is open
-/// renders a single active `op-center-panel` cleanly (no duplicate flyout/scrim/row IDs), and
-/// preserves the admin shield in `peek`'s brand row when elevated.
+/// 7. Opening the operation-history panel in compact chrome renders a single active
+/// `op-center-panel` cleanly (no duplicate flyout/scrim/row IDs) and preserves the admin shield
+/// in the sidebar brand row when elevated.
 #[gpui::test]
 fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestAppContext) {
     let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
@@ -548,35 +543,16 @@ fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestApp
         let (id, _) = OpCenter::begin(cx, "op.copy", Some(("peek-test.txt".to_owned(), 1)));
         OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
     });
-    set_settings(cx, |st| {
-        st.sidebar_peek = true;
-        st.sidebar_collapsed = true;
-    });
-
-    // Hover the left edge to open the collapsed sidebar `peek` overlay.
-    let rail = bounds(cx, "sidebar-rail");
-    cx.simulate_mouse_move(
-        gpui::point(px(2.), rail.center().y),
-        None,
-        Modifiers::none(),
-    );
-    cx.executor().advance_clock(Duration::from_millis(600));
-    settle(cx);
-    assert!(drawn(cx, "sidebar-peek"), "peek overlay should be open");
-    assert!(
-        drawn(cx, "peek-admin-mark"),
-        "admin shield stays visible in peek's brand row"
-    );
-
-    // Click the operation-history button inside `peek`: a single flyout opens without duplicate
-    // IDs or panics, and renders the job row cleanly.
-    let peek_ops = bounds(cx, "peek-op-center");
-    cx.simulate_click(peek_ops.center(), Modifiers::none());
     settle(cx);
     assert!(
-        drawn(cx, "op-center-panel"),
-        "op-center panel opens over peek"
+        drawn(cx, "admin-mark"),
+        "admin shield stays visible in the brand row"
     );
+
+    let ops = bounds(cx, "op-center");
+    cx.simulate_click(ops.center(), Modifiers::none());
+    settle(cx);
+    assert!(drawn(cx, "op-center-panel"), "op-center panel opens");
     assert!(drawn(cx, "op-center-row-0"), "job row renders cleanly");
 
     // Verify accessibility tree has only one operation-history panel (no duplicate flyout).
@@ -589,8 +565,8 @@ fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestApp
         .count();
     assert_eq!(panel_count, 1, "exactly one op-center flyout rendered");
 
-    // Clicking `peek-op-center` again closes the panel cleanly.
-    cx.simulate_click(peek_ops.center(), Modifiers::none());
+    // Clicking `op-center` again closes the panel cleanly.
+    cx.simulate_click(ops.center(), Modifiers::none());
     settle(cx);
     assert!(!drawn(cx, "op-center-panel"), "second click closes flyout");
 }
@@ -689,31 +665,8 @@ fn top_left_drag_handle_sits_at_left_edge_without_overlapping_arke_button(cx: &m
         );
     }
 
-    // Collapsed sidebar rail.
-    set_settings(cx, |st| {
-        st.compact_chrome = true;
-        st.sidebar_collapsed = true;
-    });
-    let top = bounds(cx, "rail-brand-top");
-    let left = bounds(cx, "rail-brand-left");
-    let arke = bounds(cx, "arke-menu-button");
-    assert_eq!(top.left(), px(0.), "rail-brand-top starts at left edge");
-    assert_eq!(top.top(), px(0.), "rail-brand-top starts at top edge");
-    assert!(
-        top.bottom() <= arke.top() + px(0.5),
-        "rail-brand-top sits above arke-menu-button ({top:?} vs {arke:?})"
-    );
-    assert_eq!(left.left(), px(0.), "rail-brand-left starts at left edge");
-    assert!(
-        left.size.width > px(0.),
-        "rail-brand-left has positive width ({left:?})"
-    );
-    assert!(
-        left.right() <= arke.left() + px(0.5),
-        "rail-brand-left does not overlap arke-menu-button ({left:?} vs {arke:?})"
-    );
-
     // Clicking `arke-menu-button` is unaffected by the sibling drag handles.
+    let arke = bounds(cx, "arke-menu-button");
     cx.simulate_click(arke.center(), Modifiers::none());
     settle(cx);
     assert!(

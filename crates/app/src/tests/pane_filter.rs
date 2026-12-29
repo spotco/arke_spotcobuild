@@ -1466,10 +1466,13 @@ fn narrow_window_with_subfolders_and_ratio_counts_renders_without_overlap(cx: &m
     settle(cx);
     assert!(view.read_with(cx, |v, _| v.is_filtering()));
 
-    for (width, collapse_sidebar) in [(640., false), (520., false), (420., true), (340., true)] {
+    for (width, hide_sidebar) in [(640., false), (520., false), (420., true), (340., true)] {
         cx.update(|_, cx| {
             SettingsStore::global(cx).update(cx, |s, cx| {
-                s.update(|st| st.sidebar_collapsed = collapse_sidebar, cx);
+                s.update(
+                    |st| st.sidebar_width = if hide_sidebar { 0. } else { -1. },
+                    cx,
+                );
             });
         });
         cx.simulate_resize(size(px(width), px(650.)));
@@ -1483,11 +1486,11 @@ fn narrow_window_with_subfolders_and_ratio_counts_renders_without_overlap(cx: &m
         let view_btn = bounds(cx, "footer-view-mode");
         assert!(
             left.left() >= row.left() - px(1.) && left.right() <= right.left() + px(1.),
-            "width={width} (collapsed={collapse_sidebar}): filter group {left:?} overlaps trailing controls {right:?} in {row:?}"
+            "width={width} (hidden={hide_sidebar}): filter group {left:?} overlaps trailing controls {right:?} in {row:?}"
         );
         assert!(
             right.right() <= row.right() + px(1.),
-            "width={width} (collapsed={collapse_sidebar}): trailing controls {right:?} overflow row {row:?}"
+            "width={width} (hidden={hide_sidebar}): trailing controls {right:?} overflow row {row:?}"
         );
         assert!(toggle_sub.right() <= right.left() + px(1.));
         assert!(folders.right() <= files.left() + px(1.));
@@ -1506,11 +1509,11 @@ fn narrow_footer_filter_expands_while_focused_and_restores_controls_on_blur(
     let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = true, cx);
+            s.update(|st| st.sidebar_width = 0., cx);
         });
     });
     // Ultra-compact pane (< 300px pane width).
-    cx.simulate_resize(size(px(330.), px(650.)));
+    cx.simulate_resize(size(px(280.), px(650.)));
     settle(cx);
 
     let collapsed_box = bounds(cx, "pane-filter-box");
@@ -1588,7 +1591,7 @@ fn narrow_footer_filter_expands_while_focused_and_restores_controls_on_blur(
     // Clear filter and verify compact (300..440px pane width) also expands on focus and restores
     // when clicking the file list.
     click_sel(cx, "pane-filter-clear");
-    cx.simulate_resize(size(px(450.), px(650.)));
+    cx.simulate_resize(size(px(400.), px(650.)));
     settle(cx);
     let compact_unfocused = bounds(cx, "pane-filter-box");
     assert!(cx.debug_bounds("pane-footer-controls").is_some());
@@ -1613,7 +1616,7 @@ fn narrow_footer_filter_blurs_and_collapses_on_preview_or_title_bar_click(cx: &m
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |st| {
-                    st.sidebar_collapsed = true;
+                    st.sidebar_width = 0.;
                     st.preview_pane = true;
                     st.tab_layout = crate::settings::TabLayout::Horizontal;
                     st.tab_strip_place = crate::settings::TabStripPlace::TitleBar;
@@ -1627,7 +1630,7 @@ fn narrow_footer_filter_blurs_and_collapses_on_preview_or_title_bar_click(cx: &m
         cx.notify();
     });
     // Wide enough for the preview pane to show while keeping the file-list pane compact (< 440px).
-    cx.simulate_resize(size(px(680.), px(650.)));
+    cx.simulate_resize(size(px(620.), px(650.)));
     settle(cx);
 
     let filter_focused = |cx: &mut VisualTestContext| {
@@ -1685,7 +1688,7 @@ fn narrow_footer_filter_action_clicks_preserve_or_exit_expanded_state(cx: &mut T
     let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = true, cx);
+            s.update(|st| st.sidebar_width = 0., cx);
         });
     });
     cx.simulate_resize(size(px(360.), px(650.)));

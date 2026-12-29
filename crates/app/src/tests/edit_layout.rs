@@ -661,11 +661,11 @@ fn the_keyboard_is_always_on_something_the_editor_shows(cx: &mut TestAppContext)
     let walked = walk(cx, "a folder");
     assert!(has(&walked, &sidebar) && has(&walked, &bar), "{walked:?}");
 
-    change(cx, |st| st.sidebar_collapsed = true);
-    let walked = walk(cx, "the sidebar collapsed");
+    change(cx, |st| st.sidebar_width = 0.);
+    let walked = walk(cx, "the sidebar hidden");
     assert!(!has(&walked, &sidebar) && has(&walked, &bar), "{walked:?}");
     assert!(buttons.iter().all(|b| has(&walked, b)), "{walked:?}");
-    change(cx, |st| st.sidebar_collapsed = false);
+    change(cx, |st| st.sidebar_width = -1.);
 
     open_home(cx, true);
     settle(cx);

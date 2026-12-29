@@ -40,32 +40,15 @@ use crate::workspace::sidebar_keys::{Expand, NavRow, Open, RowMenu};
 use crate::workspace::workspace_card::Look;
 use crate::workspace_icon::{self, WorkspaceIcon};
 
-/// Where the buttons are drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workspace) enum Shape {
-    /// Side by side at the foot of the full sidebar.
-    Row,
-    /// One above the other in the collapsed one.
-    Rail,
+/// The side of a foot row button.
+fn foot_button_side() -> Pixels {
+    theme::h_row_side()
 }
 
-impl Shape {
-    /// The side of a button.
-    fn side(self) -> Pixels {
-        match self {
-            Self::Row => theme::h_row_side(),
-            Self::Rail => px(crate::workspace::rail::BUTTON),
-        }
-    }
-
-    /// The width of a workspace's button: closer together in the row, where they share the room
-    /// beside the other buttons.
-    fn workspace_w(self) -> Pixels {
-        match self {
-            Self::Row => (self.side() - theme::s_4()).max(theme::icon() + theme::s_8()),
-            Self::Rail => self.side(),
-        }
-    }
+/// The width of a workspace button in the foot row: closer together where they share the room
+/// beside the other buttons.
+fn foot_workspace_w() -> Pixels {
+    (foot_button_side() - theme::s_4()).max(theme::icon() + theme::s_8())
 }
 
 /// Where a control was drawn last, for the list or the card that opens at it.
@@ -140,24 +123,20 @@ pub(super) fn recycle_events<E: InteractiveElement + StatefulInteractiveElement>
 
 impl Sidebar {
     /// A button of the row, with `icon` in it.
-    fn foot_button(button: Button, shape: Shape, icon: AnyElement) -> Stateful<Div> {
+    fn foot_button(button: Button, icon: AnyElement) -> Stateful<Div> {
         let Button {
             id,
             selector,
             label,
             lit,
         } = button;
-        let selector = match shape {
-            Shape::Row => selector,
-            Shape::Rail => format!("rail {label}"),
-        };
         div()
             .id(id)
             .debug_selector(move || selector)
             .a11y_button(label)
             .aria_selected(lit)
             .relative()
-            .size(shape.side())
+            .size(foot_button_side())
             .flex_none()
             .flex()
             .items_center()
@@ -171,17 +150,15 @@ impl Sidebar {
             .child(icon)
     }
 
-    /// `el` for the keyboard and screen readers, in the full sidebar: the collapsed one's column
-    /// takes no keys.
+    /// `el` for the keyboard and screen readers in the sidebar's bottom row.
     fn foot_keys(
         &self,
         el: Stateful<Div>,
-        shape: Shape,
         key: &str,
         open: Open,
         menu: Option<RowMenu>,
     ) -> AnyElement {
-        self.foot_keys_folding(el, shape, key, open, menu, None)
+        self.foot_keys_folding(el, key, open, menu, None)
     }
 
     /// The same for a button that opens something over the row: whether it is open, and what
@@ -189,15 +166,11 @@ impl Sidebar {
     fn foot_keys_folding(
         &self,
         el: Stateful<Div>,
-        shape: Shape,
         key: &str,
         open: Open,
         menu: Option<RowMenu>,
         fold: Option<(bool, Expand)>,
     ) -> AnyElement {
-        if shape == Shape::Rail {
-            return el.into_any_element();
-        }
         self.nav_row(
             el,
             SharedString::from(key.to_owned()),
@@ -291,12 +264,12 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .gap(theme::s_2())
-                    .child(self.foot_settings(Shape::Row, cx))
+                    .child(self.foot_settings(cx))
                     .child(self.foot_workspaces_row(cx))
                     .children(items.into_iter().map(|(item, hidden)| {
                         let button = match item {
-                            Item::Shelf => self.foot_shelf(Shape::Row, cx),
-                            _ => self.foot_recycle(Shape::Row, cx),
+                            Item::Shelf => self.foot_shelf(cx),
+                            _ => self.foot_recycle(cx),
                         };
                         // While the layout editor is open a hidden one is drawn where it was.
                         div()
@@ -323,18 +296,16 @@ impl Sidebar {
     }
 
     /// What a resting drag is told of the Shelf, beside its button.
-    fn shelf_hint(&self, shape: Shape, cx: &App) -> Option<AnyElement> {
+    fn shelf_hint(&self, cx: &App) -> Option<AnyElement> {
         let hint = self.shelf_drag_hint(cx)?;
-        let (place, anchor) = match shape {
-            Shape::Row => (div().top_0().right_0(), gpui::Anchor::BottomRight),
-            Shape::Rail => (div().top_0().left_full(), gpui::Anchor::TopLeft),
-        };
         Some(
-            place
+            div()
+                .top_0()
+                .right_0()
                 .absolute()
                 .child(gpui::deferred(
                     gpui::anchored()
-                        .anchor(anchor)
+                        .anchor(gpui::Anchor::BottomRight)
                         .snap_to_window_with_margin(theme::s_8())
                         .child(div().p(theme::s_4()).child(hint)),
                 ))
@@ -343,7 +314,7 @@ impl Sidebar {
     }
 
     /// Settings: a dot on it says there is news of an update.
-    pub(in crate::workspace) fn foot_settings(&self, shape: Shape, cx: &App) -> AnyElement {
+    pub(in crate::workspace) fn foot_settings(&self, cx: &App) -> AnyElement {
         let open = self.props.settings_open;
         let title = t!("settings.title").into_owned();
         let label = if crate::update::UpdateState::has_news(cx) {
@@ -352,10 +323,6 @@ impl Sidebar {
             title
         };
         let tip = crate::commands::with_key(&label, "open_settings", cx);
-        let id = match shape {
-            Shape::Row => "open-settings",
-            Shape::Rail => "rail-settings",
-        };
         let toggle =
             move |this: &mut Workspace, window: &mut gpui::Window, cx: &mut Context<Workspace>| {
                 use crate::workspace::settings_panel::{CloseSettings, OpenSettings};
@@ -366,12 +333,12 @@ impl Sidebar {
                 }
             };
         let button = Button {
-            id: id.into(),
+            id: "open-settings".into(),
             selector: "open-settings".to_owned(),
             label: label.into(),
             lit: open,
         };
-        let el = Self::foot_button(button, shape, glyph(Icon::Settings, open))
+        let el = Self::foot_button(button, glyph(Icon::Settings, open))
             .children(crate::workspace::rail::update_dot(cx))
             .tooltip(crate::workspace::tooltip(tip))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
@@ -388,26 +355,22 @@ impl Sidebar {
                     this.open_page_in_background(PageKind::Settings, ctrl, window, cx);
                 }),
             );
-        self.foot_keys(el, shape, "settings", Rc::new(toggle), None)
+        self.foot_keys(el, "settings", Rc::new(toggle), None)
     }
 
     /// The Recycle Bin: what is let go on it is deleted.
-    pub(in crate::workspace) fn foot_recycle(&self, shape: Shape, cx: &App) -> AnyElement {
+    pub(in crate::workspace) fn foot_recycle(&self, cx: &App) -> AnyElement {
         let open = self.props.recycle_open;
         let bin = crate::recycle_bin::bin_icon(cx);
-        let (id, name) = match shape {
-            Shape::Row => ("open-recycle", "sidebar-bin"),
-            Shape::Rail => ("rail-recycle", "rail-bin"),
-        };
         let key = SharedString::from("foot-recycle");
         let icon = div()
-            .debug_selector(move || format!("{name} {bin:?}"))
+            .debug_selector(move || format!("sidebar-bin {bin:?}"))
             .child(sized(bin, self.swollen(&key, theme::icon(), cx), open))
             .into_any_element();
         let landing = landing(&key, cx);
         let label = SharedString::from(t!("recycle.title").into_owned());
         let button = Button {
-            id: id.into(),
+            id: "open-recycle".into(),
             selector: "open-recycle".to_owned(),
             label: label.clone(),
             lit: open,
@@ -417,30 +380,24 @@ impl Sidebar {
             Workspace::tab_target(&self.workspace),
         )
         .key(key);
-        let el = recycle_events(Self::foot_button(button, shape, icon), self)
+        let el = recycle_events(Self::foot_button(button, icon), self)
             .children(landing)
             .map(|d| marks::mark(d, Mark::Item(Item::RecycleBin)))
             .tooltip(crate::workspace::tooltip(label.to_string()))
             .with_file_drop(place, cx);
         self.foot_keys(
             el,
-            shape,
             "recycle",
             Rc::new(|this, window, cx| this.open_recycle(false, window, cx)),
             Some(Rc::new(|_, cx| super::recycle_menu(cx))),
         )
     }
 
-    /// The Shelf, with how many items it holds: a click opens it over the row (from the collapsed
-    /// sidebar, in the full one over the content).
-    pub(in crate::workspace) fn foot_shelf(&self, shape: Shape, cx: &App) -> AnyElement {
+    /// The Shelf, with how many items it holds: a click opens it over the row.
+    pub(in crate::workspace) fn foot_shelf(&self, cx: &App) -> AnyElement {
         let held = crate::shelf::ShelfStore::global_ref(cx).map_or(0, |s| s.shelf().len());
-        let open = self.shelf_open && shape == Shape::Row;
-        let (id, key) = match shape {
-            Shape::Row => ("shelf-row", "shelf"),
-            Shape::Rail => ("rail-shelf", "rail-shelf"),
-        };
-        let key = SharedString::from(key);
+        let open = self.shelf_open;
+        let key = SharedString::from("shelf");
         let title = t!("shelf.title");
         let label = if held > 0 {
             let count = arke_core::format::format_count(held);
@@ -460,28 +417,20 @@ impl Sidebar {
             .child(sized(Icon::Shelf, self.swollen(&key, theme::icon(), cx), open))
             .into_any_element();
         let button = Button {
-            id: id.into(),
+            id: "shelf-row".into(),
             selector: "shelf-row".to_owned(),
-            // The collapsed sidebar's buttons go by their name alone.
-            label: match shape {
-                Shape::Row => label.into(),
-                Shape::Rail => title.into_owned().into(),
-            },
+            label: label.into(),
             lit: open,
         };
         let show = move |this: &mut Workspace, cx: &mut Context<Workspace>| {
-            if shape == Shape::Row {
-                this.toggle_shelf(cx);
-            } else {
-                this.show_shelf_over(cx);
-            }
+            this.toggle_shelf(cx);
         };
-        let el = Self::foot_button(button, shape, icon)
+        let el = Self::foot_button(button, icon)
             .map(|d| marks::mark(d, Mark::Item(Item::Shelf)))
             .aria_expanded(open)
             .when(held > 0, |d| d.child(count_badge(held)))
             .children(landing(&key, cx))
-            .children(self.shelf_hint(shape, cx))
+            .children(self.shelf_hint(cx))
             .tooltip(crate::workspace::tooltip(tip))
             .on_click(self.on_window(move |this, _: &ClickEvent, _, cx| show(this, cx)))
             .on_mouse_down(
@@ -502,7 +451,6 @@ impl Sidebar {
         });
         self.foot_keys_folding(
             el,
-            shape,
             crate::workspace::shelf_view::SHELF_ROW,
             Rc::new(move |this, _, cx| show(this, cx)),
             Some(Rc::new(|this, cx| this.shelf_menu(cx))),
@@ -513,7 +461,7 @@ impl Sidebar {
     /// The room between Settings and the Shelf: the workspaces' icons, which scroll with the
     /// wheel when they don't fit, then "+". Without any, "+" alone in the middle.
     fn foot_workspaces_row(&self, cx: &App) -> AnyElement {
-        let icons = self.foot_workspaces(Shape::Row, cx);
+        let icons = self.foot_workspaces(cx);
         let none = icons.is_empty();
         let current = self.current_in_foot(cx);
         self.reveal_current_workspace(current);
@@ -550,7 +498,7 @@ impl Sidebar {
                         .children(icons),
                 )
             })
-            .children(self.foot_save(Shape::Row, cx))
+            .children(self.foot_save(cx))
             .into_any_element()
     }
 
@@ -572,7 +520,7 @@ impl Sidebar {
 
     /// The saved workspaces' icons, and the one for tabs that are in none: while the window shows
     /// such tabs or some are kept. Nothing for someone who never saved one.
-    pub(in crate::workspace) fn foot_workspaces(&self, shape: Shape, cx: &App) -> Vec<AnyElement> {
+    pub(in crate::workspace) fn foot_workspaces(&self, cx: &App) -> Vec<AnyElement> {
         let Some(store) = WorkspaceStore::try_global(cx) else {
             return Vec::new();
         };
@@ -584,12 +532,12 @@ impl Sidebar {
             .enumerate()
             .map(|(ix, saved)| {
                 let now = shown == Some(saved.name.as_str());
-                self.foot_workspace(ix, saved, now, shape, cx)
+                self.foot_workspace(ix, saved, now, cx)
             })
             .collect();
         let kept = workspaces.unsaved().is_some();
         if kept || (shown.is_none() && !icons.is_empty()) {
-            icons.push(self.foot_unsaved(shown.is_none(), shape));
+            icons.push(self.foot_unsaved(shown.is_none()));
         }
         icons
     }
@@ -599,7 +547,6 @@ impl Sidebar {
         ix: usize,
         saved: &SavedWorkspace,
         now: bool,
-        shape: Shape,
         cx: &App,
     ) -> AnyElement {
         let name = saved.name.clone();
@@ -639,8 +586,8 @@ impl Sidebar {
             Rc::new(move |this, cx| this.workspace_menu(&name, cx))
         };
         let (click, right) = (Rc::clone(&open), Rc::clone(&menu));
-        let el = Self::foot_button(button, shape, icon)
-            .w(shape.workspace_w())
+        let el = Self::foot_button(button, icon)
+            .w(foot_workspace_w())
             // Readers say nothing of a selected button, only of a pressed one.
             .aria_toggled(crate::a11y::toggled(now))
             .when(now, |d| d.child(self.foot_here.noted()))
@@ -657,11 +604,11 @@ impl Sidebar {
                 }),
             )
             .with_file_drop(place, cx);
-        self.foot_keys(el, shape, &key, open, Some(menu))
+        self.foot_keys(el, &key, open, Some(menu))
     }
 
     /// The tabs that are in no workspace: this window's (`now`), or the kept ones.
-    fn foot_unsaved(&self, now: bool, shape: Shape) -> AnyElement {
+    fn foot_unsaved(&self, now: bool) -> AnyElement {
         let label = SharedString::from(t!("workspaces.unsaved").into_owned());
         let button = Button {
             id: "foot-unsaved".into(),
@@ -678,8 +625,8 @@ impl Sidebar {
         });
         let menu: RowMenu = Rc::new(move |_, cx| Workspace::unsaved_menu(now, cx));
         let (click, right) = (Rc::clone(&open), Rc::clone(&menu));
-        let el = Self::foot_button(button, shape, workspace_icon::draw_unsaved(theme::icon()))
-            .w(shape.workspace_w())
+        let el = Self::foot_button(button, workspace_icon::draw_unsaved(theme::icon()))
+            .w(foot_workspace_w())
             .aria_toggled(crate::a11y::toggled(now))
             .when(now, |d| d.child(self.foot_here.noted()))
             .tooltip(crate::workspace::tooltip(label.to_string()))
@@ -693,12 +640,12 @@ impl Sidebar {
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             );
-        self.foot_keys(el, shape, "workspace-unsaved", open, Some(menu))
+        self.foot_keys(el, "workspace-unsaved", open, Some(menu))
     }
 
     /// "+": opens the card that saves the tabs as a workspace, and closes it. Quiet until there is
     /// one; nothing before the saved ones are read.
-    pub(in crate::workspace) fn foot_save(&self, shape: Shape, cx: &App) -> Option<AnyElement> {
+    pub(in crate::workspace) fn foot_save(&self, cx: &App) -> Option<AnyElement> {
         let store = WorkspaceStore::try_global(cx)?.read(cx);
         if !store.loaded() {
             return None;
@@ -716,8 +663,8 @@ impl Sidebar {
             label: label.clone(),
             lit: false,
         };
-        let el = Self::foot_button(button, shape, icon)
-            .w(shape.workspace_w())
+        let el = Self::foot_button(button, icon)
+            .w(foot_workspace_w())
             .a11y_open_close(
                 open,
                 self.workspace.clone(),
@@ -731,7 +678,6 @@ impl Sidebar {
             }));
         Some(self.foot_keys(
             el,
-            shape,
             "workspace-save",
             Rc::new(Workspace::toggle_new_workspace),
             None,

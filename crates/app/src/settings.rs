@@ -1298,7 +1298,8 @@ pub(crate) struct Settings {
     pub(crate) unfocused_pane_opacity: u8,
     /// Interface scale in percent (80..=150), on top of the Windows DPI scale.
     pub(crate) ui_scale: u32,
-    /// Dragged sidebar width at 100% scale; 0 is the default width.
+    /// Dragged sidebar width at 100% scale; negative values (`-1.0`) use the default width
+    /// (`248 px`), while non-negative values (including `0.0`) apply smoothly with no minimum.
     pub(crate) sidebar_width: f32,
     /// Height of the sidebar's places (favorites, This PC, Network) above the tabs, dragged on the
     /// line between them, at 100% scale; 0 shares the room by itself (the tabs give way first).
@@ -1647,7 +1648,7 @@ impl Default for Settings {
             background_opacity: 20,
             unfocused_pane_opacity: 35,
             ui_scale: 100,
-            sidebar_width: 0.,
+            sidebar_width: -1.,
             sidebar_split: 0.,
             show_hidden: false,
             start_location: StartLocation::default(),
@@ -2769,7 +2770,7 @@ fn parse_noting(bytes: &[u8], path: &Path) -> Option<(Settings, Vec<String>)> {
 /// Schema version of the settings file, written in it as `version`. A file without one is version
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
-const SETTINGS_VERSION: u32 = 5;
+const SETTINGS_VERSION: u32 = 6;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
@@ -2779,6 +2780,7 @@ const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] = [
     Settings::migrate_to_3,
     Settings::migrate_to_4,
     Settings::migrate_to_5,
+    Settings::migrate_to_6,
 ];
 
 /// Reads a settings file's contents (without a BOM): the fields, leniently, then the migrations
@@ -2942,6 +2944,19 @@ impl Settings {
         }
         if self.nav_hidden.as_deref() == Some(&[][..]) {
             self.nav_hidden = None;
+        }
+    }
+
+    /// Version 5 to 6: collapsed icon-rail mode is retired and `sidebar_width` can now be dragged
+    /// smoothly down to `0.0` (hidden), using `-1.0` for the default `248 px` width. Pre-v6 files
+    /// unconditionally serialized `0.0` for the default width, so migrate `0.0` to `-1.0` unless
+    /// the legacy `sidebar_collapsed` flag was set (in which case hide the sidebar at `0.0`).
+    fn migrate_to_6(&mut self, _bytes: &[u8]) {
+        if self.sidebar_collapsed {
+            self.sidebar_width = 0.;
+            self.sidebar_collapsed = false;
+        } else if self.sidebar_width == 0. {
+            self.sidebar_width = -1.;
         }
     }
 

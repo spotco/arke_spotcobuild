@@ -2089,16 +2089,7 @@ fn the_bins_icon_shows_whether_it_holds_anything(cx: &mut TestAppContext) {
     wait_screen(cx, "something is in it", |cx| {
         shows(cx, "sidebar-bin TrashFull")
     });
-
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = true, cx);
-        });
-    });
-    wait_screen(cx, "the collapsed sidebar shows it too", |cx| {
-        shows(cx, "rail-bin TrashFull")
-    });
-    super::side_menus::right_click(cx, "rail-bin TrashFull");
+    super::side_menus::right_click(cx, "sidebar-bin TrashFull");
     let rows = super::side_menus::labels(cx).expect("the button's menu opens");
     for row in ["recycle.empty_bin", "recycle.restore_all"] {
         assert!(rows.contains(&t!(row).into_owned()), "{rows:?}");
@@ -2107,7 +2098,7 @@ fn the_bins_icon_shows_whether_it_holds_anything(cx: &mut TestAppContext) {
 
     *shell.recycled.lock() = Vec::new();
     fs.emit_changed(&bin, &["$Rone.txt", "$Ione.txt"]);
-    wait_screen(cx, "emptied elsewhere", |cx| shows(cx, "rail-bin Trash"));
+    wait_screen(cx, "emptied elsewhere", |cx| shows(cx, "sidebar-bin Trash"));
     assert_eq!(shell.recycle_listings.load(Ordering::Relaxed), 0);
 }
 

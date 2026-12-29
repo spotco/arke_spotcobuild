@@ -396,8 +396,8 @@ fn completed_operations_show_no_unseen_dot_across_all_surfaces(cx: &mut TestAppC
     );
 }
 
-/// Sidebar expanded row, collapsed rail icon, and collapsed peek overlay all omit the unseen dot
-/// after routine file operations complete.
+/// Sidebar row (default and narrow widths) omits the unseen dot after routine file operations
+/// complete.
 #[gpui::test]
 fn sidebar_rail_and_peek_show_no_unseen_dot_on_completed_ops(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -416,41 +416,24 @@ fn sidebar_rail_and_peek_show_no_unseen_dot_on_completed_ops(cx: &mut TestAppCon
     });
     cx.run_until_parked();
 
-    // Expanded sidebar row.
+    // Default sidebar row.
     assert!(drawn(cx, "op-center"));
     assert!(
         !drawn(cx, "op-center-unseen-dot"),
         "expanded sidebar row must not draw unseen dot"
     );
 
-    // Collapsed sidebar rail.
+    // Narrow custom sidebar width still omits the unseen dot.
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.settings.sidebar_collapsed = true;
-            s.settings.sidebar_peek = true;
-            cx.notify();
+            s.update(|st| st.sidebar_width = 120., cx);
         });
     });
     cx.run_until_parked();
     assert!(drawn(cx, "op-center"));
     assert!(
         !drawn(cx, "op-center-unseen-dot"),
-        "collapsed rail icon must not draw unseen dot"
-    );
-
-    // Collapsed sidebar hover peek overlay.
-    let rail = bounds(cx, "sidebar-rail");
-    cx.simulate_mouse_move(
-        gpui::point(px(2.), rail.center().y),
-        None,
-        gpui::Modifiers::none(),
-    );
-    cx.executor().advance_clock(Duration::from_millis(600));
-    cx.run_until_parked();
-    assert!(drawn(cx, "peek-op-center"));
-    assert!(
-        !drawn(cx, "peek-op-center-unseen-dot"),
-        "peek sidebar row must not draw unseen dot"
+        "narrow sidebar row must not draw unseen dot"
     );
 }
 

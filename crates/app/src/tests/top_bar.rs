@@ -2186,14 +2186,14 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
         "clicking pane-menu after closing should re-open it"
     );
 
-    // Running ToggleSidebar from the hamburger menu collapses the sidebar, and re-opening shows
-    // "Expand sidebar" which restores it.
-    assert!(!theme::sidebar_collapsed());
+    // Running ToggleSidebar from the hamburger menu hides the sidebar to 0 px, and re-opening
+    // shows "Expand sidebar" which restores it.
+    assert!(theme::sidebar_full_width() > px(0.));
     view.update_in(cx, |v, window, cx| {
         v.run_menu_command(crate::explorer::MenuCommand::ToggleSidebar, window, cx);
     });
     settle(cx);
-    assert!(theme::sidebar_collapsed());
+    assert_eq!(theme::sidebar_full_width(), px(0.));
 
     cx.simulate_click(menu_btn, Modifiers::none());
     settle(cx);
@@ -2201,7 +2201,7 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
         v.context_menu
             .open
             .as_ref()
-            .expect("hamburger menu open after collapse")
+            .expect("hamburger menu open after hiding sidebar")
             .labels_at(0)
     });
     assert!(
@@ -2212,7 +2212,7 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
         v.run_menu_command(crate::explorer::MenuCommand::ToggleSidebar, window, cx);
     });
     settle(cx);
-    assert!(!theme::sidebar_collapsed());
+    assert!(theme::sidebar_full_width() > px(0.));
 }
 
 /// Regression (Critical #1): "Paste" from the pane hamburger menu must paste into the current

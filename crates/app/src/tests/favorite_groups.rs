@@ -554,26 +554,6 @@ fn a_group_keeps_what_its_rows_do(cx: &mut TestAppContext) {
     assert_eq!(current(cx).pinned, paths("a b c2 d e"));
 }
 
-/// The collapsed sidebar has the favorites of every group, a folded one's too, with a gap where a
-/// group starts.
-#[gpui::test]
-fn the_rail_sets_the_groups_apart(cx: &mut TestAppContext) {
-    let (_ws, cx) = window(cx);
-    change(cx, |st| {
-        grouped(st);
-        st.toggle_favorite_group("Work");
-        st.sidebar_collapsed = true;
-    });
-    refresh(cx);
-    let tops: Vec<Pixels> = ["a", "b", "c", "d", "e"]
-        .iter()
-        .map(|name| bounds(cx, &format!("rail {name}")).top())
-        .collect();
-    let steps: Vec<Pixels> = tops.windows(2).map(|w| w[1] - w[0]).collect();
-    assert_eq!(steps[2], steps[0], "c and d are in one group");
-    assert!(steps[1] > steps[0] && steps[3] > steps[0], "{steps:?}");
-}
-
 /// A group made, folded or named in one window is so in the others.
 #[gpui::test]
 fn every_window_shows_the_same_groups(cx: &mut TestAppContext) {
