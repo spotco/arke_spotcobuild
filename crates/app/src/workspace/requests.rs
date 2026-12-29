@@ -210,18 +210,13 @@ impl Workspace {
     fn api_tabs<'a>(&'a self, cx: &'a App) -> Vec<crate::api::TabInput<'a>> {
         use crate::api::{Page, PaneInput, TabInput};
         use crate::assets::Icon;
-        let beside = self.beside_tab();
-        let shown_dock: Vec<usize> = if self.dock.is_some() {
-            self.shown().spots().map(|s| s.tab).collect()
-        } else {
-            Vec::new()
-        };
+        let shown_dock: Vec<usize> = self.shown().spots().map(|s| s.tab).collect();
         self.tabs
             .iter()
             .enumerate()
             .map(|(ix, tab)| TabInput {
                 active_pane: tab.active_pane,
-                beside: beside == Some(ix) || (ix != self.active && shown_dock.contains(&ix)),
+                beside: ix != self.active && shown_dock.contains(&ix),
                 panes: tab
                     .panes
                     .iter()

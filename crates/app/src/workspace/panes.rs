@@ -8,20 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, Context, Entity, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
 use super::sides::Spot;
 use super::{Tab, Workspace};
 use crate::explorer::{Explorer, PaneInfo};
-use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
-
-/// Minimum width of each side in dual pane.
-fn pane_min() -> gpui::Pixels {
-    crate::theme::scaled_px(420.)
-}
 
 /// A split tab put together by dragging a tab onto another (`merge_tabs`): what the dragged tab
 /// had of its own, so closing the split gives both tabs back (#1300).
@@ -36,17 +28,6 @@ pub(super) struct Merged {
 }
 
 impl Merged {
-    /// What `tab`, about to become the right side of a split tab, has of its own.
-    pub(super) fn of(tab: &Tab, carried: bool) -> Self {
-        Self {
-            id: tab.id,
-            side: tab.view().entity_id(),
-            pinned: tab.pinned,
-            name: tab.name.clone(),
-            carried,
-        }
-    }
-
     /// The side (its view) that was a tab of its own.
     pub(super) const fn side(&self) -> gpui::EntityId {
         self.side
@@ -71,9 +52,7 @@ impl Merged {
 }
 
 impl Workspace {
-    /// Opens `path` beside tab `tab_ix`, on the right, as the side in use: a second pane of the
-    /// tab with the tabs in the sidebar, a side of the window with a tab of its own with the
-    /// tabs on top (`sides.rs`).
+    /// Opens `path` beside tab `tab_ix`, on the right, as a docked split pane.
     pub(crate) fn split(
         &mut self,
         tab_ix: usize,
@@ -81,15 +60,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dock.is_some() {
-            self.split_pane_in_direction(super::DockAxis::Horizontal, Some(path), window, cx);
-            return;
+        let same_folder = self
+            .tabs
+            .get(tab_ix)
+            .and_then(|t| t.view().read(cx).display_path())
+            .is_some_and(|here| crate::explorer::same_folder(here, &path));
+        if let Some(tab) = self.tabs.get(tab_ix)
+            && let Some(leaf) = self.dock.leaf_of_tab(tab.id)
+        {
+            self.dock.activate_tab(tab.id);
+            self.dock.set_active_leaf(leaf);
+            self.sync_active_from_dock();
         }
-        if Self::horizontal_tabs(cx) {
-            self.open_sides(tab_ix, path, window, cx);
-        } else {
-            self.split_tab(tab_ix, path, window, cx);
-        }
+        let was_single = self.dock.is_single_leaf();
+        self.split_pane_in_direction(super::DockAxis::Horizontal, Some(path), window, cx);
+        self.fresh_split_tab = (was_single && same_folder)
+            .then(|| self.tabs.get(self.active).map(|t| t.id))
+            .flatten();
     }
 
     /// Splits a tab into two panes, opening `path` on the right as the active side. In a pinned
@@ -118,10 +105,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Unsplits, keeping `keep` and closing the other side, as closing a tab does: Ctrl+Shift+T
-    /// brings it back as a tab of its own. Splitting and unsplitting over and over doesn't pile
-    /// up tabs (#796). A split put together from two tabs comes apart into them instead (#1300).
-    /// The window's two sides become one with the tabs of both, tab `tab_ix` staying in front.
+    /// Unsplits, keeping `keep` and collapsing a 2-pane dock layout back to 1 pane.
     pub(super) fn unsplit(
         &mut self,
         tab_ix: usize,
@@ -133,7 +117,11 @@ impl Workspace {
             return;
         };
         if !tab.is_split() {
-            self.close_sides(usize::from(tab.right), window, cx);
+            let keep_leaf = self
+                .dock
+                .leaf_of_tab(tab.id)
+                .unwrap_or(self.dock.active_leaf);
+            self.unsplit_dock(keep_leaf, window, cx);
             return;
         }
         if tab.merged.is_some() {
@@ -143,21 +131,17 @@ impl Workspace {
         self.close_pane(tab_ix, 1 - keep.min(1), window, cx);
     }
 
-    /// The split button and its command, at the pane `spot`: a second folder beside it (the same
-    /// one, Home in a tab without a folder), or back to one with that pane staying. In recursive
-    /// dock mode, splits the active pane horizontally.
+    /// The split button and its command, at the pane `spot`: splits a single pane horizontally
+    /// into two, collapses a 2-pane layout back to one keeping `spot`'s pane, or splits the active
+    /// pane horizontally when 3+ panes are open.
     pub(super) fn toggle_split(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dock.is_some() {
-            let path = self
-                .view_at(spot)
-                .read(cx)
-                .display_path()
-                .map_or_else(super::home, Path::to_path_buf);
-            self.split_pane_in_direction(super::DockAxis::Horizontal, Some(path), window, cx);
-            return;
-        }
-        if self.beside(spot).is_some() {
-            self.unsplit(spot.tab, spot.pane, window, cx);
+        if self.dock.leaf_count() == 2 {
+            let keep_leaf = self
+                .tabs
+                .get(spot.tab)
+                .and_then(|t| self.dock.leaf_of_tab(t.id))
+                .unwrap_or(self.dock.active_leaf);
+            self.unsplit_dock(keep_leaf, window, cx);
             return;
         }
         let path = self
@@ -224,45 +208,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Drops tab `from` on the right half of the content area: merges it with tab `into` as a split, `from` on the right.
-    /// A pinned `from` keeps its pin: the merged tab is pinned too, in the place `from` had, so
-    /// closing a side later doesn't leave the pinned folder behind as an ordinary tab (#1300).
-    pub(crate) fn merge_tabs(
-        &mut self,
-        from: usize,
-        into: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.dock.is_some()
-            || from == into
-            || from >= self.tabs.len()
-            || into >= self.tabs.len()
-            || self.tabs[from].is_split()
-            || self.tabs[into].is_split()
-        {
-            return;
-        }
-        let moved = self.tabs.remove(from);
-        let mut into = if from < into { into - 1 } else { into };
-        let carries_pin = moved.pinned && !self.tabs[into].pinned;
-        let mut tab = self
-            .tabs
-            .remove(into)
-            .join(moved, super::sides::Pair::default());
-        tab.hold_all();
-        tab.active_pane = 1;
-        if carries_pin {
-            // Back among the pinned tabs, where `from` was (they are always a prefix).
-            into = from.min(self.tabs.iter().filter(|t| t.pinned).count());
-        }
-        self.tabs.insert(into, tab);
-        self.sync_locks(cx);
-        self.active = into;
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
         let shown = self.shown();
@@ -280,32 +225,58 @@ impl Workspace {
                 .get(i)
                 .is_some_and(|view| self.page_icon(view.entity_id()).is_some())
         };
-        let ratio = self.drawn_ratio();
+        let layout_rects = self.dock.layout_rects(super::dock::FocusRect {
+            left: 0.,
+            top: 0.,
+            right: 1.,
+            bottom: 1.,
+        });
+        let shares: Vec<f32> = views
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                if !split {
+                    1.0
+                } else {
+                    layout_rects
+                        .get(i)
+                        .map_or(1. / views.len().max(1) as f32, |(_, r)| {
+                            (r.right - r.left).clamp(0.05, 1.0)
+                        })
+                }
+            })
+            .collect();
         let syncable = self.pair_syncable();
         let pair = self.pair();
         let (synced, comparing) = (
             syncable && pair.is_some_and(|p| p.synced),
             pair.is_some_and(|p| p.compare.is_some()),
         );
-        // Split view shows one preview for the tab, at its right end, following the active side.
-        // A side in the column view previews in its own last column instead, so none is drawn
-        // then: it would only say so, in a panel taking room from the columns (#806).
+        // Multi-pane layouts (2..N docked panes) share one unified preview pane at the right edge
+        // of the dock area, following the active pane. A pane in column view previews in its own
+        // last column instead (#806).
         let active = self.active_view().read(cx);
-        let shared = if self.dock.is_none()
-            && split
-            && views.len() == 2
+        let shared = if split
+            && views.len() >= 2
             && !covered(in_use)
             && active.display.preview_pane
             && !active.columns_active()
         {
-            let mins = [0, 1].map(|i| views[i].read(cx).bare_list_width());
-            let wants = [0, 1].map(|i| views[i].read(cx).comfy_list_width());
-            crate::explorer::shared_preview(
+            let mins: Vec<gpui::Pixels> = views
+                .iter()
+                .map(|v| v.read(cx).bare_list_width())
+                .collect();
+            let wants: Vec<gpui::Pixels> = views
+                .iter()
+                .map(|v| v.read(cx).comfy_list_width())
+                .collect();
+            crate::explorer::dock_shared_preview(
                 self.last_viewport_width,
                 self.panes_width_hint(),
-                ratio,
-                mins,
-                wants,
+                &shares,
+                &mins,
+                &wants,
+                super::dock::min_leaf_width(),
                 crate::prefs::preview_width(),
                 crate::prefs::preview_room(),
             )
@@ -317,8 +288,7 @@ impl Workspace {
             .iter()
             .map(|view| view.read(cx).current_path().map(Path::to_path_buf))
             .collect();
-        let last = views.len() - 1;
-        let docked = self.dock.is_some();
+        let last = views.len().saturating_sub(1);
         for (i, view) in views.iter().enumerate() {
             let peer_ix = if views.len() > 1 {
                 (i + 1) % views.len()
@@ -337,18 +307,10 @@ impl Workspace {
                 synced,
                 syncable,
                 comparing,
-                pair_toggles: !docked && beside && i == if split { last } else { in_use },
-                share: if !split {
-                    1.
-                } else if docked {
-                    1. / views.len() as f32
-                } else if i == 0 {
-                    ratio
-                } else {
-                    1. - ratio
-                },
+                pair_toggles: views.len() == 2 && beside && i == if split { last } else { in_use },
+                share: shares[i],
                 reserve,
-                trailing: shared.is_some() && i == last,
+                trailing: false,
                 preview_host: shared.filter(|_| i == in_use),
             };
             view.update(cx, |e, cx| e.set_pane_info(info, cx));
@@ -357,20 +319,18 @@ impl Workspace {
         self.note_panes_drawn(cx);
     }
 
-    /// The left pane's share of the width: the divider's place, but with room for both panes in
-    /// a window that got narrower since.
+    /// The left pane's share of the width in a 2-pane horizontal dock split.
     pub(super) fn drawn_ratio(&self) -> f32 {
         let width = self.panes_width_hint();
         if width <= px(0.) {
             return 0.5;
         }
-        let ratio = self.pair().map_or(0.5, |pair| pair.ratio);
+        let ratio = self.dock.root_horizontal_ratio().unwrap_or(0.5);
         let least = (super::sides::side_min() / width).clamp(0., 0.5);
         ratio.clamp(least, 1. - least)
     }
 
-    /// How far from the content's left edge the two panes meet: the ratio applies to what the
-    /// shared preview leaves.
+    /// How far from the content's left edge two horizontal panes meet.
     pub(super) fn divider_at(&self) -> gpui::Pixels {
         let reserve = self
             .shared_preview
@@ -409,45 +369,22 @@ impl Workspace {
         }
     }
 
-    /// The divider between the panes moved: they share what the tab's preview leaves at that
-    /// ratio, each keeping at least `pane_min()` so the top bar and columns don't get crushed.
-    fn drag_pane_gutter(&mut self, x: gpui::Pixels, window: &Window, cx: &mut Context<Self>) {
-        let reserve = self
-            .shared_preview
-            .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let width = window.viewport_size().width - theme::sidebar_width() - reserve;
-        if width <= px(0.) {
-            return;
-        }
-        let ratio = (x - theme::sidebar_width()) / width;
-        let min = (pane_min() / width).min(0.5);
-        self.set_ratio(ratio.clamp(min, 1. - min), cx);
-    }
-
-    fn set_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
-        if let Some(pair) = self.pair_mut() {
-            pair.ratio = ratio;
-            cx.notify();
-        }
-    }
-
     /// The title row over the tab's panes when conventional chrome is active (`!compact_chrome`),
-    /// or omitted in default compact chrome (#380) so single, split, and docked panes reclaim the
-    /// full title-bar height. With tabs in the title bar the window draws the tab row itself
+    /// or omitted in default compact chrome (#380) so single and docked panes reclaim the full
+    /// title-bar height. With tabs in the title bar the window draws the tab row itself
     /// (`title_bar.rs`). A side showing Home keeps Home's header while it is the active one
     /// (#1031).
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = Self::compact_chrome(cx);
         let home_row = self.home_title_row(window, cx);
         let title_row = home_row.or_else(|| {
-            if Self::tabs_in_title(cx) {
+            if Self::tabs_in_title(cx) && self.dock.is_single_leaf() {
                 return None;
             }
             if compact {
-                // When the sidebar is completely hidden in horizontal dock mode (no top tab strip
-                // above the docked panes), keep a slim lead bar with the Arke icon, settings,
-                // workspaces, operation history, and drag handle.
-                if theme::sidebar_gone() && self.dock.is_some() {
+                // When the sidebar is completely hidden in compact chrome, keep a slim lead bar
+                // with the Arke icon, settings, workspaces, operation history, and drag handle.
+                if theme::sidebar_gone() {
                     let ops = self
                         .active_view()
                         .clone()
@@ -495,123 +432,12 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .children(title_row)
-            .children(self.tab_strip_under_bar(window, cx))
             .child(self.render_pane_area(window, cx))
             .into_any_element()
     }
 
     fn render_pane_area(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let drawn = self.drawn();
-        if self.dock.is_some() && drawn.is_two() {
-            return self.render_dock_area(window, cx);
-        }
-        // While the layout editor is open a split tab shows both panes, the other one faded
-        // (`edit_layout.rs`): one pane bar is arranged for both, and both draw it.
-        let (Some(left_at), Some(right_at)) = (drawn.get(0), drawn.get(1)) else {
-            return div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(super::dock::record_dock_bounds(
-                    &self.dock_bounds,
-                    |cache, bounds| cache.area = Some(bounds),
-                ))
-                .child(self.active_view().clone())
-                .into_any_element();
-        };
-        // Zero-width divider; the hit area extends left into the gap between the two papers,
-        // centered on it.
-        let gap = theme::paper_gap();
-        let hit = div()
-            .absolute()
-            .top_0()
-            .bottom(gap)
-            .left(-gap / 2. - theme::s_6())
-            .w(theme::s_12())
-            .flex()
-            .items_center()
-            .justify_center();
-        let pill = div()
-            .w(crate::theme::scaled_px(3.))
-            .h(theme::s_32() + theme::s_8())
-            .rounded(theme::R_FULL)
-            .bg(theme::line_strong());
-        let handle = Splitter::new("pane-gutter", gpui::CursorStyle::ResizeColumn)
-            .round(true)
-            .dragging(self.dividers.panes)
-            .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.dividers.panes = true;
-                cx.notify();
-            }))
-            // Double click resets to 50/50.
-            .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.set_ratio(0.5, cx);
-            }))
-            .on_drag(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                this.drag_pane_gutter(e.position.x, window, cx);
-            }))
-            .on_end(cx.listener(|this, _: &DragEnd, _, cx| {
-                if std::mem::take(&mut this.dividers.panes) {
-                    cx.notify();
-                }
-            }))
-            .render(hit, pill);
-        let gutter = div().relative().w(px(0.)).h_full().child(handle);
-        // The right pane's box runs on under the preview, and the preview sits on top of it.
-        let shared = self.shared_preview.and_then(|shared| {
-            let host = self.active_view().clone();
-            let preview = host.update(cx, |e, cx| e.render_shared_preview(window, cx))?;
-            Some(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom(gap)
-                    .right(gap)
-                    .w(shared.width)
-                    .child(preview),
-            )
-        });
-        // A side showing Home draws it in its place; the other side stays (#1031).
-        let [left, right] = [(0, left_at), (1, right_at)].map(|(side, spot)| {
-            self.render_home_side(side, spot, window, cx)
-                .unwrap_or_else(|| self.view_at(spot).clone().into_any_element())
-        });
-        div()
-            .relative()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(super::dock::record_dock_bounds(
-                &self.dock_bounds,
-                |cache, bounds| cache.area = Some(bounds),
-            ))
-            .child(div().h_full().w(self.divider_at()).flex_none().child(left))
-            .child(gutter)
-            .child(self.render_split_right(self.view_at(right_at).entity_id(), right, window))
-            .children(shared)
-            .into_any_element()
-    }
-
-    /// The right pane, the view `id`, drawn as `right`. Just split, it slides in from the right
-    /// as it fades in, already laid out (the left pane has its new width at once) and taking
-    /// clicks.
-    fn render_split_right(
-        &self,
-        id: gpui::EntityId,
-        right: AnyElement,
-        window: &Window,
-    ) -> gpui::Div {
-        let pane = div().h_full().flex_1().min_w_0().child(right);
-        if self.split_cue.0 == Some(id) {
-            let ease = crate::motion::ease_out;
-            self.split_cue
-                .1
-                .slide(pane, window, ease, crate::motion::SLIDE_LG, 0.)
-        } else {
-            pane
-        }
+        self.render_dock_area(window, cx)
     }
 
     /// Content area width (right of the sidebar), from the last painted viewport width.

@@ -217,7 +217,7 @@ fn per_pane_tab_strips_switch_independently(cx: &mut TestAppContext) {
     assert_eq!(pane_folders(&ws, cx), [r"C:\c", r"C:\b"]);
 
     // Click the first tab in the left leaf's strip -> switches left leaf back to C:\a.
-    let first_left_tab_id = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(left).unwrap()[0]);
+    let first_left_tab_id = ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap()[0]);
     let tab_btn = bounds_of(cx, format!("dock-tab-{first_left_tab_id}"));
     cx.simulate_mouse_down(tab_btn.center(), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(tab_btn.center(), MouseButton::Left, Modifiers::none());
@@ -253,7 +253,7 @@ fn splitters_drag_and_double_click_reset(cx: &mut TestAppContext) {
 
     let mut splits = Vec::new();
     ws.update(cx, |ws, _| {
-        collect_split_ids(&ws.dock().unwrap().root, &mut splits);
+        collect_split_ids(&ws.dock().root, &mut splits);
     });
     let h_split = splits
         .iter()
@@ -301,7 +301,7 @@ fn splitters_drag_and_double_click_reset(cx: &mut TestAppContext) {
     });
     cx.simulate_mouse_up(h_handle.center(), MouseButton::Left, Modifiers::none());
     settle(cx);
-    let h_ratio = ws.update(cx, |ws, _| ws.dock().unwrap().split_ratio(h_split).unwrap());
+    let h_ratio = ws.update(cx, |ws, _| ws.dock().split_ratio(h_split).unwrap());
     assert!(
         (h_ratio - 0.5).abs() < 1e-3,
         "expected 0.5 reset, got {h_ratio}"
@@ -409,31 +409,33 @@ fn close_tabs_and_collapse_back_to_single_pane(cx: &mut TestAppContext) {
             .update(cx, |e, cx| e.navigate(p(r"C:\extra"), NavKind::New, cx));
     });
     wait_active(&ws, cx, r"C:\extra");
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
 
     // Close active tab (`C:\extra`) -> l3 stays open and switches to `C:\three`.
     cx.simulate_keystrokes("ctrl-w");
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
     assert_eq!(active_folder(&ws, cx), r"C:\three");
 
     // Close last tab of l3 (`C:\three`) -> l3 collapses, 2 leaves remain (`C:\one`, `C:\two`).
     cx.simulate_keystrokes("ctrl-w");
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\one", r"C:\two"]);
 
-    // Close last tab of l2 (`C:\two`) -> collapses back to normal single-pane mode!
+    // Close last tab of l2 (`C:\two`) -> collapses back to 1-leaf always-dock mode!
     cx.simulate_keystrokes("ctrl-w");
     settle(cx);
-    assert!(
-        ws.update(cx, |ws, _| ws.dock().is_none()),
-        "single remaining leaf must collapse dock to None"
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
+        1,
+        "single remaining leaf stays in always-on dock tree"
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\one"]);
     assert!(
         cx.debug_bounds(leak_selector(format!("dock-tab-strip-{}", l1.0)))
-            .is_none()
+            .is_some(),
+        "single remaining leaf keeps its per-pane dock tab strip"
     );
 
     // ReopenClosedTab reopens the last closed tab cleanly.
@@ -465,7 +467,7 @@ fn file_dnd_between_any_pair_of_docked_panes(cx: &mut TestAppContext) {
     // via `dock_tab_onto_leaf`.
     ws.update_in(cx, |ws, window, cx| {
         let leaf = ws.promote_to_dock(cx);
-        let mid_tab = ws.dock().unwrap().leaf_tabs(leaf).unwrap()[1];
+        let mid_tab = ws.dock().leaf_tabs(leaf).unwrap()[1];
         let mid_leaf = ws
             .dock_tab_onto_root(mid_tab, DockZone::Right, window, cx)
             .expect("dock onto outer right");
@@ -582,6 +584,7 @@ fn session_2x2_dock_round_trip(cx: &mut TestAppContext) {
         workspace: None,
         split: None,
         dock: Some(SessionDock {
+            synced: false,
             root: SessionDockNode::Split {
                 axis: DockAxis::Horizontal,
                 ratio: 0.4,
@@ -736,9 +739,10 @@ fn assert_dock_invariants(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     ws.update(cx, |ws, cx| {
         let total_tabs = ws.tab_views().count();
         assert!(total_tabs >= 1, "workspace must keep at least 1 tab");
-        if let Some(dock) = ws.dock() {
+        let dock = ws.dock();
+        {
             let leaves = dock.leaves();
-            assert!(leaves.len() >= 2, "dock tree must hold >= 2 leaves");
+            assert!(!leaves.is_empty(), "dock tree must hold >= 1 leaf");
             assert!(
                 leaves.contains(&dock.active_leaf),
                 "active_leaf {:?} missing from {leaves:?}",
@@ -796,15 +800,15 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
 
     assert!(cx.debug_bounds("dock-landing-preview").is_none());
     assert!(cx.debug_bounds("dock-compass").is_none());
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_dock_invariants(&ws, cx);
-    let leaves_2 = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    let leaves_2 = ws.update(cx, |ws, _| ws.dock().leaves());
     let (left_leaf, right_leaf) = (leaves_2[0], leaves_2[1]);
     assert_eq!(pane_folders(&ws, cx), [r"C:\d", r"C:\b"]);
 
     // 2) 2-pane -> 3-pane L-shape: drag `C:\c` (from left leaf) onto left leaf's Bottom compass.
     let c_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().unwrap().leaf_tabs(left_leaf).unwrap()[1]
+        ws.dock().leaf_tabs(left_leaf).unwrap()[1]
     });
     let left_bounds = bounds_of(cx, format!("dock-leaf-{}", left_leaf.0));
     begin_drag(cx, format!("dock-tab-{c_tab_id}"));
@@ -815,12 +819,12 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     assert!(cx.debug_bounds("dock-landing-preview").is_some());
     drop_drag(cx, bottom_cell.center());
 
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
     assert_dock_invariants(&ws, cx);
 
     // 3) 3-pane -> 4-pane 2x2 grid: drag `C:\a` (from left leaf) onto right leaf's Top compass.
     let a_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().unwrap().leaf_tabs(left_leaf).unwrap()[0]
+        ws.dock().leaf_tabs(left_leaf).unwrap()[0]
     });
     let right_bounds = bounds_of(cx, format!("dock-leaf-{}", right_leaf.0));
     begin_drag(cx, format!("dock-tab-{a_tab_id}"));
@@ -830,9 +834,9 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     assert!(cx.debug_bounds("dock-landing-preview").is_some());
     drop_drag(cx, top_cell.center());
 
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 4);
     assert_dock_invariants(&ws, cx);
-    let leaves_4 = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    let leaves_4 = ws.update(cx, |ws, _| ws.dock().leaves());
     // Verify top-right is above bottom-right and all 4 folders are shown.
     let tr_b = bounds_of(cx, format!("dock-leaf-{}", leaves_4[2].0));
     let br_b = bounds_of(cx, format!("dock-leaf-{}", leaves_4[3].0));
@@ -841,7 +845,7 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
 
     // 4) Also verify Left compass split: drag `C:\b` onto top-left leaf's Left compass cell.
     let b_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().unwrap().leaf_tabs(leaves_4[3]).unwrap()[0]
+        ws.dock().leaf_tabs(leaves_4[3]).unwrap()[0]
     });
     let tl_bounds = bounds_of(cx, format!("dock-leaf-{}", leaves_4[0].0));
     begin_drag(cx, format!("dock-tab-{b_tab_id}"));
@@ -849,9 +853,9 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     let left_cell = bounds_of(cx, "dock-compass-left".to_owned());
     drop_drag(cx, left_cell.center());
 
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 4);
     assert_dock_invariants(&ws, cx);
-    let new_leaves = ws.update(cx, |ws, _| ws.dock().unwrap().leaves());
+    let new_leaves = ws.update(cx, |ws, _| ws.dock().leaves());
     assert_eq!(pane_folders(&ws, cx)[0], r"C:\b");
     let leftmost = bounds_of(cx, format!("dock-leaf-{}", new_leaves[0].0));
     let next_right = bounds_of(cx, format!("dock-leaf-{}", new_leaves[1].0));
@@ -880,7 +884,7 @@ fn center_merge_collapses_pane_and_esc_cancels_overlay(cx: &mut TestAppContext) 
 
     // First verify Esc cancel: drag l3's tab over l1's center, press Esc -> overlay vanishes,
     // layout stays at 3 leaves.
-    let tab_c = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l3).unwrap()[0]);
+    let tab_c = ws.update(cx, |ws, _| ws.dock().leaf_tabs(l3).unwrap()[0]);
     let b1 = bounds_of(cx, format!("dock-leaf-{}", l1.0));
     begin_drag(cx, format!("dock-tab-{tab_c}"));
     move_drag(cx, b1.center());
@@ -892,7 +896,7 @@ fn center_merge_collapses_pane_and_esc_cancels_overlay(cx: &mut TestAppContext) 
     settle(cx);
     assert!(cx.debug_bounds("dock-compass").is_none());
     assert!(cx.debug_bounds("dock-landing-preview").is_none());
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
 
     // Now drag l3's sole tab to l1's Center compass cell and drop -> merges into l1, collapses l3.
     begin_drag(cx, format!("dock-tab-{tab_c}"));
@@ -901,16 +905,16 @@ fn center_merge_collapses_pane_and_esc_cancels_overlay(cx: &mut TestAppContext) 
     drop_drag(cx, center_cell.center());
 
     assert!(cx.debug_bounds("dock-landing-preview").is_none());
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(
-        ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l1).unwrap().len()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(l1).unwrap().len()),
         2
     );
-    assert!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf(l3).is_none()));
+    assert!(ws.update(cx, |ws, _| ws.dock().leaf(l3).is_none()));
     assert_eq!(pane_folders(&ws, cx), [r"C:\c", r"C:\b"]);
     assert_eq!(active_folder(&ws, cx), r"C:\c");
     assert_eq!(
-        ws.update(cx, |ws, _| ws.dock().unwrap().leaves()),
+        ws.update(cx, |ws, _| ws.dock().leaves()),
         vec![l1, l2]
     );
     assert_dock_invariants(&ws, cx);
@@ -951,9 +955,9 @@ fn outer_edge_docking_wraps_existing_tree_full_height_and_full_width(cx: &mut Te
     );
     drop_drag(cx, outer_right.center());
 
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
     assert_dock_invariants(&ws, cx);
-    let side_leaf = ws.update(cx, |ws, _| ws.dock().unwrap().active_leaf);
+    let side_leaf = ws.update(cx, |ws, _| ws.dock().active_leaf);
     let top_after = bounds_of(cx, format!("dock-leaf-{}", top_leaf.0));
     let bot_after = bounds_of(cx, format!("dock-leaf-{}", bot_leaf.0));
     let side_after = bounds_of(cx, format!("dock-leaf-{}", side_leaf.0));
@@ -977,9 +981,9 @@ fn outer_edge_docking_wraps_existing_tree_full_height_and_full_width(cx: &mut Te
     let outer_bottom = bounds_of(cx, "dock-outer-bottom".to_owned());
     drop_drag(cx, outer_bottom.center());
 
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 4);
     assert_dock_invariants(&ws, cx);
-    let foot_leaf = ws.update(cx, |ws, _| ws.dock().unwrap().active_leaf);
+    let foot_leaf = ws.update(cx, |ws, _| ws.dock().active_leaf);
     let foot_after = bounds_of(cx, format!("dock-leaf-{}", foot_leaf.0));
     let top_final = bounds_of(cx, format!("dock-leaf-{}", top_leaf.0));
     assert!(
@@ -998,11 +1002,11 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
 
     let (left, right, tab_a, tab_b, tab_c, tab_d) = ws.update_in(cx, |ws, window, cx| {
         let left = ws.promote_to_dock(cx);
-        let tab_a = ws.dock().unwrap().leaf_tabs(left).unwrap()[0];
+        let tab_a = ws.dock().leaf_tabs(left).unwrap()[0];
         let right = ws
             .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\d")), window, cx)
             .expect("right");
-        let tab_d = ws.dock().unwrap().leaf_tabs(right).unwrap()[0];
+        let tab_d = ws.dock().leaf_tabs(right).unwrap()[0];
         let tab_b = ws.new_tab_in_leaf(left, window, cx);
         ws.active_view()
             .update(cx, |e, cx| e.navigate(p(r"C:\b"), NavKind::New, cx));
@@ -1015,7 +1019,6 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -1031,7 +1034,6 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -1053,7 +1055,6 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -1062,7 +1063,6 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(right)
             .unwrap()
             .to_vec()),
@@ -1075,14 +1075,15 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     let strip_l = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
     begin_drag(cx, format!("dock-tab-{tab_a}"));
     drop_drag(cx, point(strip_l.right() - px(32.), strip_l.center().y));
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
 
     let strip_l = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
     begin_drag(cx, format!("dock-tab-{tab_d}"));
     drop_drag(cx, point(strip_l.right() - px(32.), strip_l.center().y));
-    assert!(
-        ws.update(cx, |ws, _| ws.dock().is_none()),
-        "moving the last tab out of the second pane collapses back to single-pane mode"
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
+        1,
+        "moving the last tab out of the second pane collapses back to 1 leaf"
     );
     assert_eq!(active_folder(&ws, cx), r"C:\d");
 }
@@ -1108,7 +1109,7 @@ fn tear_off_from_docked_pane_opens_new_window_and_collapses_leaf(cx: &mut TestAp
     wait_active(&ws, cx, r"C:\c");
 
     // Drag l3's sole tab outside the window -> TabGhost shows, dock overlay hides.
-    let tab_c = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l3).unwrap()[0]);
+    let tab_c = ws.update(cx, |ws, _| ws.dock().leaf_tabs(l3).unwrap()[0]);
     begin_drag(cx, format!("dock-tab-{tab_c}"));
     let outside = point(px(-40.), px(300.));
     move_drag(cx, outside);
@@ -1133,19 +1134,20 @@ fn tear_off_from_docked_pane_opens_new_window_and_collapses_leaf(cx: &mut TestAp
             .map(Path::to_path_buf)
     });
     assert_eq!(torn_path, Some(p(r"C:\c")));
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
     assert_dock_invariants(&ws, cx);
 
     // Tear off l2's sole tab -> 3rd window opens and source collapses cleanly to single-pane mode.
-    let tab_b = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_tabs(l2).unwrap()[0]);
+    let tab_b = ws.update(cx, |ws, _| ws.dock().leaf_tabs(l2).unwrap()[0]);
     begin_drag(cx, format!("dock-tab-{tab_b}"));
     drop_drag(cx, outside);
 
     assert_eq!(workspaces_open(cx).len(), 3);
-    assert!(
-        ws.update(cx, |ws, _| ws.dock().is_none()),
-        "source window collapses back to single-pane mode"
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
+        1,
+        "source window collapses back to 1 leaf"
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\a"]);
 }
@@ -1173,7 +1175,7 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     begin_drag(cx, "tab-1".to_owned());
     drop_drag(cx, point(area.right() - px(40.), area.center().y));
     assert_dock_invariants(&ws, cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
 
     // Round 2: split left leaf vertically, then outer-bottom, then split right horizontally -> 5 panes.
     for (zone_sel, outer) in [
@@ -1182,7 +1184,7 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
         ("dock-compass-left", false),
     ] {
         let (src_tab, target_leaf) = ws.update(cx, |ws, _| {
-            let dock = ws.dock().unwrap();
+            let dock = ws.dock();
             let leaves = dock.leaves();
             let multi = leaves
                 .iter()
@@ -1205,12 +1207,12 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
         let _ = outer;
         assert_dock_invariants(&ws, cx);
     }
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 5);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 5);
 
     // Round 3: center-merge two leaves back into leaf 0, then Esc-cancel a drag.
     for _ in 0..2 {
         let (src_tab, dst_leaf) = ws.update(cx, |ws, _| {
-            let dock = ws.dock().unwrap();
+            let dock = ws.dock();
             let leaves = dock.leaves();
             let dst = leaves[0];
             let src = *leaves.last().unwrap();
@@ -1223,11 +1225,11 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
         drop_drag(cx, center);
         assert_dock_invariants(&ws, cx);
     }
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
 
     // Reorder inside leaf 0's tab strip (now holds 3 tabs).
     let (l0, first_tab, last_tab) = ws.update(cx, |ws, _| {
-        let dock = ws.dock().unwrap();
+        let dock = ws.dock();
         let l0 = dock.leaves()[0];
         let tabs = dock.leaf_tabs(l0).unwrap();
         (l0, tabs[0], *tabs.last().unwrap())
@@ -1239,7 +1241,6 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     assert_eq!(
         ws.update(cx, |ws, _| *ws
             .dock()
-            .unwrap()
             .leaf_tabs(l0)
             .unwrap()
             .last()
@@ -1253,7 +1254,7 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
         settle(cx);
         assert_dock_invariants(&ws, cx);
     }
-    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 1);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
 
     // Reopen 2 closed tabs via ReopenClosedTab and dock again cleanly!
@@ -1264,9 +1265,13 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 3);
 
     let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
-    begin_drag(cx, "tab-2".to_owned());
+    let drag_tab_id = ws.update(cx, |ws, _| {
+        let leaf = ws.dock().active_leaf;
+        ws.dock().leaf_tabs(leaf).unwrap()[2]
+    });
+    begin_drag(cx, format!("dock-tab-{drag_tab_id}"));
     drop_drag(cx, point(area.center().x, area.bottom() - px(40.)));
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_dock_invariants(&ws, cx);
 }
 
@@ -1295,12 +1300,12 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
         ws.promote_to_dock(cx);
     });
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
     assert_dock_invariants(&ws, cx);
 
     let (left, right, tab_a) = ws.update(cx, |ws, _| {
-        let dock = ws.dock().unwrap();
+        let dock = ws.dock();
         let leaves = dock.leaves();
         (leaves[0], leaves[1], dock.leaf_tabs(leaves[0]).unwrap()[0])
     });
@@ -1316,7 +1321,6 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(right)
             .unwrap()
             .len()),
@@ -1335,7 +1339,6 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .len()),
@@ -1344,7 +1347,6 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(right)
             .unwrap()
             .len()),
@@ -1367,7 +1369,7 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
         let right = ws
             .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
             .expect("right");
-        let dock = ws.dock().unwrap();
+        let dock = ws.dock();
         let tab_a = dock.leaf_tabs(left).unwrap()[0];
         let tab_b = dock.leaf_tabs(right).unwrap()[0];
         (left, right, tab_a, tab_b)
@@ -1406,7 +1408,6 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(right)
             .unwrap()
             .to_vec()),
@@ -1415,7 +1416,6 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -1446,9 +1446,10 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
         Modifiers::none(),
     );
     settle(cx);
-    assert!(
-        ws.update(cx, |ws, _| ws.dock().is_none()),
-        "middle-clicking the pinned tab in a 2-leaf dock closes it and collapses to single-pane"
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
+        1,
+        "middle-clicking the pinned tab in a 2-leaf dock closes it and collapses to 1 leaf"
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\b"]);
 }
@@ -1468,7 +1469,7 @@ fn promote_to_dock_from_legacy_split_tab_parts_into_two_leaves(cx: &mut TestAppC
     wait_active(&ws, cx, r"C:\b");
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
     assert_dock_invariants(&ws, cx);
 }
@@ -1539,14 +1540,13 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
             .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
             .expect("right");
         ws.open_folder_in_dock_leaf(right, p(r"C:\c"), window, cx);
-        let tab_a = ws.dock().unwrap().leaf_tabs(left).unwrap()[0];
+        let tab_a = ws.dock().leaf_tabs(left).unwrap()[0];
         (left, right, tab_a)
     });
     wait_active(&ws, cx, r"C:\c");
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(right)
             .unwrap()
             .len()),
@@ -1559,11 +1559,10 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
         ws.close_other_tabs(c_ix, window, cx);
     });
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(
         ws.update(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -1602,27 +1601,27 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
         ws.open_saved_workspace("LegacySplit", window, cx);
     });
     wait_active(&ws, cx, r"C:\y");
-    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\x", r"C:\y"]);
     assert_eq!(active_folder(&ws, cx), r"C:\y");
 }
 
 /// `Alt+Shift+N` (`NewPaneBeside`) duplicates the active pane's current folder into a new tab
-/// docked to the right (`DockZone::Right`), both from single-pane mode and from an already-docked
+/// docked to the right (`DockZone::Right`), both from 1-pane mode and from an already-split
 /// leaf, focuses the new pane, and is a no-op on full-window pages like Settings.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     let dirs = [r"C:\alpha", r"C:\beta"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
-    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 1);
 
-    // 1. From single-pane mode: enters dock mode with 2 horizontal leaves, both on C:\alpha,
+    // 1. From 1-pane mode: splits into 2 horizontal leaves, both on C:\alpha,
     //    and focuses the new right leaf.
     cx.simulate_keystrokes("alt-shift-n");
     wait_active(&ws, cx, r"C:\alpha");
     let (left, right) = ws.update(cx, |ws, _| {
-        let dock = ws.dock().expect("Alt+Shift+N must enter dock mode");
+        let dock = ws.dock();
         assert_eq!(dock.leaf_count(), 2);
         let leaves = dock.leaves();
         assert_eq!(dock.active_leaf, leaves[1], "new right leaf must be active");
@@ -1648,7 +1647,7 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-shift-n");
     wait_active(&ws, cx, r"C:\beta");
     let third = ws.update(cx, |ws, _| {
-        let dock = ws.dock().unwrap();
+        let dock = ws.dock();
         assert_eq!(dock.leaf_count(), 3);
         let leaves = dock.leaves();
         assert_eq!(leaves[0], left);
@@ -1669,12 +1668,12 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     settle(cx);
     let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
-    let leaves_before = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    let leaves_before = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.simulate_keystrokes("alt-shift-n");
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
     assert_eq!(
-        ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()),
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
         leaves_before
     );
     // Close Settings to return to the docked panes.
@@ -1689,11 +1688,11 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
         ws.toggle_pin(active_ix, cx);
     });
     settle(cx);
-    let leaves_before_pin = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    let leaves_before_pin = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.simulate_keystrokes("alt-shift-n");
     wait_active(&ws, cx, r"C:\alpha");
     ws.read_with(cx, |ws, cx| {
-        assert_eq!(ws.dock().unwrap().leaf_count(), leaves_before_pin + 1);
+        assert_eq!(ws.dock().leaf_count(), leaves_before_pin + 1);
         let pinned = pinned_tabs(ws, cx);
         assert!(pinned[0], "original pinned tab stays pinned: {pinned:?}");
         assert!(
@@ -1705,13 +1704,13 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
 
     // 5. Home tab: Alt+Shift+N opens a new docked pane to the right and dims the unfocused Home
     //    pane on the left.
-    let leaves_before_home = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    let leaves_before_home = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.dispatch_action(crate::workspace::GoHome);
     settle(cx);
     cx.simulate_keystrokes("alt-shift-n");
     settle(cx);
     ws.read_with(cx, |ws, _| {
-        assert_eq!(ws.dock().unwrap().leaf_count(), leaves_before_home + 1);
+        assert_eq!(ws.dock().leaf_count(), leaves_before_home + 1);
     });
     assert!(
         cx.debug_bounds("unfocused-pane").is_some(),
@@ -1727,7 +1726,7 @@ fn assert_dock_dimming_and_footer(
     expected_dim: f32,
 ) {
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        ws.read_with(cx, |ws, _| ws.dock().active_leaf),
         expected_leaf
     );
     assert!(cx.debug_bounds("active-pane-outline").is_none());
@@ -1789,7 +1788,7 @@ fn alt_arrows_navigate_spatially_with_dimming_and_active_only_footer(cx: &mut Te
     wait_active(&ws, cx, r"C:\bl");
 
     let active_leaf =
-        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf);
+        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.dock().active_leaf);
 
     // Start at BL -> Alt+Up goes to TL; Alt+Up again at top edge is a no-op.
     assert_dock_dimming_and_footer(&ws, cx, bl, 0.35);
@@ -1890,7 +1889,7 @@ fn alt_left_right_switches_legacy_two_pane_split(cx: &mut TestAppContext) {
         ws.split(0, p(r"C:\right"), window, cx);
     });
     wait_active(&ws, cx, r"C:\right");
-    assert!(ws.read_with(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 1);
 
     // Up/Down are no-ops in a horizontal 2-pane split.
@@ -1932,7 +1931,11 @@ fn assert_dock_top_margin_and_tab_dimensions(cx: &mut TestAppContext, compact_ch
     settle(cx);
 
     // Measure single-pane tab and paper geometry before splitting.
-    let single_tab = bounds_of(cx, "tab-0".to_owned());
+    let single_tab_id = ws.read_with(cx, |ws, _| {
+        let dock = ws.dock();
+        dock.leaf_tabs(dock.active_leaf).unwrap()[0]
+    });
+    let single_tab = bounds_of(cx, format!("dock-tab-{single_tab_id}"));
     let single_paper = bounds_of(cx, "paper".to_owned());
     assert!(
         single_tab.top() > px(0.),
@@ -1943,7 +1946,7 @@ fn assert_dock_top_margin_and_tab_dimensions(cx: &mut TestAppContext, compact_ch
     cx.simulate_keystrokes("alt-shift-n");
     wait_active(&ws, cx, r"C:\alpha");
     let (left, right, left_tab_id, right_tab_id) = ws.read_with(cx, |ws, _| {
-        let dock = ws.dock().expect("entered dock mode");
+        let dock = ws.dock();
         let leaves = dock.leaves();
         let l = leaves[0];
         let r = leaves[1];
@@ -2174,8 +2177,8 @@ fn tab_tooltip_shows_full_path_and_copy_full_path_menu_action(cx: &mut TestAppCo
         (l, r)
     });
     wait_active(&ws, cx, other);
-    let left_tab_id = ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(left).unwrap()[0]);
-    let right_tab_id = ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(right).unwrap()[0]);
+    let left_tab_id = ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap()[0]);
+    let right_tab_id = ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap()[0]);
 
     let left_sel = format!("dock-tab-{left_tab_id}");
     assert_hover_tooltip(cx, left_sel.clone(), deep);
@@ -2244,7 +2247,7 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     wait_active(&ws, cx, r"C:\three");
 
     let left_tabs = ws.read_with(cx, |ws, _| {
-        ws.dock().unwrap().leaf_tabs(left).unwrap().to_vec()
+        ws.dock().leaf_tabs(left).unwrap().to_vec()
     });
     let [long_tab_id, other_tab_id, third_tab_id] = [left_tabs[0], left_tabs[1], left_tabs[2]];
     let long_index = tab_index_for_path(&ws, cx, long_dir);
@@ -2282,7 +2285,6 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     assert_eq!(
         ws.read_with(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -2301,7 +2303,6 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     assert_eq!(
         ws.read_with(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .to_vec()),
@@ -2382,7 +2383,7 @@ fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &m
     settle(cx);
 
     let left_tabs = ws.read_with(cx, |ws, _| {
-        ws.dock().unwrap().leaf_tabs(left).unwrap().to_vec()
+        ws.dock().leaf_tabs(left).unwrap().to_vec()
     });
     assert_eq!(left_tabs.len(), 6);
 
@@ -2426,7 +2427,6 @@ fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &m
     assert_eq!(
         ws.read_with(cx, |ws, _| ws
             .dock()
-            .unwrap()
             .leaf_tabs(left)
             .unwrap()
             .len()),
@@ -2463,7 +2463,7 @@ fn clicking_close_on_pinned_sole_dock_tab_collapses_leaf_and_last_tab_home(
         let r = ws
             .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\beta")), window, cx)
             .expect("split right");
-        let tab_a = ws.dock().unwrap().leaf_tabs(l).unwrap()[0];
+        let tab_a = ws.dock().leaf_tabs(l).unwrap()[0];
         (l, r, tab_a)
     });
     wait_active(&ws, cx, r"C:\beta");
@@ -2475,18 +2475,27 @@ fn clicking_close_on_pinned_sole_dock_tab_collapses_leaf_and_last_tab_home(
     let close_a = bounds_of(cx, format!("dock-tab-close-{tab_a}"));
     cx.simulate_click(close_a.center(), Modifiers::none());
     settle(cx);
-    assert!(
-        ws.read_with(cx, |ws, _| ws.dock().is_none()),
-        "closing the pinned sole tab of leaf {:?} must collapse dock to single-pane",
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().leaf_count()),
+        1,
+        "closing the pinned sole tab of leaf {:?} must collapse dock to 1 leaf",
         left
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\beta"]);
 
     // Pin the last remaining single-pane tab and click its `×` under LastTabAction::Home.
+    let last_tab_id = ws.read_with(cx, |ws, _| {
+        let dock = ws.dock();
+        dock.leaf_tabs(dock.active_leaf).unwrap()[0]
+    });
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     settle(cx);
-    assert_close_inside_tab(cx, "tab-0".to_owned(), "tab-close-0".to_owned());
-    let close_last = bounds_of(cx, "tab-close-0".to_owned());
+    assert_close_inside_tab(
+        cx,
+        format!("dock-tab-{last_tab_id}"),
+        format!("dock-tab-close-{last_tab_id}"),
+    );
+    let close_last = bounds_of(cx, format!("dock-tab-close-{last_tab_id}"));
     cx.simulate_click(close_last.center(), Modifiers::none());
     settle(cx);
     assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 1);
@@ -2600,7 +2609,7 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
     );
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        ws.read_with(cx, |ws, _| ws.dock().active_leaf),
         leaf2,
         "clicking tab under Pane 2 must switch active pane to Pane 2"
     );
@@ -2618,7 +2627,7 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
     cx.simulate_click(g1.center(), Modifiers::none());
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        ws.read_with(cx, |ws, _| ws.dock().active_leaf),
         leaf1,
         "clicking Pane 1 header must activate Pane 1"
     );
@@ -2627,9 +2636,9 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
     let close_mus = bounds_of(cx, format!("sidebar-tab-close-{ix_mus}"));
     cx.simulate_click(close_mus.center(), Modifiers::none());
     settle(cx);
-    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 3);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(leaf2).unwrap().len()),
+        ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(leaf2).unwrap().len()),
         1
     );
 
@@ -2640,7 +2649,7 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
     cx.simulate_click(close_doc.center(), Modifiers::none());
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_count()),
+        ws.read_with(cx, |ws, _| ws.dock().leaf_count()),
         2,
         "closing sole tab of Pane 2 collapses that pane"
     );
@@ -2650,5 +2659,101 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
         cx.debug_bounds("sidebar-pane-group-3").is_none(),
         "Pane 3 group removed after collapse"
     );
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Always-Dock Preview Pane works uniformly across 1-pane, 2-pane, and 3-pane docked layouts:
+/// - In 1-pane mode, `preview-pane` renders inside the single docked pane.
+/// - Splitting to 2 panes and 3 panes switches seamlessly to the unified right-hand `shared-preview`
+///   without overlapping panes, following whichever docked pane is active.
+/// - Toggling `preview_pane` off hides it cleanly, and collapsing 3 -> 2 -> 1 leaf restores the
+///   per-pane preview and sidebar pane groups (`Pane 1`, `Pane 2`, `Pane 3`) in lockstep.
+#[gpui::test]
+fn preview_pane_works_across_1_2_and_3_docked_panes(cx: &mut TestAppContext) {
+    let dirs = [r"C:\one", r"C:\two", r"C:\three"];
+    let (ws, cx) = dock_window(cx, &dirs, 1600., 900.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    settle(cx);
+
+    // 1-pane always-dock: single leaf, per-pane preview-pane drawn, Pane 1 in sidebar.
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 1);
+    assert!(cx.debug_bounds("dock-area").is_some());
+    assert!(
+        cx.debug_bounds("preview-pane").is_some(),
+        "1-pane always-dock must render preview-pane"
+    );
+    assert!(cx.debug_bounds("shared-preview").is_none());
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_none());
+
+    // 2-pane dock: unified right-hand shared-preview renders, Pane 1 & Pane 2 in sidebar.
+    let (leaf1, leaf2) = ws.update_in(cx, |ws, window, cx| {
+        let l1 = ws.dock().active_leaf;
+        let l2 = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\two")), window, cx)
+            .expect("leaf2");
+        (l1, l2)
+    });
+    wait_active(&ws, cx, r"C:\two");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    assert!(
+        cx.debug_bounds("shared-preview").is_some(),
+        "2-pane dock must render shared-preview"
+    );
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_some());
+
+    // 3-pane dock (L-shape): shared-preview still renders and follows active pane.
+    let leaf3 = ws.update_in(cx, |ws, window, cx| {
+        ws.split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\three")), window, cx)
+            .expect("leaf3")
+    });
+    wait_active(&ws, cx, r"C:\three");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 3);
+    assert!(
+        cx.debug_bounds("shared-preview").is_some(),
+        "3-pane dock must render shared-preview"
+    );
+    assert!(cx.debug_bounds("sidebar-pane-group-3").is_some());
+
+    // Switching active pane to leaf1 keeps shared-preview active and moves preview host to leaf1.
+    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(leaf1, window, cx));
+    settle(cx);
+    assert!(cx.debug_bounds("shared-preview").is_some());
+    assert!(ws.read_with(cx, |ws, cx| ws.active_view().read(cx).pane.preview_host.is_some()));
+
+    // Toggling preview_pane off hides shared-preview; toggling back on shows it again.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.preview_pane = false, cx));
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("shared-preview").is_none());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("shared-preview").is_some());
+
+    // Collapse leaf3 and leaf2 -> back to 1-pane always-dock with per-pane preview-pane restored.
+    ws.update_in(cx, |ws, window, cx| {
+        let t3 = ws.dock().leaf_tabs(leaf3).unwrap()[0];
+        let t2 = ws.dock().leaf_tabs(leaf2).unwrap()[0];
+        ws.close_tab_by_id(t3, window, cx);
+        ws.close_tab_by_id(t2, window, cx);
+    });
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 1);
+    assert!(cx.debug_bounds("shared-preview").is_none());
+    assert!(
+        cx.debug_bounds("preview-pane").is_some(),
+        "collapsing back to 1 pane must restore preview-pane"
+    );
+    assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pane-group-2").is_none());
     assert_dock_invariants(&ws, cx);
 }

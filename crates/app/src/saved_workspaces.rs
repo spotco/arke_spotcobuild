@@ -1048,6 +1048,7 @@ mod tests {
                 }),
             },
             active_leaf: 2,
+            synced: false,
             other: serde_json::Map::new(),
         };
         let mut ws = SavedWorkspace {
@@ -1091,6 +1092,7 @@ mod tests {
                     }),
                 },
                 active_leaf: 2,
+                synced: false,
                 other: serde_json::Map::new(),
             })
         );

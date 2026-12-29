@@ -145,7 +145,7 @@ fn compact_chrome_reclaims_vertical_space_across_single_split_and_dock_layouts(
         );
     });
     settle(cx);
-    let first_leaf = ws.update(cx, |ws, _| ws.dock().unwrap().leaves()[0]);
+    let first_leaf = ws.update(cx, |ws, _| ws.dock().leaves()[0]);
     ws.update_in(cx, |ws, window, cx| {
         ws.activate_dock_leaf(first_leaf, window, cx);
         ws.split_pane_in_direction(
@@ -156,7 +156,7 @@ fn compact_chrome_reclaims_vertical_space_across_single_split_and_dock_layouts(
         );
     });
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 4);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 4);
     assert!(!drawn(cx, "title-row"), "dock 2x2: no standalone title-row");
     assert!(!drawn(cx, "win-min") && !drawn(cx, "win-max") && !drawn(cx, "win-close"));
     let compact_dock = bounds(cx, "dock-area");
@@ -526,7 +526,7 @@ fn compact_chrome_is_safe_at_narrow_normal_and_multi_pane_layouts(cx: &mut TestA
         );
     });
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 3);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 3);
     assert!(!drawn(cx, "title-row"));
     let dock = bounds(cx, "dock-area");
     assert_eq!(
@@ -601,7 +601,7 @@ fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestApp
 fn arke_window_menu_disables_move_and_resize_when_maximized(cx: &mut TestAppContext) {
     let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
     let move_label = t!("window.move").into_owned();
-    let resize_label = t!("window.resize").into_owned();
+    let _resize_label = t!("window.resize").into_owned();
     let max_label = t!("window.maximize").into_owned();
     let restore_label = t!("window.restore").into_owned();
     let min_label = t!("window.minimize").into_owned();

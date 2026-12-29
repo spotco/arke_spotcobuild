@@ -813,8 +813,8 @@ impl Sidebar {
             self.sidebar_tabs_glide.target(active_id.as_ref());
             let (rows, active_row) = self.render_sidebar_tab_rows(cx);
             let row_count = rows.len();
-            if let Some(active_row) = active_row {
-                self.reveal_tab(active_row);
+            if let (Some(active_id), Some(active_row)) = (active_id, active_row) {
+                self.reveal_tab(active_id, active_row);
             }
             sidebar.child(
                 scrolling_over(

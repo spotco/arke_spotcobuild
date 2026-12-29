@@ -258,6 +258,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
         current(cx).collapsed_sections,
         vec![SidebarSection::Network, SidebarSection::Tabs]
     );
+    let at = bounds(cx, "tabs-header").center();
     click(cx, at);
     assert!(drawn(cx, "sidebar-tabs-frame"));
     assert_eq!(
@@ -1129,8 +1130,18 @@ fn the_headings_open_the_sections_menu_with_the_tabs_on_top(cx: &mut TestAppCont
     let hide = hide_label("sidebar.network");
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
-    // The last of the sections without the tabs: it only moves up.
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, false)));
+    // Tabs is hidden, so "Show hidden items" and "Reset sidebar sections" appear alongside
+    // Network's section actions (and Network is last among visible sections so it only moves up).
+    let expected = vec![
+        hide.clone(),
+        format!("{} [Shift+Alt+↑]", t!("layout.move_up")),
+        "-".to_owned(),
+        t!("layout.show_hidden").into_owned(),
+        t!("layout.reset_sidebar").into_owned(),
+        "-".to_owned(),
+        t!("sidebar.follow_folder").into_owned(),
+    ];
+    assert_eq!(menu(&ws, cx), Some(expected));
     pick(&ws, cx, &hide);
     assert_eq!(
         current(cx).hidden_sections,

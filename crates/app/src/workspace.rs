@@ -475,14 +475,21 @@ pub(crate) struct Workspace {
     services: Services,
     tabs: Vec<Tab>,
     pub(crate) active: usize,
-    /// Tabs on top, the window split: its two sides, each with tabs of its own (`sides.rs`).
-    sides: Option<sides::Sides>,
-    /// Recursive binary dock layout tree when the window has arbitrarily docked panes (`dock.rs`).
-    dock: Option<DockTree>,
+    /// Recursive binary dock layout tree, always active from 1 pane through N panes (`dock.rs`).
+    dock: DockTree,
+    /// Shared 2-pane state (synchronized browsing and folder comparison when 2 panes are open).
+    dock_pair: sides::Pair,
+    /// Tab just created by `ToggleSplit` / `start_split` on the same folder: unsplitting before
+    /// it is used closes it instead of leaving a duplicate tab behind (#796).
+    fresh_split_tab: Option<u64>,
     /// Painted bounds of the pane area and every docked leaf / split container (`dock.rs`).
     dock_bounds: Rc<std::cell::RefCell<DockBoundsCache>>,
-    /// The split tabs taken apart when the tabs moved to the top (`sides.rs`).
-    parted: Option<sides::Parted>,
+    /// Per-leaf horizontal scroll handles for `dock-tab-scroll` so newly active off-screen tabs
+    /// auto-reveal cleanly.
+    dock_scrolls: std::cell::RefCell<std::collections::HashMap<dock::DockLeafId, gpui::ScrollHandle>>,
+    /// Last `(active_tab_id, strip_width)` revealed per docked leaf.
+    dock_revealed:
+        std::cell::RefCell<std::collections::HashMap<dock::DockLeafId, (u64, gpui::Pixels)>>,
     /// Recently closed tabs, newest last (Ctrl+Shift+T).
     closed: Vec<tabs::ClosedTab>,
     /// The sidebar's own state: trees, menu, scrolling, keyboard, peek (`sidebar.rs` keeps it).
@@ -787,10 +794,12 @@ impl Workspace {
             services,
             tabs: Vec::new(),
             active: 0,
-            sides: None,
-            dock: None,
+            dock: DockTree::new_single(Vec::new(), 0),
+            dock_pair: sides::Pair::default(),
+            fresh_split_tab: None,
             dock_bounds: Rc::default(),
-            parted: None,
+            dock_scrolls: std::cell::RefCell::default(),
+            dock_revealed: std::cell::RefCell::default(),
             sidebar,
             menu: None,
             sub_menu: None,
@@ -841,7 +850,10 @@ impl Workspace {
             status_said: status_read::StatusSaid::default(),
         };
         let pane = this.make_pane(start_path, bench, started_at, window, cx);
-        this.tabs.push(Tab::new(pane));
+        let first_tab = Tab::new(pane);
+        let first_id = first_tab.id;
+        this.tabs.push(first_tab);
+        this.dock = DockTree::new_single(vec![first_id], first_id);
         if let Some(session) = restore {
             this.restore_session(&session, window, cx);
         }
@@ -967,8 +979,16 @@ fn drag_area_of(id: &'static str, ws: gpui::WeakEntity<Workspace>) -> gpui::Stat
 /// The tab strip's own row after its tabs: a drag area whose right click is the window menu with
 /// "Edit layout…" at its end, so the editor is reachable from a place that can't be hidden.
 fn strip_drag_area(cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    strip_drag_area_for("strip-drag", cx)
+}
+
+/// [`strip_drag_area`] with a caller-provided unique element ID (for per-pane dock strips).
+fn strip_drag_area_for(
+    id: impl Into<gpui::ElementId>,
+    cx: &mut Context<Workspace>,
+) -> gpui::Stateful<gpui::Div> {
     drag_area_opening(
-        "strip-drag",
+        id,
         cx.entity().downgrade(),
         Workspace::open_strip_menu,
     )
@@ -979,7 +999,7 @@ type OpenMenu = fn(&mut Workspace, gpui::Point<gpui::Pixels>, &Window, &mut Cont
 
 /// A window drag area whose right click opens a menu with `open`.
 fn drag_area_opening(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     ws: gpui::WeakEntity<Workspace>,
     open: OpenMenu,
 ) -> gpui::Stateful<gpui::Div> {

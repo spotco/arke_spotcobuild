@@ -422,7 +422,6 @@ impl Workspace {
                 super::PaneTarget::DockLeaf(leaf_id) => {
                     self.activate_dock_leaf(leaf_id, window, cx);
                 }
-                super::PaneTarget::Side(right) => self.activate_side(right, window, cx),
                 super::PaneTarget::Single => self.focus_active(window, cx),
             },
             SidebarAction::MapDrive => {

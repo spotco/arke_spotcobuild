@@ -333,13 +333,21 @@ pub(crate) fn hit_test_dock_target(
             .allows_leaf_zone(leaf, zone)
             .then_some(DockDropTarget::Leaf { leaf, zone });
     }
-    // Single-pane or legacy 2-pane mode: promote on drop along the chosen root edge.
-    if let Some(compass) = CompassGeometry::in_bounds(area)
+    // Single-pane docked mode (1 leaf): ignore hovers over its own tab strip so horizontal tab
+    // reordering stays unobstructed, and center the compass over the pane content area.
+    if cache.strip_at(pos).is_some() {
+        return None;
+    }
+    let content = cache
+        .leaf_at(pos)
+        .and_then(|(leaf, _)| cache.leaf_content_bounds(leaf))
+        .unwrap_or(area);
+    if let Some(compass) = CompassGeometry::in_bounds(content)
         && let Some(zone) = compass.zone_at(pos)
     {
         return DockDragContext::allows_root_zone(zone).then_some(DockDropTarget::Root { zone });
     }
-    let zone = edge_or_center_zone(pos, area, LEAF_EDGE_FRACTION);
+    let zone = edge_or_center_zone(pos, content, LEAF_EDGE_FRACTION);
     DockDragContext::allows_root_zone(zone).then_some(DockDropTarget::Root { zone })
 }
 
@@ -695,53 +703,22 @@ impl Workspace {
     fn dock_drag_context(&self) -> Option<DockDragContext> {
         let from = self.tab_drag.tab?;
         let tab_id = self.tabs.get(from)?.id;
-        if let Some(dock) = self.dock() {
-            let source_leaf = dock.leaf_of_tab(tab_id);
-            let source_leaf_tab_count = source_leaf
-                .and_then(|leaf| dock.leaf_tabs(leaf))
-                .map_or(0, <[u64]>::len);
-            Some(DockDragContext {
-                source_leaf,
-                source_leaf_tab_count,
-                leaf_count: dock.leaf_count(),
-            })
-        } else {
-            Some(DockDragContext {
-                source_leaf: None,
-                source_leaf_tab_count: 0,
-                leaf_count: 0,
-            })
-        }
+        let dock = self.dock();
+        let source_leaf = dock.leaf_of_tab(tab_id);
+        let source_leaf_tab_count = source_leaf
+            .and_then(|leaf| dock.leaf_tabs(leaf))
+            .map_or(0, <[u64]>::len);
+        Some(DockDragContext {
+            source_leaf,
+            source_leaf_tab_count,
+            leaf_count: dock.leaf_count(),
+        })
     }
 
-    /// Whether `pos` lies inside the floating horizontal pin-drop zone above the pane area.
-    fn in_floating_pin_zone(&self, pos: Point<Pixels>, cx: &App) -> bool {
-        if self.dock.is_some() {
-            return false;
-        }
-        let floating_shown = theme::sidebar_gone()
-            || theme::sidebar_collapsed()
-            || super::sidebar::section_hidden(crate::settings::SidebarSection::Tabs, cx);
-        if !floating_shown {
-            return false;
-        }
-        let Some(from) = self.tab_drag.tab else {
-            return false;
-        };
-        if self.tabs.get(from).is_none_or(|t| t.pinned) {
-            return false;
-        }
-        let zone = Bounds::new(
-            point(
-                theme::sidebar_width() + theme::s_8(),
-                self.floating_pin_zone_top(cx),
-            ),
-            size(
-                theme::sidebar_full_width() - theme::s_16(),
-                theme::h_row_side(),
-            ),
-        );
-        zone.contains(&pos)
+    /// Floating horizontal pin-drop zone is suppressed in always-dock mode so dragging tabs to
+    /// dock or reorder never accidentally pins them.
+    const fn in_floating_pin_zone(&self, _pos: Point<Pixels>, _cx: &App) -> bool {
+        false
     }
 
     /// Updates the drag-to-dock overlay state from the live pointer coordinates `pos`.

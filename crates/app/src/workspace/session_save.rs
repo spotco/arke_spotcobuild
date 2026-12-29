@@ -193,7 +193,7 @@ impl Workspace {
             if shown.is_some_and(|s| s.has(tab.id)) {
                 shown_tabs.push(kept);
             }
-            if self.sides.is_some() || self.dock.is_some() {
+            if !self.dock.is_single_leaf() {
                 ids.push(tab.id);
             }
             kept += 1;

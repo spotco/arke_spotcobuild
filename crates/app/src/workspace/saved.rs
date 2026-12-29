@@ -518,18 +518,14 @@ impl Workspace {
         self.saved.shown = None;
         self.restore_shown_workspace(to.workspace.as_ref(), &ids, None);
         self.saved.expand = false;
-        let restored_dock = self.restore_dock(to.dock.as_ref(), &ids, cx);
-        if !restored_dock {
-            self.restore_sides(to.split.as_ref(), &ids, cx);
-            self.sort_tabs();
-            let active = ids.get(to.active).copied().flatten();
-            let active = active.or_else(|| ids.iter().copied().flatten().next());
-            self.active = self
-                .tabs
-                .iter()
-                .position(|t| Some(t.id) == active)
-                .unwrap_or(0);
-        }
+        let active = ids.get(to.active).copied().flatten();
+        let active = active.or_else(|| ids.iter().copied().flatten().next());
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| Some(t.id) == active)
+            .unwrap_or(0);
+        self.restore_dock(to.dock.as_ref(), to.split.as_ref(), &ids, cx);
         self.note_kept_histories(&with_steps, cx);
         self.focus_active(window, cx);
         cx.notify();

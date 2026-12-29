@@ -92,12 +92,13 @@ impl Workspace {
         self.note_shown();
         let now = self.active_view().entity_id();
         let mut last = self.nav.last_shown;
-        // Only a change of tab is a step: moving between the two folders shown is not.
+        // Only a change of tab is a step: moving between the folders shown is not.
         let was_shown = last.contains(&Some(now));
-        if self.sides.is_none() {
+        if self.dock.is_single_leaf() {
             last[1] = None;
         }
-        let before = last[usize::from(self.right_in_use())].replace(now);
+        let slot = usize::from(self.shown().active() > 0);
+        let before = last[slot].replace(now);
         self.nav.last_shown = last;
         if let Some(before) = before
             && !was_shown

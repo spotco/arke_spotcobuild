@@ -81,10 +81,8 @@ pub(super) struct TabsOrigin {
     tabs: Vec<TabOrigin>,
     /// The tab in use.
     active: Option<u64>,
-    /// The tabs the window's two sides showed.
-    shown: Option<[u64; 2]>,
     /// Recursive dock layout as it was when the drag started.
-    dock: Option<super::dock::DockTree>,
+    dock: super::dock::DockTree,
 }
 
 /// What a drag can change of a tab, as it was when the drag started.
@@ -387,13 +385,10 @@ impl Workspace {
             if from_tab_id == over_tab_id {
                 return;
             }
-            let Some(dock) = &mut self.dock else {
-                return;
-            };
-            if dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
+            if self.dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
                 return;
             }
-            let Some(tabs) = dock.leaf_tabs(leaf_id) else {
+            let Some(tabs) = self.dock.leaf_tabs(leaf_id) else {
                 return;
             };
             let (Some(from_pos), Some(over_pos)) = (
@@ -411,9 +406,35 @@ impl Workspace {
             ) {
                 return;
             }
-            if dock.move_tab_to_leaf(from_tab_id, leaf_id, Some(over_pos)) {
+            let from_pinned = self.tabs.get(from).is_some_and(|t| t.pinned);
+            let over_pinned = self
+                .tabs
+                .iter()
+                .find(|t| t.id == over_tab_id)
+                .is_some_and(|t| t.pinned);
+            if from_pinned && !over_pinned {
+                self.tabs[from].pinned = false;
+                self.tabs[from].name = None;
+            }
+            let target_pos = if !from_pinned && over_pinned {
+                tabs.iter()
+                    .filter(|&&id| {
+                        self.tabs
+                            .iter()
+                            .find(|t| t.id == id)
+                            .is_some_and(|t| t.pinned)
+                    })
+                    .count()
+            } else {
+                over_pos
+            };
+            if self
+                .dock
+                .move_tab_to_leaf(from_tab_id, leaf_id, Some(target_pos))
+            {
                 self.tab_drag.moved = true;
-                self.sync_active_from_dock();
+                self.sync_tabs_from_dock();
+                self.tab_drag.tab = self.tabs.iter().position(|t| t.id == from_tab_id);
                 cx.notify();
             }
             return;
@@ -435,53 +456,21 @@ impl Workspace {
         self.reorder_dragged_tab(from, over, cx);
     }
 
-    /// A tab dragged over the strip of side `right`, coming from the other side: it goes over
-    /// there at once, between the tabs under the pointer, and that side shows it. The last tab
-    /// of its side only goes when it is let go, as the side goes with it.
-    pub(super) fn on_tab_over_strip(
+    /// A tab dragged over another strip (no-op under always-dock where each leaf owns its strip).
+    pub(super) const fn on_tab_over_strip(
         &mut self,
-        right: bool,
-        e: &DragMoveEvent<DraggedTab>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _right: bool,
+        _e: &DragMoveEvent<DraggedTab>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
     ) {
-        let at = e.event.position;
-        let Some(from) = self.tab_drag.tab else {
-            return;
-        };
-        if self.tab_drag.moved
-            || !self.two_strips()
-            || self.is_right(from) == right
-            || !e.bounds.contains(&at)
-            || self.side_range(!right).len() < 2
-        {
-            return;
-        }
-        self.tab_to_strip(from, right, at, window, cx);
-        self.tab_drag.tab = Some(self.active);
-        self.tab_drag.moved = true;
     }
 
-    /// Moves tab `from` to side `right`, between the tabs of its strip at `at`.
-    fn tab_to_strip(
-        &mut self,
-        from: usize,
-        right: bool,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let slot = self.strip_index(at, right, cx);
-        self.tab_drag.tabs.moving();
-        self.move_to_side(from, right, Some(slot), cx);
-        self.focus_active(window, cx);
-    }
-
-    /// A tab let go on the strip of side `right` (`None`: the only strip): from the other side it
-    /// goes over there, else it ends where the drag has it, or with `end` after the last tab.
+    /// A tab let go on a window-level strip (e.g. full-window page or title-bar strip): ends where
+    /// the drag has it, or with `end` after the last tab.
     pub(super) fn drop_tab_on_strip(
         &mut self,
-        right: Option<bool>,
+        _right: Option<bool>,
         end: bool,
         dragged: &DraggedTab,
         window: &mut Window,
@@ -493,9 +482,7 @@ impl Workspace {
         let Some(id) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
-        if let Some(right) = right.filter(|&right| self.is_right(from) != right) {
-            self.tab_to_strip(from, right, window.mouse_position(), window, cx);
-        } else if end {
+        if end {
             // The tabs after it slide over.
             self.tab_drag.tabs.moving();
             self.move_tab(from, self.tabs.len(), cx);
@@ -519,13 +506,12 @@ impl Workspace {
                 })
                 .collect(),
             active: self.tabs.get(self.active).map(|t| t.id),
-            shown: self.sides.as_ref().map(|s| s.shown),
             dock: self.dock.clone(),
         });
     }
 
-    /// Esc during a tab drag: the tabs go back to the order (and pinned group, with their names, and
-    /// side) they had when it started, the tab in use then back in front.
+    /// Esc during a tab drag: the tabs go back to the order (and pinned group, with their names)
+    /// they had when it started, the tab in use then back in front.
     pub(super) fn restore_tabs_origin(&mut self, cx: &mut Context<Self>) {
         let Some(origin) = self.tab_drag.tabs_origin.take() else {
             return;
@@ -550,13 +536,8 @@ impl Workspace {
         {
             self.active = ix;
         }
-        if let (Some(sides), Some(shown)) = (&mut self.sides, origin.shown) {
-            sides.shown = shown;
-        }
-        if let Some(dock) = origin.dock {
-            self.dock = Some(dock);
-            self.sync_active_from_dock();
-        }
+        self.dock = origin.dock;
+        self.sync_active_from_dock();
         // They slide back from where they are drawn.
         self.tab_drag.tabs.moving();
         cx.notify();
@@ -592,26 +573,6 @@ impl Workspace {
             return None;
         }
         view.read(cx).current_path().map(Path::to_path_buf)
-    }
-
-    /// While an unpinned tab is being dragged: the drop zone that pins it. The caller places it.
-    /// Suppressed in dock mode so dragging tabs to dock/reorder cannot accidentally pin them.
-    pub(super) fn pin_drop_zone(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        if self.dock.is_some() {
-            return None;
-        }
-        let from = self.tab_drag.tab?;
-        if self.tabs.get(from).is_none_or(|t| t.pinned) {
-            return None;
-        }
-        Some(pin_zone(cx.listener(
-            |this, dragged: &DraggedTab, _, cx| {
-                this.drop_tab_to_pin(dragged, cx);
-            },
-        )))
     }
 
     /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
@@ -733,9 +694,7 @@ impl Sidebar {
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
             .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
-                let over = this.tabs.iter().find(|t| t.id == id);
-                let right = this.sides.as_ref().and(over).map(|t| t.right);
-                this.drop_tab_on_strip(right, false, dragged, window, cx);
+                this.drop_tab_on_strip(None, false, dragged, window, cx);
             }))
             .child(inner)
             .into_any_element()
@@ -775,9 +734,6 @@ impl Sidebar {
                                 cx,
                             );
                         }
-                    }
-                    super::sidebar::PaneTarget::Side(right) => {
-                        this.drop_tab_on_strip(Some(right), false, dragged, window, cx);
                     }
                     super::sidebar::PaneTarget::Single => {
                         this.drop_tab_on_strip(None, false, dragged, window, cx);

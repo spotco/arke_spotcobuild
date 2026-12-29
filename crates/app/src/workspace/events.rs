@@ -308,14 +308,7 @@ impl Workspace {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
             ExplorerEvent::FocusOtherPane => {
-                if self.dock.is_some() {
-                    self.focus_next_pane(true, window, cx);
-                } else if let Some(beside) = self.beside(Spot {
-                    tab: tab_ix,
-                    pane: pane_ix,
-                }) {
-                    self.activate_pane(beside.tab, beside.pane, window, cx);
-                }
+                self.focus_next_pane(true, window, cx);
             }
             ExplorerEvent::StepStop(forward) => {
                 self.step_stop(*forward, window, cx);
@@ -339,24 +332,14 @@ impl Workspace {
         names: &[std::sync::Arc<str>],
         cx: &mut Context<Self>,
     ) {
-        if self.dock.is_some() {
-            for spot in self.shown().spots() {
-                if spot != from {
-                    self.view_at(spot).update(cx, |e, cx| {
-                        if e.current_path() == Some(dir) {
-                            e.select_arrived(names.to_vec(), cx);
-                        }
-                    });
-                }
+        for spot in self.shown().spots() {
+            if spot != from {
+                self.view_at(spot).update(cx, |e, cx| {
+                    if e.current_path() == Some(dir) {
+                        e.select_arrived(names.to_vec(), cx);
+                    }
+                });
             }
-            return;
-        }
-        if let Some(beside) = self.beside(from) {
-            self.view_at(beside).update(cx, |e, cx| {
-                if e.current_path() == Some(dir) {
-                    e.select_arrived(names.to_vec(), cx);
-                }
-            });
         }
     }
 }

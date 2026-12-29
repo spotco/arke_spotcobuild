@@ -370,9 +370,7 @@ impl Workspace {
                 self.opener_run = None;
             }
             self.active = ix;
-            if let Some(dock) = &mut self.dock {
-                dock.activate_tab(self.tabs[ix].id);
-            }
+            self.dock.activate_tab(self.tabs[ix].id);
             self.focus_active(window, cx);
             cx.notify();
         }
@@ -392,9 +390,7 @@ impl Workspace {
             tab.active_pane = pane_ix;
             let id = tab.id;
             self.active = tab_ix;
-            if let Some(dock) = &mut self.dock {
-                dock.activate_tab(id);
-            }
+            self.dock.activate_tab(id);
             self.focus_active(window, cx);
             cx.notify();
         }
@@ -532,12 +528,9 @@ impl Workspace {
     pub(super) fn close_replaced(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         let mut together = Together::Last;
         let front = self.tabs.get(self.active).map(|t| t.id);
-        // From the back, so indices stay valid; the first closed is restored last.
-        for ix in (0..self.tabs.len()).rev() {
+        // Re-locate from the back on every removal so any tab ordering update never skips an ID.
+        while let Some(ix) = self.tabs.iter().rposition(|t| ids.contains(&t.id)) {
             let id = self.tabs[ix].id;
-            if !ids.contains(&id) {
-                continue;
-            }
             if let Some(closed) = self.closed_tab(ix, cx) {
                 self.push_closed(ClosedTab {
                     together,
@@ -554,11 +547,9 @@ impl Workspace {
     /// Ctrl+Shift+T. Returns them, for where Back and Forward went in each.
     pub(super) fn put_away(&mut self, ids: &[u64], cx: &mut Context<Self>) -> Vec<ClosedTab> {
         let mut away = Vec::with_capacity(ids.len());
-        for ix in (0..self.tabs.len()).rev() {
-            if ids.contains(&self.tabs[ix].id) {
-                away.extend(self.closed_tab(ix, cx));
-                self.take_tab(ix, cx);
-            }
+        while let Some(ix) = self.tabs.iter().rposition(|t| ids.contains(&t.id)) {
+            away.extend(self.closed_tab(ix, cx));
+            self.take_tab(ix, cx);
         }
         away
     }
@@ -737,9 +728,8 @@ impl Workspace {
         self.open_tab(path, ix + 1, true, window, cx);
     }
 
-    /// Tab context menu "Close other tabs": keeps only `keep` (scoped to its docked leaf in
-    /// dock mode, or its side in legacy dual-pane mode). Closed tabs can be restored with
-    /// Ctrl+Shift+T.
+    /// Tab context menu "Close other tabs": keeps only `keep` in its docked leaf. Closed tabs can
+    /// be restored with Ctrl+Shift+T.
     pub(crate) fn close_other_tabs(
         &mut self,
         keep: usize,
@@ -749,9 +739,8 @@ impl Workspace {
         let Some(id) = self.tabs.get(keep).map(|t| t.id) else {
             return;
         };
-        if let Some(dock) = &self.dock
-            && let Some(leaf) = dock.leaf_of_tab(id)
-            && let Some(leaf_tabs) = dock.leaf_tabs(leaf)
+        if let Some(leaf) = self.dock.leaf_of_tab(id)
+            && let Some(leaf_tabs) = self.dock.leaf_tabs(leaf)
         {
             let doomed: Vec<u64> = leaf_tabs
                 .iter()
@@ -761,11 +750,11 @@ impl Workspace {
             self.close_tabs_by_id(&doomed, Some(id), window, cx);
             return;
         }
-        // On its side of the window: the others on the same strip.
-        let doomed: Vec<u64> = self.tabs[self.side_range(self.is_right(keep))]
+        let doomed: Vec<u64> = self
+            .tabs
             .iter()
             .map(|t| t.id)
-            .filter(|other| *other != id)
+            .filter(|&other| other != id)
             .collect();
         self.close_tabs_by_id(&doomed, Some(id), window, cx);
     }
@@ -784,7 +773,8 @@ impl Workspace {
     }
 
     /// Tab context menu "Close tabs to the right" ("below" in the vertical list, #457): closes
-    /// the tabs after `from` that aren't pinned. Closed tabs can be restored with Ctrl+Shift+T.
+    /// the tabs after `from` in its docked leaf that aren't pinned. Closed tabs can be restored
+    /// with Ctrl+Shift+T.
     pub(crate) fn close_tabs_after(
         &mut self,
         from: usize,
@@ -794,9 +784,8 @@ impl Workspace {
         let Some(keep) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
-        if let Some(dock) = &self.dock
-            && let Some(leaf) = dock.leaf_of_tab(keep)
-            && let Some(leaf_tabs) = dock.leaf_tabs(leaf)
+        if let Some(leaf) = self.dock.leaf_of_tab(keep)
+            && let Some(leaf_tabs) = self.dock.leaf_tabs(leaf)
             && let Some(pos) = leaf_tabs.iter().position(|&id| id == keep)
         {
             let doomed: Vec<u64> = leaf_tabs[pos + 1..]
@@ -812,9 +801,7 @@ impl Workspace {
             self.close_tabs_by_id(&doomed, Some(keep), window, cx);
             return;
         }
-        // On its side of the window: those after it on the same strip.
-        let end = self.side_range(self.is_right(from)).end;
-        let doomed: Vec<u64> = self.tabs[from + 1..end]
+        let doomed: Vec<u64> = self.tabs[from + 1..]
             .iter()
             .filter(|t| !t.pinned)
             .map(|t| t.id)
@@ -826,10 +813,10 @@ impl Workspace {
     /// them shows. Of the tabs on one folder the first stays; but a pinned one, and the active
     /// tab (and every visible docked pane's active tab), always stay (and then the ones that are
     /// not either go). The same folder spelled differently (`C:\Work`, `c:\work\`) counts as one.
-    /// A split tab, and a tab with a page over its folder, neither count nor close. The window's
-    /// sides or docked panes count apart.
+    /// A split tab, and a tab with a page over its folder, neither count nor close. Docked panes
+    /// count apart.
     pub(crate) fn duplicate_tabs(&self, cx: &App) -> Vec<u64> {
-        let keys: Vec<Option<(Option<super::dock::DockLeafId>, bool, String)>> = self
+        let keys: Vec<Option<(Option<super::dock::DockLeafId>, String)>> = self
             .tabs
             .iter()
             .enumerate()
@@ -845,22 +832,20 @@ impl Workspace {
                     .read(cx)
                     .display_path()
                     .map(arke_core::path::key)?;
-                let leaf = self.dock.as_ref().and_then(|d| d.leaf_of_tab(tab.id));
-                Some((leaf, self.is_right(ix), key))
+                let leaf = self.dock.leaf_of_tab(tab.id);
+                Some((leaf, key))
             })
             .collect();
-        let beside = self.beside_tab();
         let visible_dock_tabs: std::collections::HashSet<u64> = self
             .dock
-            .as_ref()
-            .map_or_default(|d| d.active_tabs().into_iter().map(|(_, id)| id).collect());
+            .active_tabs()
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect();
         let stays = |ix: usize, tab: &Tab| {
-            tab.pinned
-                || ix == self.active
-                || Some(ix) == beside
-                || visible_dock_tabs.contains(&tab.id)
+            tab.pinned || ix == self.active || visible_dock_tabs.contains(&tab.id)
         };
-        let mut held: std::collections::HashSet<&(Option<super::dock::DockLeafId>, bool, String)> =
+        let mut held: std::collections::HashSet<&(Option<super::dock::DockLeafId>, String)> =
             std::collections::HashSet::new();
         for (ix, tab) in self.tabs.iter().enumerate() {
             if let Some(key) = &keys[ix]
@@ -939,33 +924,57 @@ impl Workspace {
             .position(|t| t.id == active_id)
             .or_else(|| self.tabs.iter().position(|t| Some(t.id) == fallback))
             .unwrap_or(0);
+        if let Some(tab) = self.tabs.get(self.active) {
+            self.dock.activate_tab(tab.id);
+        }
+        self.sync_tabs_from_dock();
         self.focus_active(window, cx);
         cx.notify();
     }
 
-    /// Pins or unpins a tab. Pinning moves it to the end of the pinned tabs of its side,
-    /// unpinning to just after them.
+    /// Pins or unpins a tab. Pinning moves it to the end of its leaf's pinned tabs, unpinning to
+    /// just after them, keeping `self.dock` and `self.tabs` in lockstep.
     pub(crate) fn toggle_pin(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(ix) else {
             return;
         };
         tab.pinned = !tab.pinned;
+        let now_pinned = tab.pinned;
+        let tab_id = tab.id;
         tab.hold_all();
         // The name goes with the pin.
         tab.name = None;
         if let Some(merged) = &mut tab.merged {
             merged.repinned();
         }
-        // The flag is already flipped: the count now includes (or leaves out) this tab.
-        let side = self.side_range(self.is_right(ix));
-        let pinned = self.tabs[side.clone()].iter().filter(|t| t.pinned).count();
-        let to = side.start
-            + if self.tabs[ix].pinned {
-                pinned - 1
+        if let Some(leaf) = self.dock.leaf_of_tab(tab_id)
+            && let Some(ids) = self.dock.leaf_tabs(leaf)
+        {
+            let pinned_in_leaf = ids
+                .iter()
+                .filter(|&&id| {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.pinned)
+                })
+                .count();
+            let to_leaf = if now_pinned {
+                pinned_in_leaf.saturating_sub(1)
             } else {
-                pinned
+                pinned_in_leaf
             };
-        self.move_tab(ix, to, cx);
+            let prev_active = self.dock.active_leaf;
+            let prev_leaf_active = self.dock.active_tab_of(leaf);
+            self.dock.move_tab_to_leaf(tab_id, leaf, Some(to_leaf));
+            if let Some(prev) = prev_leaf_active
+                && let Some(super::DockNode::Leaf { active, .. }) = self.dock.leaf_mut(leaf)
+            {
+                *active = prev;
+            }
+            self.dock.active_leaf = prev_active;
+        }
+        self.sync_tabs_from_dock();
         self.sync_locks(cx);
         cx.notify();
     }
@@ -1315,12 +1324,51 @@ impl Workspace {
         }
     }
 
-    /// Moves tab `from` to position `to` (after it when dragging down, before it when dragging up),
-    /// kept on its side of the pinned tabs. Returns where it went. The active tab stays the same
-    /// tab regardless of reordering.
+    /// Moves tab `from` to position `to` within its owning docked leaf (respecting that leaf's
+    /// pinned prefix) and mirrors the canonical order into `self.tabs`. Returns where it went.
     pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> usize {
         if from >= self.tabs.len() {
             return from;
+        }
+        let tab_id = self.tabs[from].id;
+        let is_pinned = self.tabs[from].pinned;
+        if let Some(leaf) = self.dock.leaf_of_tab(tab_id)
+            && let Some(ids) = self.dock.leaf_tabs(leaf)
+        {
+            let pins_in_leaf = ids
+                .iter()
+                .filter(|&&id| {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.pinned)
+                })
+                .count();
+            let raw_leaf_to = if to >= self.tabs.len() {
+                ids.len().saturating_sub(1)
+            } else {
+                let target_id = self.tabs[to].id;
+                ids.iter()
+                    .position(|&id| id == target_id)
+                    .unwrap_or_else(|| ids.len().saturating_sub(1))
+            };
+            let clamped = if is_pinned {
+                raw_leaf_to.min(pins_in_leaf.saturating_sub(1))
+            } else {
+                raw_leaf_to.clamp(pins_in_leaf, ids.len().saturating_sub(1))
+            };
+            let prev_active = self.dock.active_leaf;
+            let prev_leaf_active = self.dock.active_tab_of(leaf);
+            self.dock.move_tab_to_leaf(tab_id, leaf, Some(clamped));
+            if let Some(prev) = prev_leaf_active
+                && let Some(super::DockNode::Leaf { active, .. }) = self.dock.leaf_mut(leaf)
+            {
+                *active = prev;
+            }
+            self.dock.active_leaf = prev_active;
+            self.sync_tabs_from_dock();
+            cx.notify();
+            return self.tabs.iter().position(|t| t.id == tab_id).unwrap_or(from);
         }
         let to = self.clamp_move(from, to);
         if from == to {

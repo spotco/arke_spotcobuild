@@ -37,15 +37,23 @@ impl Sidebar {
     /// The active tab is scrolled into view in the vertical tab list each time it changes (opened,
     /// switched to with keys), and again when the list changes height. Only as far as needed: a
     /// tab already in view stays where it is. Uses last frame's layout, like the tab strip on top.
-    pub(super) fn reveal_tab(&self, active: usize) {
+    pub(super) fn reveal_tab(&self, active_id: u64, active: usize) {
         let scroll = &self.tabs_scroll;
-        let reveal = (active, scroll.bounds().size.height);
-        if self.tabs_revealed.get() == Some(reveal) || reveal.1 <= px(0.) {
+        let height = scroll.bounds().size.height;
+        if height <= px(0.) {
+            self.frame_wanted.set(true);
             return;
         }
+        let reveal = (active_id, active, height);
+        if self.tabs_revealed.get() == Some(reveal) {
+            return;
+        }
+        // When revealing the first tab under the `Pane 1` header (row 1), scroll to item 0 so the
+        // `Pane 1` heading is also cleanly visible at the top of the list.
+        let target = if active == 1 { 0 } else { active };
         if scroll.bounds_for_item(active).is_some() {
             self.tabs_revealed.set(Some(reveal));
-            scroll.scroll_to_item(active);
+            scroll.scroll_to_item(target);
         } else {
             // Just opened, so not laid out yet: once more next frame (the list is drawn, so it
             // will be, and this doesn't repeat).
@@ -364,14 +372,24 @@ impl Workspace {
         theme::h_row_side() + STACK_EDGES + STACK_ARROW
     }
 
-    /// Drops a tab onto empty space in the tab strip or list: moves it to the end.
+    /// Drops a tab onto empty space in the sidebar tab list: moves it to the end of its owning
+    /// docked leaf (keeping `self.dock` and `self.tabs` synchronized).
     pub(in crate::workspace) fn drop_tab_at_end(
         &mut self,
         dragged: &DraggedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.drop_tab_on_strip(None, true, dragged, window, cx);
+        self.tab_drag.clear_dock();
+        let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
+        self.tab_drag.tabs_origin = None;
+        if let Some(tab_id) = self.tabs.get(from).map(|t| t.id) {
+            let leaf = self
+                .dock
+                .leaf_of_tab(tab_id)
+                .unwrap_or(self.dock.active_leaf);
+            self.move_tab_to_dock_leaf(tab_id, leaf, None, window, cx);
+        }
     }
 }
 
@@ -775,9 +793,6 @@ impl Sidebar {
                             this.move_tab_to_dock_leaf(tab_id, leaf_id, None, window, cx);
                         }
                     }
-                    PaneTarget::Side(right) => {
-                        this.drop_tab_on_strip(Some(right), true, dragged, window, cx);
-                    }
                     PaneTarget::Single => {
                         this.drop_tab_on_strip(None, true, dragged, window, cx);
                     }
@@ -864,7 +879,7 @@ impl Sidebar {
                     }
                     this.activate_dock_tab(leaf_id, tab_id, window, cx);
                 }
-                PaneTarget::Side(_) | PaneTarget::Single => {
+                PaneTarget::Single => {
                     this.tab_clicked(ix, None, e.click_count(), window, cx);
                 }
             }
@@ -1035,23 +1050,16 @@ impl Sidebar {
             let custom = self.tab_icons(tab, cx).into_iter().next().flatten();
             Self::tab_icon(tab, 0, custom)
         };
-        // Render the inline rename TextInput in the sidebar only in dock mode (outside dock mode
-        // the top strip renders the single focused TextInput instance, avoiding duplicate a11y
-        // focus registration in one frame).
-        let title = match tabs
-            .docked
-            .then(|| self.tab_rename_input(tab_id))
-            .flatten()
-        {
-            Some(input) => crate::place_names::rename_box(input),
-            None => div()
-                .debug_selector(move || format!("sidebar-tab-title-{ix}"))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(title)
-                .into_any_element(),
-        };
+        // Inline pinned-tab rename renders exclusively in the top tab strip (`render_dock_tab_item`
+        // or `render_tab` in title-bar/full-page mode) so only one focused `TextInput` exists per
+        // frame regardless of whether the sidebar is open or hidden.
+        let title = div()
+            .debug_selector(move || format!("sidebar-tab-title-{ix}"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(title)
+            .into_any_element();
         let row = row
             .child(
                 div()

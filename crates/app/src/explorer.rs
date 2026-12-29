@@ -147,7 +147,7 @@ pub(crate) use icons::IconSize;
 pub(crate) use icons::{
     PINCH_PER_STEP, ZoomTarget, lines_per_notch, take_steps, wheel_notches, zoom as icon_zoom,
 };
-pub(crate) use layout::{SharedPreview, shared_preview};
+pub(crate) use layout::{SharedPreview, dock_shared_preview};
 #[cfg(any(windows, test))]
 pub(crate) use menu::learn_warmed_menu;
 pub(crate) use menu::{Pack, app_name, open_in_file_manager_label};

@@ -438,15 +438,6 @@ fn horizontal_tabs_pin_by_drag_too(cx: &mut TestAppContext) {
     });
 }
 
-/// Whether each tab browses in sync with its other side, as the session saves them.
-fn synced_tabs(ws: &Workspace, cx: &App) -> Vec<bool> {
-    ws.session_snapshot(cx)
-        .tabs
-        .iter()
-        .map(|t| t.synced)
-        .collect()
-}
-
 /// Whether the card a workspace is made or changed on is open, as a screen reader finds it.
 pub(super) fn workspace_card_shown(cx: &mut VisualTestContext) -> bool {
     screen::connect(cx);
@@ -592,7 +583,7 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     assert!(saved.tabs[0].pinned);
     assert_eq!(saved.tabs[1].panes, [p(r"C:\t\one")]);
     assert_eq!(saved.tabs[2].panes, [p(r"C:\t\two")]);
-    assert!(saved.split.is_some());
+    assert!(saved.dock.is_some());
     keep_as_saved(cx, "Work");
 
     // Somewhere else entirely, then open it again: the pinned tab isn't doubled.
@@ -834,9 +825,9 @@ fn synchronized_browsing_repeats_moves_in_the_other_pane(cx: &mut TestAppContext
     assert!(
         ws.update(cx, |ws, cx| ws
             .session_snapshot(cx)
-            .split
-            .is_some_and(|s| s.synced)),
-        "two sides are browsing in sync"
+            .dock
+            .is_some_and(|d| d.synced)),
+        "two docked panes are browsing in sync"
     );
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
 
@@ -864,7 +855,10 @@ fn synchronized_browsing_repeats_moves_in_the_other_pane(cx: &mut TestAppContext
     );
 
     // Off: moves no longer repeat, and the flag is saved with the session.
-    assert!(ws.update(cx, |ws, cx| ws.session_snapshot(cx).tabs[0].synced));
+    assert!(ws.update(cx, |ws, cx| ws
+        .session_snapshot(cx)
+        .dock
+        .is_some_and(|d| d.synced)));
     cx.dispatch_action(ToggleSyncBrowsing);
     left.update(cx, |e, cx| e.navigate(p(r"C:\l"), NavKind::New, cx));
     wait_until(cx, &left, "left up", loaded(r"C:\l"));
@@ -1143,11 +1137,11 @@ fn split_tab_shares_one_preview_that_follows_the_active_side(cx: &mut TestAppCon
             "no side draws its own preview"
         );
     }
-    // The panes share what the preview leaves; the right one's top bar runs on above it.
+    // The panes share what the unified right-hand preview leaves.
     let (left_paper, left_bar) = left.update(cx, |v, _| v.widths_for_test());
     let (right_paper, right_bar) = right.update(cx, |v, _| v.widths_for_test());
     assert_eq!(left_paper, left_bar);
-    assert_eq!(right_bar - right_paper, shared.reserve());
+    assert_eq!(right_paper, right_bar);
     let content = px(1700.) - crate::theme::sidebar_full_width();
     assert!(
         (f32::from(left_paper + right_paper + shared.reserve()) - f32::from(content)).abs() < 0.5,

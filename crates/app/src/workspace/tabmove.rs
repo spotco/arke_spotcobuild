@@ -39,7 +39,6 @@ pub(crate) struct MovedTab {
     pinned: bool,
     /// The name a pinned tab was given.
     name: Option<String>,
-    synced: bool,
 }
 
 impl MovedTab {
@@ -443,12 +442,6 @@ impl Workspace {
         insert_index(&slots, local, horizontal)
     }
 
-    /// Where a tab let go at `local`, over the strip of side `right`, goes among its tabs.
-    pub(super) fn strip_index(&self, local: Point<Pixels>, right: bool, _cx: &App) -> usize {
-        let range = self.side_range(right);
-        range.start + self.index_under(local, range, &self.tab_layout.borrow(), true)
-    }
-
     /// Tab `ix` as it would move to another window. `None` when no pane shows a folder.
     fn moved_tab(&self, ix: usize, cx: &App) -> Option<MovedTab> {
         let tab = self.tabs.get(ix)?;
@@ -462,7 +455,6 @@ impl Workspace {
             ratio: tab.pair.ratio,
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
-            synced: tab.pair.synced && panes.len() > 1,
             panes,
         })
     }
@@ -518,8 +510,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if moved.panes.len() > 1 && self.dock.is_some() {
-            // In dock mode, keep every tab single-pane: open the second pane as its own tab and
+        if moved.panes.len() > 1 {
+            // Always keep every tab single-pane: open the second pane as its own tab and
             // dock it beside the first pane's leaf.
             let first_id = self.tabs.get(ix).map(|t| t.id);
             let second_kept = moved.panes.remove(1);
@@ -541,7 +533,7 @@ impl Workspace {
             );
             self.restore_panes(at, vec![second_kept], true, window, cx);
             if let Some(first_id) = first_id
-                && let Some(leaf) = self.dock.as_ref().and_then(|d| d.leaf_of_tab(first_id))
+                && let Some(leaf) = self.dock.leaf_of_tab(first_id)
             {
                 self.dock_tab_onto_leaf(second_id, leaf, super::DockZone::Right, window, cx);
             }
@@ -562,19 +554,18 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if let Some(second) = moved.panes.get(1) {
-            // On top it goes to both sides, or becomes two tabs (`settle_tabs`).
-            self.split_tab(ix, second.path.clone(), window, cx);
-        }
         let Some(tab) = self.tabs.get_mut(ix) else {
             return;
         };
         tab.pair.ratio = moved.ratio.clamp(0.2, 0.8);
-        tab.pair.synced = moved.synced && tab.is_split();
-        let (id, side) = (tab.id, moved.active_pane.min(tab.panes.len() - 1));
+        tab.pair.synced = false;
+        let id = tab.id;
         self.active = ix;
         self.restore_panes(ix, moved.panes, true, window, cx);
-        self.activate_pane(ix, side, window, cx);
+        self.sync_tabs_from_dock();
+        if let Some(now_ix) = self.tabs.iter().position(|t| t.id == id) {
+            self.activate_pane(now_ix, 0, window, cx);
+        }
         self.note_kept_histories(&[id], cx);
         cx.notify();
     }

@@ -1695,7 +1695,7 @@ impl Sidebar {
                     super::sidebar::PaneTarget::DockLeaf(leaf_id) => {
                         this.activate_dock_tab(leaf_id, tab_id, window, cx);
                     }
-                    super::sidebar::PaneTarget::Side(_) | super::sidebar::PaneTarget::Single => {
+                    super::sidebar::PaneTarget::Single => {
                         if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
                             this.activate(ix, window, cx);
                         }

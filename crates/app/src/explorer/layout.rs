@@ -371,6 +371,65 @@ pub(crate) fn shared_preview(
     })
 }
 
+/// Shared workspace preview for an N-pane docked layout (`shares.len() >= 2`).
+///
+/// For 2 horizontal side-by-side panes, tries [`shared_preview`] first so classic column-aware
+/// shrinking matches exactly. For 2 vertical panes, 3+ panes (L-shape, 3-column, 2×2 grid), or
+/// narrower multi-pane layouts where the user explicitly enabled the preview pane, falls back to
+/// reserving at least one minimum leaf width (`min_dock`) for the dock tree so the preview pane
+/// remains reliably toggleable across all pane counts.
+pub(crate) fn dock_shared_preview(
+    window: Pixels,
+    content: Pixels,
+    shares: &[f32],
+    mins: &[Pixels],
+    wants: &[Pixels],
+    min_dock: Pixels,
+    user: Option<Pixels>,
+    user_room: Option<Pixels>,
+) -> Option<SharedPreview> {
+    if shares.len() == 2
+        && mins.len() == 2
+        && wants.len() == 2
+        && (shares[0] + shares[1] - 1.0).abs() < 0.01
+    {
+        return shared_preview(
+            window,
+            content,
+            shares[0],
+            [mins[0], mins[1]],
+            [wants[0], wants[1]],
+            user,
+            user_room,
+        );
+    }
+    let user = user_width(user, user_room, content);
+    // Scale the minimum dock reserve by the narrowest horizontal leaf share so multi-column
+    // layouts never get squeezed below `min_dock` per horizontal column.
+    let scaled_min_dock = shares
+        .iter()
+        .map(|&s| min_dock / s.clamp(0.1, 1.0))
+        .fold(min_dock, Pixels::max);
+    let hard = content - shared_gap() - scaled_min_dock;
+    if hard < preview_min() {
+        return None;
+    }
+    let want_dock = wants
+        .iter()
+        .zip(shares)
+        .map(|(&w, &s)| w / s.clamp(0.1, 1.0))
+        .fold(scaled_min_dock, Pixels::max);
+    let room = (content - shared_gap() - want_dock)
+        .max(preview_min())
+        .min(hard);
+    let kept = if user.is_some() { hard } else { room };
+    Some(SharedPreview {
+        width: preview_width(window, user).min(kept),
+        room: hard.min(preview_drag_max()),
+        content,
+    })
+}
+
 /// A pane's narrowest list: what [`fit`] leaves it before the preview pane hides.
 pub(super) fn bare_list(input: &FitInput) -> Pixels {
     list_min(input)

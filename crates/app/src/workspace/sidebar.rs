@@ -471,9 +471,7 @@ impl TabRow {
 pub(super) enum PaneTarget {
     /// A leaf in recursive dock mode (`Workspace::dock`).
     DockLeaf(super::dock::DockLeafId),
-    /// Left (`false`) or right (`true`) side in legacy 2-pane sides mode (`Workspace::sides`).
-    Side(bool),
-    /// Single-pane mode.
+    /// Single-pane fallback.
     Single,
 }
 
@@ -584,7 +582,7 @@ pub(crate) struct Sidebar {
     /// The vertical tab list's scrollbar (#323), and the tab last scrolled into view there (the
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
-    pub(super) tabs_revealed: std::cell::Cell<Option<(usize, gpui::Pixels)>>,
+    pub(super) tabs_revealed: std::cell::Cell<Option<(u64, usize, gpui::Pixels)>>,
     /// The vertical tabs were drawn as a stack last time (`render_tab_stack`, #318).
     pub(super) tabs_stacked: std::cell::Cell<bool>,
     /// The tab the stack shows while the wheel turns its cards; `None` is the active tab.
@@ -1349,65 +1347,38 @@ impl Workspace {
                 view: tab.view().downgrade(),
             });
         }
-        let groups = if let Some(dock) = &self.dock {
-            dock.leaves()
-                .into_iter()
-                .enumerate()
-                .map(|(idx, leaf_id)| {
-                    let tab_ids = dock.leaf_tabs(leaf_id).unwrap_or_default();
-                    let tabs: Vec<usize> = tab_ids
-                        .iter()
-                        .filter_map(|&id| self.tabs.iter().position(|t| t.id == id))
-                        .collect();
-                    let active_tab = dock
-                        .active_tab_of(leaf_id)
-                        .and_then(|id| self.tabs.iter().position(|t| t.id == id))
-                        .or_else(|| tabs.first().copied());
-                    PaneTabGroup {
-                        number: idx + 1,
-                        target: PaneTarget::DockLeaf(leaf_id),
-                        active_pane: leaf_id == dock.active_leaf,
-                        tabs,
-                        active_tab,
-                    }
-                })
-                .collect()
-        } else if let Some(sides) = &self.sides {
-            let right_active = self.right_in_use();
-            let make_side = |number: usize, right: bool| {
-                let range = self.side_range(right);
-                let tabs: Vec<usize> = range.collect();
-                let shown_id = sides.shown[usize::from(right)];
-                let active_tab = self
-                    .tabs
+        let groups = self
+            .dock
+            .leaves()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, leaf_id)| {
+                let tab_ids = self.dock.leaf_tabs(leaf_id).unwrap_or_default();
+                let tabs: Vec<usize> = tab_ids
                     .iter()
-                    .position(|t| t.id == shown_id && t.right == right)
+                    .filter_map(|&id| self.tabs.iter().position(|t| t.id == id))
+                    .collect();
+                let active_tab = self
+                    .dock
+                    .active_tab_of(leaf_id)
+                    .and_then(|id| self.tabs.iter().position(|t| t.id == id))
                     .or_else(|| tabs.first().copied());
                 PaneTabGroup {
-                    number,
-                    target: PaneTarget::Side(right),
-                    active_pane: right_active == right,
+                    number: idx + 1,
+                    target: PaneTarget::DockLeaf(leaf_id),
+                    active_pane: leaf_id == self.dock.active_leaf,
                     tabs,
                     active_tab,
                 }
-            };
-            vec![make_side(1, false), make_side(2, true)]
-        } else {
-            vec![PaneTabGroup {
-                number: 1,
-                target: PaneTarget::Single,
-                active_pane: true,
-                tabs: (0..self.tabs.len()).collect(),
-                active_tab: (!self.tabs.is_empty()).then_some(self.active),
-            }]
-        };
+            })
+            .collect();
         let tabs = TabsSnapshot {
             rows,
             groups,
             active: self.active,
-            beside: self.beside_tab().filter(|_| self.two_strips()),
+            beside: None,
             dragged: self.tab_drag.tab,
-            docked: self.dock.is_some(),
+            docked: true,
             reorder: Rc::clone(&self.tab_drag.tabs),
             layout: Rc::clone(&self.tab_layout),
         };

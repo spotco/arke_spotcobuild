@@ -746,35 +746,6 @@ impl Workspace {
         Some(self.home_here()?.view.read(cx).card_drag_for_test(path))
     }
 
-    /// Home page for the content area, or `None` when closed. Beside another folder Home takes
-    /// only the side it was opened in, which the panes draw (`render_home_side`, #1031).
-    pub(super) fn render_home_page(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.drawn().is_two() {
-            return None;
-        }
-        let page = self.home_here()?;
-        let view = self.active_view().clone();
-        let paper = Self::home_paper(page, &view, window, cx);
-        let top_bar = self.home_title_row(window, cx);
-        Some(
-            div()
-                .id("home-page")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .children(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
-                .child(paper)
-                .into_any_element(),
-        )
-    }
-
     /// The pane `spot`, drawn on the left (`side` 0) or the right, when it shows Home: Home's
     /// paper in its place (#1031). A press there makes it the active side, as a press in a
     /// folder does.

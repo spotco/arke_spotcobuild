@@ -17,7 +17,7 @@ use super::{
     ClearShelf, CompareFolders, DraggedTab, DuplicateTab, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, GoHome, OpenPalette, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
     SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes, ToggleSplit,
-    ToggleSyncBrowsing, Workspace, drag_area, sidebar, strip_drag_area, tabmove, tabstrip,
+    ToggleSyncBrowsing, Workspace, drag_area, strip_drag_area, tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
 use crate::settings::SettingsStore;
@@ -121,7 +121,6 @@ impl Render for Workspace {
                 self.view_at(spot).update(cx, |_, cx| cx.notify());
             }
         }
-        let pin_top = self.floating_pin_zone_top(cx);
         // What the sidebar draws from the window, as of this frame: it redraws only if that
         // changed.
         let props = self.sidebar_props(cx);
@@ -366,33 +365,6 @@ impl Render for Workspace {
             .child(body)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_dock_overlay(cx))
-            // Top strip (outside dock mode): when the sidebar's Tabs heading isn't visible
-            // (collapsed, gone, or Tabs section hidden), the pin zone floats under the start of
-            // the strip without colliding with the sidebar heading's pin zone. Omitted in dock
-            // mode so dragging tabs to dock or reorder never accidentally pins them.
-            .when(
-                self.dock.is_none()
-                    && (theme::sidebar_gone()
-                        || theme::sidebar_collapsed()
-                        || sidebar::section_hidden(crate::settings::SidebarSection::Tabs, cx)),
-                |d| {
-                    d.children(self.pin_drop_zone(cx).map(|zone| {
-                        // An opaque card under the accent wash, since it covers the panes (and keeps
-                        // the drop from reaching what is under it). The strip is under the title row
-                        // (or in it), right of the sidebar.
-                        div()
-                            .occlude()
-                            .absolute()
-                            .top(pin_top)
-                            .left(theme::sidebar_width() + theme::s_8())
-                            .w(theme::sidebar_full_width() - theme::s_16())
-                            .rounded(theme::r_8())
-                            .bg(theme::overlay())
-                            .shadow(theme::elev_float())
-                            .child(zone)
-                    }))
-                },
-            )
             .children(self.render_drag_out_watch(cx))
             .children(Self::render_drag_end_watch(cx))
             .children(self.render_tab_drop_watch(cx))
@@ -498,29 +470,32 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(self.sidebar.clone());
-        // Settings and Recycle Bin pages replace the panes; the sidebar stays.
+        // Settings, Recycle Bin, What's New, and Welcome replace the panes; Home and folders both
+        // render through the unified always-dock `render_panes` pipeline.
         let content = match self.render_settings_page(window, cx) {
             Some(page) => self.over_covered_pane(page, cx),
             None => match self.render_recycle_page(window, cx) {
                 Some(page) => self.over_covered_pane(page, cx),
-                None => match self.render_home_page(window, cx) {
-                    Some(page) => page,
-                    None => {
-                        if let Some(page) = self.render_whats_new_page(window, cx) {
-                            self.over_covered_pane(page, cx)
-                        } else if let Some(page) = self.render_welcome_page(window, cx) {
-                            self.over_covered_pane(page, cx)
-                        } else {
+                None => {
+                    if let Some(page) = self.render_whats_new_page(window, cx) {
+                        self.over_covered_pane(page, cx)
+                    } else if let Some(page) = self.render_welcome_page(window, cx) {
+                        self.over_covered_pane(page, cx)
+                    } else {
+                        if !self.home_open() {
                             self.hand_start_clock(start_clock, cx);
-                            self.render_panes(window, cx)
                         }
+                        self.render_panes(window, cx)
                     }
-                },
+                }
             },
         };
-        // Tabs in the title bar: the window's title row (tabs, window buttons) is over whatever
-        // the tab shows, which then has no title row of its own (`title_bar.rs`).
-        let content = if Self::tabs_in_title(cx) {
+        // Tabs in the title bar: the window's title row (tabs, window buttons) is over a
+        // single-leaf window or a full-window page; when 2+ panes are docked, each pane owns its
+        // own per-pane dock strip so there are never duplicate top strips.
+        let content = if Self::tabs_in_title(cx)
+            && (self.dock.is_single_leaf() || self.full_page_shown())
+        {
             div()
                 .flex()
                 .flex_col()
@@ -600,32 +575,16 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Vertical position of the floating horizontal "Drop here to pin" card (non-dock mode).
-    /// Places it cleanly below the window-level tab strip row.
-    pub(super) fn floating_pin_zone_top(&self, cx: &App) -> gpui::Pixels {
-        let compact = Self::compact_chrome(cx);
-        if Self::strip_own_row(cx) {
-            if compact && !self.full_page_shown() && !self.home_open() {
-                theme::h_bar() + theme::s_4()
-            } else {
-                theme::h_bar() * 2. + theme::s_4()
-            }
-        } else {
-            theme::h_bar() + theme::s_4()
-        }
-    }
-
     /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
-    /// Tabs on top: the strip under the title row (of the panes, or of the page shown instead).
-    /// None with the tabs in the title bar, where the window's title row has them
-    /// (`title_bar.rs`). In recursive dock mode, hidden while docked panes (with per-pane tab
-    /// strips) are visible, and shown whenever a full-window page replaces the pane area.
+    /// Shown above full-window pages (Settings, Recycle Bin, What's New, Welcome) when tabs are
+    /// on their own row; normal folder/Home panes render their per-pane tab strips directly inside
+    /// `render_dock_area`.
     pub(super) fn tab_strip_under_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !Self::strip_own_row(cx) || (self.dock.is_some() && !self.full_page_shown()) {
+        if !Self::strip_own_row(cx) || !self.full_page_shown() {
             return None;
         }
         let (left, right) = self.strip_parts();

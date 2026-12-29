@@ -1883,35 +1883,21 @@ impl Workspace {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        if let Some(dock) = self.dock() {
-            if dock.leaf_count() >= 2 && self.can_be_beside(ix) {
+        let dock = self.dock();
+        if self.can_be_beside(ix)
+            && (dock.leaf_count() >= 2 || (self.tabs.len() > 1 && ix == self.active))
+        {
+            let can_move = dock
+                .leaf_of_tab(tab.id)
+                .and_then(|l| dock.leaf_tabs(l))
+                .is_some_and(|t| t.len() > 1 || dock.leaf_count() >= 2);
+            if can_move {
                 rows.push(row(
                     t!("sidebar.tab_side"),
                     SidebarAction::TabToOtherSide(ix),
                 ));
             }
-            let view = tab.view();
-            if self.page_title(view.entity_id()).is_none() && view.read(cx).display_path().is_some()
-            {
-                rows.push(row(
-                    t!("sidebar.tab_copy_side"),
-                    SidebarAction::CopyTabToOtherSide(ix),
-                ));
-            }
-            return rows;
-        }
-        let two = self.sides.is_some();
-        if !two && !self.can_be_beside(ix) {
-            // A page that takes the whole width: neither would be seen beside the other.
-        } else if two || (ix == self.active && Self::horizontal_tabs(cx)) {
-            // Its side would be empty without it, and gone.
-            if self.side_range(self.is_right(ix)).len() > 1 {
-                rows.push(row(
-                    t!("sidebar.tab_side"),
-                    SidebarAction::TabToOtherSide(ix),
-                ));
-            }
-        } else if ix != self.active && self.tabs.get(self.active).is_some_and(|t| !t.is_split()) {
+        } else if self.can_be_beside(ix) && dock.is_single_leaf() && ix != self.active {
             rows.push(row(
                 t!("sidebar.tab_beside"),
                 SidebarAction::TabBesideCurrent(ix),
@@ -1995,26 +1981,37 @@ impl Workspace {
         items.extend(folder);
         // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
         items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));
-        // Pinned tabs are spared by both, so offer them only when they would close something.
-        // With two sides they are about the tab's own one.
-        let side = self.side_range(self.is_right(ix));
-        let closes = |mut range: std::ops::Range<usize>| {
-            range.any(|i| i != ix && self.tabs.get(i).is_some_and(|t| !t.pinned))
-        };
-        if closes(side.clone()) {
+        // Pinned tabs are spared by both, so offer them only when they would close something
+        // within the clicked tab's owning docked leaf.
+        let (has_other_unpinned, has_after_unpinned) = self
+            .tabs
+            .get(ix)
+            .and_then(|t| {
+                let leaf = self.dock.leaf_of_tab(t.id)?;
+                let ids = self.dock.leaf_tabs(leaf)?;
+                let pos = ids.iter().position(|&id| id == t.id)?;
+                let is_unpinned = |id: u64| {
+                    self.tabs
+                        .iter()
+                        .find(|tab| tab.id == id)
+                        .is_some_and(|tab| !tab.pinned)
+                };
+                let other = ids.iter().any(|&id| id != t.id && is_unpinned(id));
+                let after = ids[pos + 1..].iter().any(|&id| is_unpinned(id));
+                Some((other, after))
+            })
+            .unwrap_or((false, false));
+        if has_other_unpinned {
             items.push((
                 t!("sidebar.close_other_tabs").to_string().into(),
                 SidebarAction::CloseOtherTabs(ix),
             ));
         }
-        if closes(ix + 1..side.end) {
-            // The vertical list has them below the tab, the strip to its right.
-            let label = if Self::horizontal_tabs(cx) {
-                t!("sidebar.close_tabs_right")
-            } else {
-                t!("sidebar.close_tabs_below")
-            };
-            items.push((label.to_string().into(), SidebarAction::CloseTabsAfter(ix)));
+        if has_after_unpinned {
+            items.push((
+                t!("sidebar.close_tabs_right").to_string().into(),
+                SidebarAction::CloseTabsAfter(ix),
+            ));
         }
         if !self.duplicate_tabs(cx).is_empty() {
             items.push((
@@ -2035,7 +2032,7 @@ impl Workspace {
             SidebarAction::ReopenClosedTab,
         ));
         items.extend(self.tab_side_rows(ix, cx));
-        if split || self.sides.is_some() {
+        if self.dock.leaf_count() == 2 {
             items.push((
                 t!("sidebar.unsplit").to_string().into(),
                 SidebarAction::Unsplit(ix),

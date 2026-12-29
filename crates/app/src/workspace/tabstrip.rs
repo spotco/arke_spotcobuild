@@ -225,23 +225,13 @@ fn step_to(
 }
 
 impl Workspace {
-    /// The strips there are: one, or with two sides one over each.
+    /// The strip rendered for full-window pages or title-bar tabs.
     pub(super) fn strip_parts(&self) -> (StripPart, Option<StripPart>) {
-        let left = self.side_range(false);
-        if self.two_strips() {
-            let part = |side, tabs| StripPart {
-                side,
-                tabs,
-                two: true,
-                line_at: None,
-            };
-            return (part(0, left), Some(part(1, self.side_range(true))));
-        }
         let only = StripPart {
             side: 0,
             tabs: 0..self.tabs.len(),
             two: false,
-            line_at: self.sides.as_ref().map(|_| left.end),
+            line_at: None,
         };
         (only, None)
     }

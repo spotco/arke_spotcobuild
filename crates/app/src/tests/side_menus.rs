@@ -26,9 +26,18 @@ pub(super) fn right_click(cx: &mut VisualTestContext, selector: &str) {
     cx.run_until_parked();
 }
 
-/// Opens tab `ix`'s menu with a right click on the tab.
+/// Opens tab `ix`'s menu with a right click on the tab (top strip when drawn, else sidebar tab).
 pub(super) fn open_tab_menu(cx: &mut VisualTestContext, ix: usize) {
-    right_click(cx, &format!("tab-{ix}"));
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let tab: &'static str = format!("tab-{ix}").leak();
+    if cx.debug_bounds(tab).is_some() {
+        right_click(cx, tab);
+    } else {
+        right_click(cx, &format!("sidebar-tab-{ix}"));
+    }
 }
 
 /// The window of the open menu, or of the submenu open beside it, with a screen reader connected

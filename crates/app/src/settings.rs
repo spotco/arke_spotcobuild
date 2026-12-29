@@ -564,6 +564,9 @@ pub(crate) struct SessionDock {
     /// 0-based index of the active leaf in reading order (left-to-right, top-to-bottom).
     #[serde(default)]
     pub(crate) active_leaf: usize,
+    /// Synchronized browsing across a 2-pane docked layout.
+    #[serde(default)]
+    pub(crate) synced: bool,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is.
     #[serde(flatten)]

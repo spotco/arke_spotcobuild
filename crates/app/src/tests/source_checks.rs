@@ -927,9 +927,9 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ("workspace/sidebar/tree.rs", 0, 1, "a folder in the tree"),
     (
         "workspace/tabdrag.rs",
+        3,
         2,
-        2,
-        "a tab showing a folder, or a page; tabs reordered",
+        "a tab showing a folder, or a page; tabs reordered on top strip and sidebar",
     ),
     ("workspace/title_bar.rs", 1, 0, "a tab after the last one"),
 ];
