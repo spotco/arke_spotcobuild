@@ -1500,7 +1500,7 @@ impl Workspace {
         if !self.dock.move_tab_to_leaf(id, leaf_id, None) {
             self.dock.activate_tab(id);
         }
-        self.sync_active_from_dock();
+        self.sync_tabs_from_dock();
         self.focus_active(window, cx);
         cx.notify();
         id

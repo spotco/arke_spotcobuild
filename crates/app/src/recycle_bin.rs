@@ -1912,6 +1912,12 @@ impl RecycleBin {
         this
     }
 
+    /// Whether the Recycle Bin page currently has an in-page confirmation dialog or context menu
+    /// open that should consume `Escape` before lower-priority workspace overlays.
+    pub(crate) const fn has_open_overlay(&self) -> bool {
+        self.ask.is_some() || self.menu.is_some()
+    }
+
     /// Empty Recycle Bin or Restore all, asked for from outside the page (the sidebar's row
     /// menu, #679): asks as the page's own buttons do, once the whole bin is listed (those
     /// buttons wait for it too, since they act on all of it).

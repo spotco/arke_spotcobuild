@@ -36,6 +36,15 @@ impl Workspace {
             .is_some_and(|p| self.shows(&p.owner))
     }
 
+    /// Whether the active Recycle Bin page has its own confirmation dialog or context menu open.
+    pub(super) fn recycle_has_overlay(&self, cx: &App) -> bool {
+        self.pages
+            .recycle
+            .as_ref()
+            .filter(|p| self.shows(&p.owner))
+            .is_some_and(|p| p.view.read(cx).has_open_overlay())
+    }
+
     /// Switches to the tab that already has it open, otherwise opens it in a new or the current tab.
     pub(super) fn open_recycle(
         &mut self,

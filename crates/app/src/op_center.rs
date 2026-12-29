@@ -224,29 +224,33 @@ pub(crate) fn item_count(op: &crate::shell::FileOp) -> usize {
 
 /// Immediate containing folder of `path`, preserving remote URLs (`sftp://`, `https://`,
 /// `ftp://`, `mtp://`) and `archive://` paths while stopping at drive roots, UNC share roots
-/// (`\\server\share`), bare Windows prefixes (`C:`), and empty paths.
+/// (`\\server\share`), bare Windows prefixes (`C:`), unparseable off-disk prefixes, and empty
+/// paths.
 fn parent_folder(path: &Path) -> Option<PathBuf> {
     let site = arke_core::site::site_of(path);
     let parent = match &site {
         arke_core::site::Site::Server(url) => url.parent().map(|u| u.to_path()),
         arke_core::site::Site::Archive(place) => place.folder_above(),
-        arke_core::site::Site::Disk | arke_core::site::Site::Unknown => {
-            path.parent().map(Path::to_path_buf)
-        }
+        arke_core::site::Site::Disk => path.parent().map(Path::to_path_buf),
+        arke_core::site::Site::Unknown => None,
     }?;
     if parent.as_os_str().is_empty() {
         return None;
     }
-    if matches!(
-        site,
-        arke_core::site::Site::Disk | arke_core::site::Site::Unknown
-    ) {
+    if matches!(site, arke_core::site::Site::Disk) {
         let mut comps = parent.components();
         if matches!(comps.next(), Some(Component::Prefix(_))) && comps.next().is_none() {
             return None;
         }
     }
     Some(parent)
+}
+
+/// Joins `name` onto `dir`, normalizing off-disk URL/archive separators via
+/// [`arke_core::site::canonical`] so remote URLs (`sftp://`, `https://`, ...) and `archive://`
+/// paths never acquire OS backslashes on Windows.
+fn join_child(dir: &Path, name: impl AsRef<Path>) -> PathBuf {
+    arke_core::site::canonical(dir.join(name))
 }
 
 /// Ancestor folders of `path` from outermost root down to its immediate parent folder, paired
@@ -314,19 +318,23 @@ pub(crate) fn paths_for_op(op: &crate::shell::FileOp) -> (Option<PathBuf>, Optio
             let destination = if sources.len() == 1 {
                 sources[0]
                     .file_name()
-                    .map(|name| dest.join(name))
+                    .map(|name| join_child(dest, name))
                     .or_else(|| Some(dest.clone()))
             } else {
                 Some(dest.clone())
             };
             (source, destination)
         }
-        FileOp::Rename { path, new_name } => {
-            (Some(path.clone()), path.parent().map(|p| p.join(new_name)))
-        }
+        FileOp::Rename { path, new_name } => (
+            Some(path.clone()),
+            parent_folder(path).map(|p| join_child(&p, new_name)),
+        ),
         FileOp::RenameMany { items } => match items.as_slice() {
             [] => (None, None),
-            [(path, new_name)] => (Some(path.clone()), path.parent().map(|p| p.join(new_name))),
+            [(path, new_name)] => (
+                Some(path.clone()),
+                parent_folder(path).map(|p| join_child(&p, new_name)),
+            ),
             many => {
                 let srcs: Vec<PathBuf> = many.iter().map(|(p, _)| p.clone()).collect();
                 (common_parent(&srcs), None)
@@ -334,7 +342,7 @@ pub(crate) fn paths_for_op(op: &crate::shell::FileOp) -> (Option<PathBuf>, Optio
         },
         FileOp::Delete { paths, .. } => (source_for_paths(paths), None),
         FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } => {
-            (None, Some(parent.join(name)))
+            (None, Some(join_child(parent, name)))
         }
     }
 }
@@ -361,7 +369,7 @@ pub(crate) fn paths_for_undo(undo: &crate::shell::Undo) -> (Option<PathBuf>, Opt
                 .collect();
             let dests: Vec<PathBuf> = items
                 .iter()
-                .map(|item| item.parent.join(&item.name))
+                .map(|item| join_child(&item.parent, &item.name))
                 .collect();
             (source_for_paths(&sources), source_for_paths(&dests))
         }
@@ -2341,6 +2349,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn paths_for_op_extracts_source_and_dest_for_every_variant() {
         use crate::shell::FileOp;
         let p = PathBuf::from;
@@ -2443,16 +2452,53 @@ mod tests {
             }),
             (None, Some(p(r"C:\proj\notes.md")))
         );
+
+        // Remote URL destinations normalize separators to `/` even when joined on Windows.
+        assert_eq!(
+            paths_for_op(&FileOp::Copy {
+                sources: vec![p(r"C:\src\report.pdf")],
+                dest: p("sftp://alice@nas/uploads"),
+            }),
+            (
+                Some(p(r"C:\src\report.pdf")),
+                Some(p("sftp://alice@nas/uploads/report.pdf")),
+            )
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::Rename {
+                path: p("sftp://alice@nas/uploads/old.txt"),
+                new_name: "new.txt".to_owned(),
+            }),
+            (
+                Some(p("sftp://alice@nas/uploads/old.txt")),
+                Some(p("sftp://alice@nas/uploads/new.txt")),
+            )
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::NewFolder {
+                parent: p("sftp://alice@nas/uploads"),
+                name: "2026".to_owned(),
+            }),
+            (None, Some(p("sftp://alice@nas/uploads/2026")))
+        );
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn common_parent_handles_edge_cases_unc_remote_and_archives() {
         let p = PathBuf::from;
 
-        // Empty slice, empty paths, bare relative names, and drive roots return None.
+        // Empty slice, empty paths, bare relative names, unparseable off-disk prefixes
+        // (`Site::Unknown`), and drive roots return None.
         assert_eq!(common_parent(&[]), None);
         assert_eq!(common_parent(&[p("")]), None);
         assert_eq!(common_parent(&[p("a.txt"), p("b.txt")]), None);
+        assert_eq!(common_parent(&[p("sftp://"), p("sftp://")]), None);
+        assert_eq!(common_parent(&[p("archive://"), p("archive://")]), None);
+        assert_eq!(
+            common_parent(&[p("archive://C:/docs"), p("archive://C:/docs")]),
+            None
+        );
         assert_eq!(common_parent(&[p(r"C:\")]), None);
         assert_eq!(common_parent(&[p(r"C:\"), p(r"C:\a.txt")]), None);
 
@@ -2543,6 +2589,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn paths_for_undo_handles_put_back_recycle_and_remove() {
         use crate::shell::{PutBack, Undo};
         let p = PathBuf::from;
@@ -2575,6 +2622,67 @@ mod tests {
         assert_eq!(
             paths_for_undo(&Undo::Remove(vec![p(r"D:\dst\a.txt"), p(r"D:\dst\b.txt")])),
             (Some(p(r"D:\dst")), None)
+        );
+    }
+
+    /// Cross-platform check: `Site::Unknown` returns `None` from `parent_folder`/`common_parent`,
+    /// and remote URL destinations normalize separators to `/` via `arke_core::site::canonical`.
+    #[test]
+    fn remote_and_unknown_sites_normalize_paths_and_parents() {
+        use crate::shell::{FileOp, PutBack, Undo};
+        let p = PathBuf::from;
+
+        // `Site::Unknown` prefixes never fall back to `Path::parent()`.
+        for unknown in ["sftp://", "archive://", "archive://C:/docs"] {
+            assert_eq!(parent_folder(Path::new(unknown)), None, "{unknown}");
+            assert_eq!(common_parent(&[p(unknown), p(unknown)]), None, "{unknown}");
+        }
+
+        // Remote URL `common_parent` and `paths_for_op` / `paths_for_undo` keep `/` separators.
+        assert_eq!(
+            common_parent(&[
+                p("sftp://alice@nas/home/a/1.txt"),
+                p("sftp://alice@nas/home/b/2.txt"),
+            ]),
+            Some(p("sftp://alice@nas/home"))
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::Copy {
+                sources: vec![p("sftp://alice@nas/src/report.pdf")],
+                dest: p("sftp://alice@nas/uploads"),
+            }),
+            (
+                Some(p("sftp://alice@nas/src/report.pdf")),
+                Some(p("sftp://alice@nas/uploads/report.pdf")),
+            )
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::Rename {
+                path: p("sftp://alice@nas/uploads/old.txt"),
+                new_name: "new.txt".to_owned(),
+            }),
+            (
+                Some(p("sftp://alice@nas/uploads/old.txt")),
+                Some(p("sftp://alice@nas/uploads/new.txt")),
+            )
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::NewFolder {
+                parent: p("sftp://alice@nas/uploads"),
+                name: "2026".to_owned(),
+            }),
+            (None, Some(p("sftp://alice@nas/uploads/2026")))
+        );
+        assert_eq!(
+            paths_for_undo(&Undo::PutBack(vec![PutBack {
+                now: "sftp://alice@nas/dst/doc.txt".to_owned(),
+                parent: p("sftp://alice@nas/src"),
+                name: "doc.txt".to_owned(),
+            }])),
+            (
+                Some(p("sftp://alice@nas/dst/doc.txt")),
+                Some(p("sftp://alice@nas/src/doc.txt")),
+            )
         );
     }
 

@@ -3920,6 +3920,17 @@ impl Explorer {
         spawn_thread("move-to-new-folder", move || {
             let (created, made) = shell.file_op_tracked(&create, owner, &progress);
             if let Err(error) = created {
+                if let Some(id) = job {
+                    let (source_path, dest_path) = crate::op_center::paths_for_op(&create);
+                    deliver(
+                        &tx,
+                        AppEvent::OpPaths {
+                            job: id,
+                            source_path,
+                            dest_path,
+                        },
+                    );
+                }
                 deliver(
                     &tx,
                     AppEvent::OpFinished {

@@ -1136,15 +1136,18 @@ impl Workspace {
     /// Higher-priority window overlays that must handle `Escape` before the File Operations
     /// flyout or its row context menu.
     fn has_higher_escape_overlay(&self, cx: &App) -> bool {
+        let active_view = self.active_view().read(cx);
         self.palette.open.is_some()
             || self.dialogs.is_open()
             || self.saved.open_card().is_some()
             || self.pages.recycle_ask.is_some()
+            || self.recycle_has_overlay(cx)
             || self.menu.is_some()
             || self.sub_menu.is_some()
             || self.place_menu.is_some()
             || self.edit.is_some()
-            || self.active_view().read(cx).has_open_modal()
+            || active_view.has_open_modal()
+            || active_view.context_menu.open.is_some()
     }
 
     /// Dismisses an open File Operations context menu first and the flyout second on plain
