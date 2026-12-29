@@ -27,13 +27,14 @@ cargo nextest run -p arke-core --lib
 # Full workspace test suite
 cargo test-all
 
-# Formatting & clippy lints
+# Formatting & clippy lints (pre-merge-to-master gate ONLY — do NOT run after every milestone)
 cargo fmt --all -- --check
 cargo lint
 ```
 
 ### Build & Test Performance Rules
 
+- **Formatting & full lint policy:** Do **not** run full `cargo lint` or `cargo fmt --all -- --check` after every milestone during feature iteration. Reserve full `cargo fmt --all -- --check` and `cargo lint` strictly as a **gate before merging to `master`**. During milestone iteration, rely on focused `cargo test-fast <filter>` runs.
 - **Always run `arke-app` tests with `cargo test-fast` / `cargo nextest run`**, never plain `cargo test -p arke-app`:
   - Plain `cargo test` runs tests in one shared process, causing GPUI/UI-thread global collisions and flaky failures unless serialized with `--test-threads=1` (which is 5–10× slower).
   - `cargo-nextest` isolates every test in its own process across all CPU threads and automatically applies [.config/nextest.toml](.config/nextest.toml) timeouts and `heavy` concurrency limits.
