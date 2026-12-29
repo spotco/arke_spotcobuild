@@ -618,6 +618,16 @@ struct WindowCreateContext {
     own_system_menu: bool,
 }
 
+/// Arke: extended window style for an anchored popup (`WindowKind::AnchoredPopup`, menus and
+/// dropdowns). `WS_EX_TOPMOST` places the popup in the topmost z-order band (matching native Win32
+/// `#32768` menus and GPUI's `WindowKind::PopUp`) so normal-band z-order reconciliation by tiling
+/// window managers such as GlazeWM (`SetWindowPos(owner, HWND_TOP, SWP_NOOWNERZORDER)`) cannot
+/// bury a newly opened menu behind its owner or sibling tiled windows. Menus close on deactivation
+/// (`close_with_window`), so they do not linger over other programs.
+pub(crate) const fn anchored_popup_ex_style() -> WINDOW_EX_STYLE {
+    WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0)
+}
+
 impl WindowsWindow {
     /// Arke: shows the window as it was opened to be shown, if it waits for that (see
     /// `pending_show`); once.
@@ -691,9 +701,10 @@ impl WindowsWindow {
         );
 
         let (mut dwexstyle, dwstyle) = if popup.is_some() {
-            // Owned by its parent, so it stays above it without being topmost over other
-            // programs; no taskbar button or Alt+Tab entry; never activated.
-            (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP)
+            // Owned by its parent and placed in the topmost band (`anchored_popup_ex_style`):
+            // no taskbar button or Alt+Tab entry, never activated, and immune to normal-band
+            // `SWP_NOOWNERZORDER` restacking by tiling window managers.
+            (anchored_popup_ex_style(), WS_POPUP)
         } else if params.kind == WindowKind::PopUp {
             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
         } else {
@@ -2984,5 +2995,157 @@ mod tests {
             state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
             1
         );
+    }
+
+    // Arke: a tiling WM (e.g. GlazeWM) reconciles normal-band z-order on focus with
+    // `SetWindowPos(owner, HWND_TOP, ... | SWP_NOOWNERZORDER)` followed by sibling tiles. An
+    // anchored popup menu must stay above its owner and sibling tiles instead of being buried
+    // behind them immediately after appearing.
+    #[test]
+    fn anchored_popup_stays_above_owner_after_noownerzorder_reconcile() -> windows::core::Result<()>
+    {
+        use super::anchored_popup_ex_style;
+        use windows::Win32::Foundation::{HWND, LPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, EnumWindows, HWND_TOP, SWP_NOACTIVATE, SWP_NOCOPYBITS,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos,
+            WINDOW_EX_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+            WS_VISIBLE,
+        };
+        use windows::core::BOOL;
+
+        struct OwnedHwnd(HWND);
+        impl Drop for OwnedHwnd {
+            fn drop(&mut self) {
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+
+        fn ranks(owner: HWND, peer: HWND, popup: HWND) -> (Option<usize>, Option<usize>, Option<usize>) {
+            struct State {
+                idx: usize,
+                owner: HWND,
+                peer: HWND,
+                popup: HWND,
+                owner_rank: Option<usize>,
+                peer_rank: Option<usize>,
+                popup_rank: Option<usize>,
+            }
+            unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+                let s = unsafe { &mut *(lparam.0 as *mut State) };
+                if hwnd == s.owner {
+                    s.owner_rank = Some(s.idx);
+                } else if hwnd == s.peer {
+                    s.peer_rank = Some(s.idx);
+                } else if hwnd == s.popup {
+                    s.popup_rank = Some(s.idx);
+                }
+                s.idx += 1;
+                BOOL(1)
+            }
+            let mut state = State {
+                idx: 0,
+                owner,
+                peer,
+                popup,
+                owner_rank: None,
+                peer_rank: None,
+                popup_rank: None,
+            };
+            let _ = unsafe { EnumWindows(Some(cb), LPARAM((&raw mut state) as isize)) };
+            (state.owner_rank, state.peer_rank, state.popup_rank)
+        }
+
+        // Normal-band tool/no-activate windows avoid stealing focus or triggering live WMs while
+        // still exercising the exact normal-band vs. topmost-band z-order transition.
+        let normal_no_activate = WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
+        let peer = OwnedHwnd(unsafe {
+            CreateWindowExW(
+                normal_no_activate,
+                windows::core::w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                200,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+        }?);
+        let owner = OwnedHwnd(unsafe {
+            CreateWindowExW(
+                normal_no_activate,
+                windows::core::w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                320,
+                100,
+                200,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+        }?);
+        let popup = OwnedHwnd(unsafe {
+            CreateWindowExW(
+                anchored_popup_ex_style(),
+                windows::core::w!("STATIC"),
+                None,
+                WS_POPUP,
+                340,
+                140,
+                120,
+                120,
+                Some(owner.0),
+                None,
+                None,
+                None,
+            )
+        }?);
+        unsafe {
+            SetWindowPos(
+                popup.0,
+                None,
+                340,
+                140,
+                120,
+                120,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+            )?;
+        }
+
+        let (owner_before, _, popup_before) = ranks(owner.0, peer.0, popup.0);
+        let (owner_before, popup_before) = (
+            owner_before.expect("owner enumerated"),
+            popup_before.expect("popup enumerated"),
+        );
+        assert!(
+            popup_before < owner_before,
+            "popup should start above owner (popup@{popup_before}, owner@{owner_before})"
+        );
+
+        let flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+        unsafe {
+            SetWindowPos(owner.0, Some(HWND_TOP), 0, 0, 0, 0, flags)?;
+            SetWindowPos(peer.0, Some(owner.0), 0, 0, 0, 0, flags)?;
+        }
+
+        let (owner_after, peer_after, popup_after) = ranks(owner.0, peer.0, popup.0);
+        let (owner_after, peer_after, popup_after) = (
+            owner_after.expect("owner enumerated after"),
+            peer_after.expect("peer enumerated after"),
+            popup_after.expect("popup enumerated after"),
+        );
+        assert!(
+            popup_after < owner_after && popup_after < peer_after,
+            "popup was buried behind owner/peer after SWP_NOOWNERZORDER reconcile \
+             (popup@{popup_after}, owner@{owner_after}, peer@{peer_after})"
+        );
+        Ok(())
     }
 }

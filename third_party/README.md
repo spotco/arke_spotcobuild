@@ -393,8 +393,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `src/events.rs` `handle_mouse_activate_msg`, `handle_hit_test_msg`). Upstream rejects popups
   on Windows, so menus could only be drawn inside the window they belong to: near its edge they
   were squeezed, and none could reach past it. A popup is now a `WS_POPUP` window owned by
-  `PopupOptions::parent` (it stays above it without being topmost over other programs), with
-  `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (no taskbar button, no Alt+Tab entry). It is made at the
+  `PopupOptions::parent` with `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` (no taskbar
+  button, no Alt+Tab entry; see `0066-anchored-popup-topmost` below for the topmost band
+  requirement under tiling WMs). It is made at the
   `anchor` point of `anchor_rect` plus `offset`, extending toward `gravity`, sized from
   `window_bounds` at that monitor's scale, so it gets that monitor's DPI from the start.
   `constraint_adjustment` and `grab` are not applied: Arke places its menus itself against the
@@ -964,6 +965,13 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   queued async `active_status_change` callbacks whose epoch has already been superseded, so a
   delayed `WA_INACTIVE` task cannot run after a subsequent activation (such as clicking an
   inactive window to open a menu) and dismiss a newly opened popup.
+- `src/window.rs` `anchored_popup_ex_style` (patch `0066-anchored-popup-topmost`): creates
+  `WindowKind::AnchoredPopup` windows with `WS_EX_TOPMOST` alongside `WS_EX_TOOLWINDOW |
+  WS_EX_NOACTIVATE` (matching native Win32 `#32768` menus and GPUI's `WindowKind::PopUp`), so
+  normal-band z-order reconciliation by tiling window managers (e.g. GlazeWM's
+  `SetWindowPos(owner, HWND_TOP, SWP_NOOWNERZORDER)` on activation) cannot bury a newly opened
+  menu behind its owner or sibling tiled windows. Test:
+  `anchored_popup_stays_above_owner_after_noownerzorder_reconcile`.
 
 ## accesskit_windows 0.34.0
 
