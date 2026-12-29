@@ -475,6 +475,10 @@ fn quick_actions_show_things_in_arke(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\root", vec![dir("b"), dir("c")]);
     let shell = Arc::new(FakeShell::default());
     let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\a");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.one_tab_per_folder = true, cx));
+    });
     cx.run_until_parked();
     let services = services(&fs, &shell);
     let window = cx

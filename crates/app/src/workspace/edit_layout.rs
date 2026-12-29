@@ -2701,6 +2701,9 @@ mod tests {
     #[test]
     fn the_tabs_place_is_chosen_and_the_bin_refuses() {
         let mut s = Settings::default();
+        assert_eq!(TabsAt::of(&s), TabsAt::OwnRow);
+        assert_eq!(place_tabs(&mut s, TabsAt::OwnRow), None);
+        assert!(place_tabs(&mut s, TabsAt::Sidebar).is_some());
         assert_eq!(TabsAt::of(&s), TabsAt::Sidebar);
         assert_eq!(place_tabs(&mut s, TabsAt::Sidebar), None);
         assert!(place_tabs(&mut s, TabsAt::TitleBar).is_some());

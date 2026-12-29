@@ -163,7 +163,7 @@ fn every_command_is_named_in_every_language() {
 fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let tabs = ws.read_with(cx, |ws, _| ws.tab_views().count());
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input("https://example.com/a?b=1");
     cx.run_until_parked();
@@ -265,9 +265,9 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // Ctrl+T is the folder box; ">" in it turns it into the command box, and deleting the ">"
+    // Ctrl+Shift+T is the folder box; ">" in it turns it into the command box, and deleting the ">"
     // turns it back.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert!(!palette(&ws, cx).update(cx, |p, _| p.is_commands()));
     cx.simulate_input(">");
@@ -309,7 +309,7 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
     );
 
     // The folder keys work over Settings: the new key goes up, the old one no longer does.
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
     cx.simulate_keystrokes("ctrl-shift-u");
@@ -522,7 +522,7 @@ fn the_cross_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     assert_eq!(shown, None);
 
     // The old key no longer goes up.
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
 
@@ -580,23 +580,22 @@ fn another_keyboard_layout_binds_the_same_keys_again(cx: &mut TestAppContext) {
     assert_eq!(go_up_keys(cx), 0, "a key taken away stays away");
 }
 
-/// #508: Space opening Quick Look is the key of a command in the list, so clearing it turns the
-/// key off, and Reset brings it back.
+/// #508: Quick Look's default keys (`Shift+Space` and `Ctrl+Q`, never bare `Space`) are a
+/// command in the list, so clearing them turns them off, and Reset brings them back.
 #[gpui::test]
 fn clearing_the_quick_look_key_stops_space_opening_it(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     let open = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.quick_look.open);
     cx.simulate_keystrokes("down space");
-    assert!(open(cx), "Space opens Quick Look by default");
-    cx.simulate_keystrokes("space");
-    assert!(!open(cx), "and closes it");
+    assert!(!open(cx), "bare Space does not open Quick Look by default");
     cx.simulate_keystrokes("shift-space");
-    assert!(
-        open(cx),
-        "Shift+Space opens it too, as before it was a command"
-    );
-    cx.simulate_keystrokes("space");
+    assert!(open(cx), "Shift+Space opens Quick Look by default");
+    cx.simulate_keystrokes("shift-space");
+    assert!(!open(cx), "and closes it");
+    cx.simulate_keystrokes("ctrl-q");
+    assert!(open(cx), "Ctrl+Q opens Quick Look by default");
+    cx.simulate_keystrokes("ctrl-q");
     assert!(!open(cx));
 
     cx.update(|_, cx| {
@@ -608,8 +607,10 @@ fn clearing_the_quick_look_key_stops_space_opening_it(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
-    assert!(!open(cx), "no key: Space only selects");
+    cx.simulate_keystrokes("shift-space");
+    assert!(!open(cx), "no key: Shift+Space does not open Quick Look");
+    cx.simulate_keystrokes("ctrl-q");
+    assert!(!open(cx), "no key: Ctrl+Q does not open Quick Look");
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -617,8 +618,8 @@ fn clearing_the_quick_look_key_stops_space_opening_it(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
-    assert!(open(cx), "the default key is back");
+    cx.simulate_keystrokes("ctrl-q");
+    assert!(open(cx), "the default keys are back");
 }
 
 /// #881 #891: Backspace is recorded like any other key (Shift+Backspace is not one); given to
@@ -646,7 +647,7 @@ fn backspace_is_recorded_as_a_key(cx: &mut TestAppContext) {
             .bindings_for_action(&crate::explorer::GoUp)
             .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows))
             .collect();
-        assert_eq!(keys, BTreeSet::from(["alt-up".to_owned()]));
+        assert_eq!(keys, BTreeSet::from(["ctrl-alt-up".to_owned()]));
     });
 }
 
@@ -729,9 +730,9 @@ fn ctrl_t_is_named_as_the_plus_button(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
-    open_shortcuts(cx, "ctrl+t");
+    open_shortcuts(cx, "ctrl+shift+t");
     let items = shortcut_items(cx).expect("the page is a list");
-    let said = format!("{}, Ctrl+T", t!("sidebar.new_tab"));
+    let said = format!("{}, Ctrl+Shift+T", t!("sidebar.new_tab"));
     assert!(items.iter().any(|(_, l)| *l == said), "{items:?}");
 }
 
@@ -859,7 +860,7 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     open_shortcuts(cx, "up one");
     click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     // Nothing changes until the choice is made.
     assert_eq!(recording(cx), Some(("go_up", true)));
@@ -870,30 +871,30 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     assert_eq!(recording(cx), None);
     assert!(shortcuts(cx).is_empty());
 
-    // Swap: Go up takes Ctrl+T and "Go to folder" takes Alt+Up.
+    // Swap: Go up takes Ctrl+Shift+T and "Go to folder" takes Ctrl+Alt+Up.
     click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     click_named(cx, "shortcut-swap-go_up".to_owned());
     assert_eq!(recording(cx), None);
     assert_eq!(
         shortcuts(cx),
         Overrides::from([
-            ("go_up".to_owned(), vec!["ctrl-t".to_owned()]),
-            ("go_to_folder".to_owned(), vec!["alt-up".to_owned()]),
+            ("go_up".to_owned(), vec!["ctrl-shift-t".to_owned()]),
+            ("go_to_folder".to_owned(), vec!["ctrl-alt-up".to_owned()]),
         ])
     );
 
     // Both work in their new place.
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     assert!(
         ws.update(cx, |ws, _| ws.palette.open.is_some()),
-        "Alt+Up opens the folder box now"
+        "Ctrl+Alt+Up opens the folder box now"
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
@@ -1018,19 +1019,19 @@ fn only_changes_are_stored_and_a_default_is_not_a_change() {
     crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-shift-u", false);
     assert_eq!(overrides.len(), 1);
     // Back to the default: nothing left to store.
-    crate::commands::assign(&mut overrides, "go_up", Some(0), "alt-up", false);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-alt-up", false);
     assert!(overrides.is_empty());
 
     // A swap changes both commands; swapping back leaves nothing.
-    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-t", true);
-    assert_eq!(overrides["go_up"], ["ctrl-t"]);
-    assert_eq!(overrides["go_to_folder"], ["alt-up"]);
-    crate::commands::assign(&mut overrides, "go_up", Some(0), "alt-up", true);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-shift-t", true);
+    assert_eq!(overrides["go_up"], ["ctrl-shift-t"]);
+    assert_eq!(overrides["go_to_folder"], ["ctrl-alt-up"]);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-alt-up", true);
     assert!(overrides.is_empty(), "{overrides:?}");
 
     // A command with two keys loses only the one that was taken.
     crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-w", true);
-    assert_eq!(overrides["close_tab"], ["ctrl-f4", "alt-up"]);
+    assert_eq!(overrides["close_tab"], ["ctrl-f4", "ctrl-alt-up"]);
 }
 
 /// #2399: a command has as many keys as it is given; each is changed and taken away on its own,
@@ -1040,15 +1041,18 @@ fn a_command_has_several_keys() {
     use crate::commands::{assign, remove_key};
     let mut overrides = Overrides::new();
     assign(&mut overrides, "go_up", None, "ctrl-shift-u", false);
-    assign(&mut overrides, "go_up", None, "ctrl-t", true);
-    assert_eq!(overrides["go_up"], ["alt-up", "ctrl-shift-u", "ctrl-t"]);
+    assign(&mut overrides, "go_up", None, "ctrl-shift-t", true);
+    assert_eq!(
+        overrides["go_up"],
+        ["ctrl-alt-up", "ctrl-shift-u", "ctrl-shift-t"]
+    );
     assert!(overrides["go_to_folder"].is_empty(), "nothing to give back");
 
     assign(&mut overrides, "go_up", Some(1), "f8", false);
-    assert_eq!(overrides["go_up"], ["alt-up", "f8", "ctrl-t"]);
+    assert_eq!(overrides["go_up"], ["ctrl-alt-up", "f8", "ctrl-shift-t"]);
     assign(&mut overrides, "go_up", None, "f8", false);
-    assign(&mut overrides, "go_up", Some(2), "alt-up", false);
-    assert_eq!(overrides["go_up"], ["alt-up", "f8"], "each once");
+    assign(&mut overrides, "go_up", Some(2), "ctrl-alt-up", false);
+    assert_eq!(overrides["go_up"], ["ctrl-alt-up", "f8"], "each once");
 
     remove_key(&mut overrides, "go_up", 5);
     remove_key(&mut overrides, "go_up", 1);
@@ -1104,16 +1108,19 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
     assert_eq!(recording(cx), None);
     assert_eq!(
         keys(cx),
-        Some(vec!["alt-up".to_owned(), "ctrl-shift-u".to_owned()])
+        Some(vec!["ctrl-alt-up".to_owned(), "ctrl-shift-u".to_owned()])
     );
 
     click(cx, "shortcut-key-go_up-2");
     cx.simulate_keystrokes("f8");
     cx.run_until_parked();
-    assert_eq!(keys(cx), Some(vec!["alt-up".to_owned(), "f8".to_owned()]));
+    assert_eq!(
+        keys(cx),
+        Some(vec!["ctrl-alt-up".to_owned(), "f8".to_owned()])
+    );
 
     click(cx, "shortcut-add-go_up");
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert_eq!(recording(cx), Some(("go_up", true)));
     // With the choice open, Tab goes to it and Enter picks "Use here".
@@ -1133,9 +1140,9 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
     assert_eq!(
         keys(cx),
         Some(vec![
-            "alt-up".to_owned(),
+            "ctrl-alt-up".to_owned(),
             "f8".to_owned(),
-            "ctrl-t".to_owned()
+            "ctrl-shift-t".to_owned()
         ])
     );
     assert_eq!(shortcuts(cx)["go_to_folder"], Vec::<String>::new());
@@ -1143,12 +1150,12 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
     click(cx, "shortcut-clear-go_up-2");
     assert_eq!(
         keys(cx),
-        Some(vec!["alt-up".to_owned(), "ctrl-t".to_owned()])
+        Some(vec!["ctrl-alt-up".to_owned(), "ctrl-shift-t".to_owned()])
     );
     // Both work.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     wait_for_folder(&ws, cx, r"C:\a");
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     wait_for_folder(&ws, cx, r"C:\");
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\"));
 }
@@ -1163,7 +1170,13 @@ fn a_reset_asks_about_a_key_given_to_another_command(cx: &mut TestAppContext) {
             store.update(
                 |s| {
                     crate::commands::assign(&mut s.shortcuts, "go_up", Some(0), "f8", false);
-                    crate::commands::assign(&mut s.shortcuts, "refresh", None, "alt-up", false);
+                    crate::commands::assign(
+                        &mut s.shortcuts,
+                        "refresh",
+                        None,
+                        "ctrl-alt-up",
+                        false,
+                    );
                 },
                 cx,
             );
@@ -1173,7 +1186,7 @@ fn a_reset_asks_about_a_key_given_to_another_command(cx: &mut TestAppContext) {
     let before = shortcuts(cx);
     let said = t!(
         "shortcuts.taken",
-        key = "Alt+Up",
+        key = "Ctrl+Alt+Up",
         command = t!("cmd.refresh")
     );
     let asks = |cx: &mut VisualTestContext| {
@@ -1305,7 +1318,7 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
     // Nothing left over from other tests on this thread.
     crate::instance::take_new_windows();
 
-    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_keystrokes("ctrl-shift-n");
     cx.run_until_parked();
     assert_eq!(
         crate::instance::take_new_windows(),
@@ -1353,19 +1366,23 @@ fn start_with_shell(
     (ws, shell, cx)
 }
 
-/// #632: Open in Terminal and Duplicate tab are commands with no key by default, so the palette
-/// finds them, and Settings > Keyboard shortcuts lists them for a key of the user's choice.
+/// #632: Open in Terminal has no key by default, while Duplicate tab defaults to Ctrl+T; both
+/// are in the palette and Settings > Keyboard shortcuts.
 #[gpui::test]
 fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
-    for id in ["open_terminal", "duplicate_tab"] {
-        let command = COMMANDS
-            .iter()
-            .find(|c| c.id == id)
-            .unwrap_or_else(|| panic!("{id} should be a command"));
-        assert!(command.default_keys().is_empty(), "{id} has a default key");
-        assert!(!command.changes_files, "{id}");
-    }
+    let open_terminal = COMMANDS
+        .iter()
+        .find(|c| c.id == "open_terminal")
+        .expect("open_terminal should be a command");
+    assert!(open_terminal.default_keys().is_empty());
+    assert!(!open_terminal.changes_files);
+    let duplicate_tab = COMMANDS
+        .iter()
+        .find(|c| c.id == "duplicate_tab")
+        .expect("duplicate_tab should be a command");
+    assert_eq!(duplicate_tab.default_keys(), ["ctrl-t"]);
+    assert!(!duplicate_tab.changes_files);
     // Ctrl+D stays Delete: neither command took it.
     assert!(
         COMMANDS
@@ -1373,9 +1390,9 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
             .all(|c| !c.default_keys().contains(&"ctrl-d") || c.id == "delete")
     );
 
-    for (query, id) in [
-        ("terminal", "open_terminal"),
-        ("duplicate", "duplicate_tab"),
+    for (query, id, expected_key) in [
+        ("terminal", "open_terminal", None),
+        ("duplicate", "duplicate_tab", Some("Ctrl+T".to_owned())),
     ] {
         cx.simulate_keystrokes("ctrl-shift-p");
         cx.run_until_parked();
@@ -1389,7 +1406,7 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
             "{query} in the palette"
         );
         let shown = palette(&ws, cx).update(cx, |p, _| p.row_shortcuts());
-        assert_eq!(shown.first(), Some(&None), "{id} shows no key");
+        assert_eq!(shown.first(), Some(&expected_key), "{id}");
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
@@ -1642,4 +1659,72 @@ fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppCo
         loaded(r"C:\a\sub"),
     );
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn spotco_default_hotkeys_fire_expected_actions(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    crate::instance::take_new_windows();
+
+    // Unbound commands by default.
+    assert!(
+        crate::commands::find("reopen_closed_tab")
+            .unwrap()
+            .default_keys()
+            .is_empty()
+    );
+    assert!(
+        crate::commands::find("new_folder")
+            .unwrap()
+            .default_keys()
+            .is_empty()
+    );
+
+    // Ctrl+T duplicates the active tab.
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    wait_for_folder(&ws, cx, r"C:\a\sub");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+
+    // Ctrl+Shift+T opens Go to folder.
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert!(!palette(&ws, cx).read_with(cx, |p, _| p.is_commands()));
+    assert!(!palette(&ws, cx).read_with(cx, |p, _| p.is_new_item()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Ctrl+N opens New File picker.
+    cx.simulate_keystrokes("ctrl-n");
+    cx.run_until_parked();
+    assert!(palette(&ws, cx).read_with(cx, |p, _| p.is_new_item()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Ctrl+Shift+N triggers New Window (not New Folder).
+    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.run_until_parked();
+    assert_eq!(
+        crate::instance::take_new_windows(),
+        [Some(PathBuf::from(r"C:\a\sub"))]
+    );
+    assert!(
+        ws.read_with(cx, |ws, cx| ws.active_view().read(cx).renaming.is_none()),
+        "Ctrl+Shift+N must not start New Folder rename"
+    );
+
+    // Ctrl+Alt+Up/Left/Right navigate Up, Back, Forward.
+    cx.simulate_keystrokes("ctrl-alt-up");
+    wait_for_folder(&ws, cx, r"C:\a");
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a"));
+    cx.simulate_keystrokes("ctrl-alt-left");
+    wait_for_folder(&ws, cx, r"C:\a\sub");
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
+    cx.simulate_keystrokes("ctrl-alt-right");
+    wait_for_folder(&ws, cx, r"C:\a");
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a"));
 }

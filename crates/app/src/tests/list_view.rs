@@ -444,7 +444,7 @@ fn the_list_view_is_remembered_and_can_be_the_default(cx: &mut TestAppContext) {
     });
     wait_until(cx, &view, "load b", loaded(r"C:\b"));
     assert_eq!(mode(cx), ViewMode::Details, "B has no view of its own");
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back to a", loaded(r"C:\a"));
     assert_eq!(mode(cx), ViewMode::List);
 

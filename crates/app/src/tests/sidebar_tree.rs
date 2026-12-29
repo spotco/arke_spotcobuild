@@ -556,6 +556,14 @@ fn right_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 
 /// Opens the menu of the sidebar's empty space, as a right click below the tabs does.
 fn open_space_menu(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     refresh(cx);
     let at = cx
         .debug_bounds("tab-list-end")

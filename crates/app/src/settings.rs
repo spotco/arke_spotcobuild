@@ -209,9 +209,9 @@ fn downgrade_material(value: &mut serde_json::Value) {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TabLayout {
     /// Tabs in the sidebar (Arc).
-    #[default]
     Vertical,
     /// Tabs on top (browsers, Windows 11 Explorer).
+    #[default]
     Horizontal,
 }
 
@@ -269,9 +269,9 @@ pub(crate) enum LastTabAction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ThemeMode {
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 
@@ -1290,6 +1290,8 @@ pub(crate) struct Settings {
     pub(crate) background_image: Option<PathBuf>,
     /// Background image opacity in percent.
     pub(crate) background_opacity: u8,
+    /// Unfocused pane dim/opacity in percent (0..=100).
+    pub(crate) unfocused_pane_opacity: u8,
     /// Interface scale in percent (80..=150), on top of the Windows DPI scale.
     pub(crate) ui_scale: u32,
     /// Dragged sidebar width at 100% scale; 0 is the default width.
@@ -1579,7 +1581,7 @@ impl Default for Settings {
             recycle_pinned: true,
             tab_layout: TabLayout::default(),
             tab_strip_place: TabStripPlace::default(),
-            one_tab_per_folder: true,
+            one_tab_per_folder: false,
             double_click_closes_tab: false,
             new_tab: NewTabAction::default(),
             new_tab_folder: None,
@@ -1639,6 +1641,7 @@ impl Default for Settings {
             text_size: None,
             background_image: None,
             background_opacity: 20,
+            unfocused_pane_opacity: 35,
             ui_scale: 100,
             sidebar_width: 0.,
             sidebar_split: 0.,
@@ -1651,7 +1654,7 @@ impl Default for Settings {
             network_thumbnails: true,
             status_marks: true,
             tags: Vec::new(),
-            tags_on: true,
+            tags_on: false,
             tag_names: false,
             sort_by: SortBy::default(),
             sort_descending: false,
@@ -1662,7 +1665,7 @@ impl Default for Settings {
             keep_running: true,
             open_folders_in_arke: false,
             win_e_opens_arke: false,
-            single_window: true,
+            single_window: false,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
             fast_recycle: true,
@@ -3765,9 +3768,16 @@ mod tests {
         assert_eq!(again.state, state.state);
     }
 
-    /// "Open folders from other apps in a tab" turned off before 0.7 keeps single window mode off.
+    /// "Open folders from other apps in a tab" turned on or off before 0.7 carries over to
+    /// `single_window`; a file without either key keeps the default (`false`).
     #[test]
     fn the_old_tab_switch_carries_over_to_single_window() {
+        let on = parse_settings(
+            br#"{"open_external_in_tab": true}"#,
+            Path::new("settings.json"),
+        )
+        .unwrap();
+        assert!(on.single_window);
         let off = parse_settings(
             br#"{"open_external_in_tab": false}"#,
             Path::new("settings.json"),
@@ -3775,9 +3785,9 @@ mod tests {
         .unwrap();
         assert!(!off.single_window);
         let default = parse_settings(b"{}", Path::new("settings.json")).unwrap();
-        assert!(default.single_window);
+        assert!(!default.single_window);
         // The old key isn't written back.
-        let json = serde_json::to_string(&off).unwrap();
+        let json = serde_json::to_string(&on).unwrap();
         assert!(!json.contains("open_external_in_tab"), "{json}");
     }
 
@@ -4618,7 +4628,7 @@ mod tests {
         std::fs::write(&path, br#"{"pinned":["D:\\x"]}"#).unwrap();
         let old = load(&path).unwrap();
         assert_eq!(old.pinned, [PathBuf::from(r"D:\x")]);
-        assert_eq!(old.tab_layout, TabLayout::Vertical);
+        assert_eq!(old.tab_layout, TabLayout::Horizontal);
         assert!(
             old.show_extensions
                 && old.show_thumbnails
@@ -5405,14 +5415,13 @@ mod tests {
     #[test]
     fn migrations_run_only_for_older_files() {
         let read = |json: &[u8]| parse_settings(json, Path::new("settings.json")).unwrap();
-        let old = read(br#"{"open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#);
-        assert!(!old.single_window);
+        let old = read(br#"{"open_external_in_tab": true, "menu_pin_owners": {"x": "-"}}"#);
+        assert!(old.single_window);
         assert_eq!(old.menu_pin_owners["x"], "");
         assert_eq!(old.version, SETTINGS_VERSION, "migrated to this version");
-        let current = read(
-            br#"{"version": 2, "open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#,
-        );
-        assert!(current.single_window);
+        let current =
+            read(br#"{"version": 2, "open_external_in_tab": true, "menu_pin_owners": {"x": "-"}}"#);
+        assert!(!current.single_window);
         assert_eq!(current.menu_pin_owners["x"], "-");
         assert!(current.other.is_empty(), "the old key is still dropped");
         assert_eq!(read(br#"{"version": 7}"#).version, 7);
@@ -5734,5 +5743,67 @@ mod tests {
             serde_json::json!([1, 2])
         );
         assert_eq!(settings.remote_places[1].other["label"], "A");
+    }
+
+    #[test]
+    fn default_settings_match_spotco_portable_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.theme, ThemeMode::Dark);
+        assert!(!s.one_tab_per_folder);
+        assert!(!s.single_window);
+        assert!(!s.tags_on);
+        assert_eq!(s.tab_layout, TabLayout::Horizontal);
+        assert_eq!(s.tab_strip_place, TabStripPlace::OwnRow);
+        assert!(s.compact_chrome);
+        assert_eq!(s.dark_shade, DarkShade::Black);
+        assert_eq!(s.material, Material::Mica);
+        assert!(s.point_to_select);
+        assert!(s.status_chip);
+        assert_eq!(s.unfocused_pane_opacity, 35);
+    }
+
+    #[test]
+    fn unfocused_pane_opacity_round_trips_defaults_and_clamps() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+
+        // Missing key in an older file defaults cleanly to 35.
+        let (missing, unread) = decode_noting(br#"{"version": 5}"#).unwrap();
+        assert_eq!(missing.unfocused_pane_opacity, 35);
+        assert!(unread.is_empty());
+
+        // Round-trip a custom value in 0..=100.
+        let custom = Settings {
+            unfocused_pane_opacity: 60,
+            ..Settings::default()
+        };
+        save(&path, &custom).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.unfocused_pane_opacity, 60);
+
+        // Zero is preserved.
+        let (zero, unread) = decode_noting(br#"{"unfocused_pane_opacity": 0}"#).unwrap();
+        assert_eq!(zero.unfocused_pane_opacity, 0);
+        assert!(unread.is_empty());
+
+        // Values above 100 (both within u8 and above u8::MAX) clamp cleanly to 100.
+        for over in [
+            r#"{"unfocused_pane_opacity": 150}"#,
+            r#"{"unfocused_pane_opacity": 999}"#,
+        ] {
+            let (clamped, unread) = decode_noting(over.as_bytes()).unwrap();
+            assert_eq!(clamped.unfocused_pane_opacity, 100, "{over}");
+            assert!(unread.is_empty(), "{over}");
+        }
+
+        // Invalid values fall back to default 35 and record the key as unread.
+        for bad in [
+            r#"{"unfocused_pane_opacity": -5}"#,
+            r#"{"unfocused_pane_opacity": "loud"}"#,
+        ] {
+            let (fallback, unread) = decode_noting(bad.as_bytes()).unwrap();
+            assert_eq!(fallback.unfocused_pane_opacity, 35, "{bad}");
+            assert_eq!(unread, ["unfocused_pane_opacity"], "{bad}");
+        }
     }
 }

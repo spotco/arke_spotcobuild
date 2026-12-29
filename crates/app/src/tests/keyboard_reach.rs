@@ -482,6 +482,11 @@ const SURFACES: &[Surface] = &[
         kind: Kind::Dialog,
         // As F6 opens it, from the list of files.
         open: |ws, cx| {
+            cx.update(|_, cx| {
+                crate::settings::SettingsStore::global(cx)
+                    .update(cx, |s, cx| s.update(|st| st.tags_on = true, cx));
+            });
+            cx.run_until_parked();
             on_a_file(ws, cx);
             let view = view_of(ws, cx);
             cx.update(|window, cx| view.update(cx, |v, cx| v.hold_tag_list(window, cx)));
@@ -502,7 +507,7 @@ const SURFACES: &[Surface] = &[
         kind: Kind::Overlay,
         open: |ws, cx| {
             on_a_file(ws, cx);
-            cx.simulate_keystrokes("space");
+            cx.simulate_keystrokes("shift-space");
         },
         sources: &[],
     },

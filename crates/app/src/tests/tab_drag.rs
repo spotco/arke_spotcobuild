@@ -117,7 +117,7 @@ fn dragging_a_tab_out_of_the_window_opens_it_in_a_new_window(cx: &mut TestAppCon
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
-    with_settings(cx, |s| assert!(s.single_window, "on by default"));
+    with_settings(cx, |s| s.single_window = true);
 
     // The only tab: dropped outside, nothing happens.
     start_tab_drag(cx, "tab-0");
@@ -261,7 +261,9 @@ fn dropping_a_tab_on_another_windows_tabs_moves_it_there(cx: &mut TestAppContext
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
-    with_settings(cx, |_| {});
+    with_settings(cx, |s| {
+        s.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
     // Narrow, so there is room for another window beside it.
     cx.simulate_resize(size(px(800.), px(1000.)));

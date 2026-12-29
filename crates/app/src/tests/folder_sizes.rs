@@ -240,7 +240,7 @@ fn going_up_in_a_size_sorted_folder_keeps_the_folder_on_screen(cx: &mut TestAppC
     fs.emit_changed(inside, &["y"]);
     wait_until(cx, &view, "change seen", |v| names(v).len() == 2);
 
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     wait_until(cx, &view, "back up", loaded(root));
     // While it is computed again, the folder keeps its last size and its place.
     cx.run_until_parked();

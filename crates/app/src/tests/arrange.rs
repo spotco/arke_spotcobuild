@@ -258,6 +258,9 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
         }
         panic!("{row} isn't walked to: on {:?}", cursor(cx));
     };
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     walk_to(cx, "section-this-pc-header");
     cx.simulate_keystrokes("alt-shift-up");
     settle(cx);
@@ -323,6 +326,7 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
 fn a_region_resets_at_once_with_undo(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
         st.sidebar_order = ["home", "tabs", "favorites", "this_pc", "network"]
             .map(str::to_owned)
             .to_vec();

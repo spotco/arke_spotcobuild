@@ -187,7 +187,7 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
     let (_ws, cx) = settings_with(cx, move |s| {
         s.show_hidden = true;
         s.sort_by = SortBy::Size;
-        s.theme = ThemeMode::Dark;
+        s.theme = ThemeMode::Light;
         s.favorites = kept;
         s.shortcuts
             .insert("go_up".to_owned(), vec!["alt-u".to_owned()]);
@@ -225,7 +225,7 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
     let s = settings(cx);
     assert_eq!(
         (s.show_hidden, s.sort_by, s.theme),
-        (true, SortBy::Size, ThemeMode::Dark),
+        (true, SortBy::Size, ThemeMode::Light),
         "Undo brings them back"
     );
     assert_eq!(s.favorites, favorites);
@@ -238,7 +238,7 @@ fn reset_this_page_resets_only_its_settings(cx: &mut TestAppContext) {
     let (_ws, cx) = settings_with(cx, |s| {
         s.show_hidden = true;
         s.sort_by = SortBy::Size;
-        s.theme = ThemeMode::Dark;
+        s.theme = ThemeMode::Light;
     });
     assert!(
         cx.debug_bounds("settings-reset-page").is_none(),
@@ -258,7 +258,7 @@ fn reset_this_page_resets_only_its_settings(cx: &mut TestAppContext) {
     click_at(cx, "settings-reset-confirm".to_owned());
     let s = settings(cx);
     assert!(!s.show_hidden && s.sort_by == Settings::default().sort_by);
-    assert_eq!(s.theme, ThemeMode::Dark, "another page's setting stays");
+    assert_eq!(s.theme, ThemeMode::Light, "another page's setting stays");
     assert!(
         cx.debug_bounds("settings-reset-page").is_none(),
         "nothing left to reset here"

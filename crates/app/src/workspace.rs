@@ -127,12 +127,12 @@ actions!(
         /// A terminal in the current folder, as the menu's "Open in Terminal" with nothing
         /// selected (#632).
         OpenTerminal,
-        /// Ctrl+N: another Arke window, on the folder of this tab.
+        /// Ctrl+Shift+N: another Arke window, on the folder of this tab.
         NewWindow,
         OpenPalette,
         /// Ctrl+Shift+P: the same box, searching commands.
         OpenCommandPalette,
-        /// Ctrl+Shift+Alt+N: the same box, creating a new file or folder.
+        /// Ctrl+N: the same box, creating a new file or folder.
         OpenNewItemPalette,
         CloseTab,
         NextTab,
@@ -141,6 +141,8 @@ actions!(
         /// Two panes beside each other, or back to one: the split button (#1960; no key by
         /// default, nor for the two after it).
         ToggleSplit,
+        /// Alt+Shift+N: duplicates the active pane's folder into a new docked pane on the right.
+        NewPaneBeside,
         /// Dual pane: the left side goes to the right and the right one to the left (#2055).
         SwapPanes,
         /// Dual pane: the other pane opens this one's folder (#2055).
@@ -187,12 +189,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
     crate::page_filter::bind_keys(cx);
     let ctx = Some("Workspace");
     cx.bind_keys([
-        KeyBinding::new("ctrl-t", OpenPalette, ctx),
-        KeyBinding::new("ctrl-n", NewWindow, ctx),
+        KeyBinding::new("ctrl-t", DuplicateTab, ctx),
+        KeyBinding::new("ctrl-shift-t", OpenPalette, ctx),
+        KeyBinding::new("ctrl-shift-n", NewWindow, ctx),
         KeyBinding::new("ctrl-shift-p", OpenCommandPalette, ctx),
-        KeyBinding::new("ctrl-alt-shift-n", OpenNewItemPalette, ctx),
+        KeyBinding::new("ctrl-n", OpenNewItemPalette, ctx),
+        KeyBinding::new("alt-shift-n", NewPaneBeside, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
-        KeyBinding::new("ctrl-shift-t", ReopenClosedTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
@@ -217,9 +220,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     for page in ["HomePage", "SettingsPage", "RecycleBin", "WhatsNewPage"] {
         let page = Some(page);
         cx.bind_keys([
-            KeyBinding::new("alt-left", crate::explorer::GoBack, page),
-            KeyBinding::new("alt-right", crate::explorer::GoForward, page),
-            KeyBinding::new("alt-up", crate::explorer::GoUp, page),
+            KeyBinding::new("ctrl-alt-left", crate::explorer::GoBack, page),
+            KeyBinding::new("ctrl-alt-right", crate::explorer::GoForward, page),
+            KeyBinding::new("ctrl-alt-up", crate::explorer::GoUp, page),
             KeyBinding::new("ctrl-l", crate::explorer::FocusPathBar, page),
             KeyBinding::new("alt-d", crate::explorer::FocusPathBar, page),
             KeyBinding::new("ctrl-f", crate::explorer::FocusPaneFilter, page),

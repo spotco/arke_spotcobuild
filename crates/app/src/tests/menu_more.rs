@@ -110,8 +110,22 @@ fn items_are_dragged_out_of_more_options_and_back(cx: &mut TestAppContext) {
     drag(cx, from, to);
     let s = settings(cx);
     assert_eq!(s.menu_pinned, ["Sign it"]);
-    let at = |text: &str| s.menu_layout.iter().position(|t| t == text).unwrap();
-    assert_eq!(at("pin:Sign it").abs_diff(at("shelf")), 1, "beside it");
+    let owners: Vec<_> = crate::explorer::menu_sample(crate::explorer::MenuKind::File, &s)
+        .into_iter()
+        .filter_map(|shown| match shown {
+            crate::explorer::Shown::Row(row) => row.owner,
+            _ => None,
+        })
+        .collect();
+    let pin_at = owners
+        .iter()
+        .position(|o| *o == crate::explorer::MenuOwner::Pin("Sign it".to_owned()))
+        .expect("Sign it in File menu");
+    let shelf_at = owners
+        .iter()
+        .position(|o| *o == crate::explorer::MenuOwner::Entry("shelf"))
+        .expect("shelf in File menu");
+    assert_eq!(pin_at.abs_diff(shelf_at), 1, "beside it: {owners:?}");
 
     let (from, to) = (drawn(cx, "menu-editor pin Sign it"), drawn(cx, LIST));
     drag(cx, from, to);

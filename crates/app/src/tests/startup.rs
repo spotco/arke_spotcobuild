@@ -20,6 +20,13 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         crate::text_input::bind_keys(cx);
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
+        let store = crate::settings::SettingsStore::init(None, cx);
+        store.update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
     });
     let session = Session {
         workspace: None,
@@ -115,6 +122,13 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         crate::text_input::bind_keys(cx);
         crate::explorer::bind_keys(cx);
         crate::workspace::bind_keys(cx);
+        let store = crate::settings::SettingsStore::init(None, cx);
+        store.update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
     });
     let session = Session {
         workspace: None,

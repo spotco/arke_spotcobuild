@@ -211,7 +211,7 @@ fn an_older_workspace_stays_as_it_was_saved(cx: &mut TestAppContext) {
     open(&ws, cx, r"C:\y");
     click(cx, &icon("New"));
     assert_eq!(saved_folders(cx, "Old"), paths(&[r"C:\w"]), "as saved");
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     refresh(cx);
     assert!(tabs(&ws, cx).contains(&p(r"C:\y")), "not lost");
 

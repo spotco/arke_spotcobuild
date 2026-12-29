@@ -43,6 +43,9 @@ pub(super) fn split_to(
     cx: &mut VisualTestContext,
     right: &str,
 ) -> (Entity<Explorer>, Entity<Explorer>) {
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
@@ -68,6 +71,9 @@ fn the_space_between_two_sidebar_tabs_is_the_upper_ones(cx: &mut TestAppContext)
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
@@ -225,7 +231,7 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
         ws.close_tab(1, window, cx);
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(pinned_tabs(ws, cx), [true, true]);
@@ -266,6 +272,11 @@ fn drop_tab_at(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
 /// Drags tab `from` up over the top edge of tab `onto` (past its midline, so it takes that
 /// place) and lets go there: the only way to reorder tabs, there is no key or menu for it.
 fn drag_tab_up(cx: &mut VisualTestContext, from: usize, onto: usize) {
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     start_tab_drag(cx, from);
     let target = cx
         .debug_bounds(format!("tab-{onto}").leak())
@@ -283,6 +294,9 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
@@ -343,6 +357,9 @@ fn new_tab_sits_in_the_tabs_heading(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     cx.run_until_parked();
@@ -574,14 +591,14 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
         assert_eq!(ws.active, 1, "the tab that was active when saved");
     });
     // The replaced tab comes back with Ctrl+Shift+T.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert!(all_pane_paths(ws, cx).contains(&vec![p(r"C:\x")]));
     });
 
     // Ctrl+T lists it by name.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let palette = ws.update(cx, |ws, _| ws.palette.open.as_ref().map(|(p, _)| p.clone()));
     let palette = palette.expect("palette open");
@@ -604,6 +621,9 @@ fn the_tabs_show_the_workspace_name(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\w", 1);
     fs.insert_many(r"C:\x", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\w"));
     let shown = shown_workspace;
@@ -1035,7 +1055,7 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
             "the clicked side stays"
         );
     });
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -1197,9 +1217,9 @@ fn ctrl_w_closes_the_active_side_then_the_tab(cx: &mut TestAppContext) {
     });
 
     // Reopening brings back the tab, then the closed side as a tab of its own.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -1219,6 +1239,7 @@ fn a_folder_from_another_app_opens_as_a_tab_and_reuses_one_showing_it(cx: &mut T
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
+    change(cx, |st| st.one_tab_per_folder = true);
 
     let one: Arc<str> = "file_000001.txt".into();
     ws.update_in(cx, |ws, window, cx| {
@@ -1292,6 +1313,7 @@ fn a_folder_shortcut_from_another_app_reuses_the_tab_on_its_target(cx: &mut Test
         .lock()
         .push((p(r"C:\link\target.lnk"), p(r"C:\target"), true));
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
+    change(cx, |st| st.one_tab_per_folder = true);
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
 
@@ -1330,6 +1352,7 @@ fn opening_from_outside_follows_one_tab_per_folder(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
 
     // On: the tab on b comes forward, from another app and from the API.
+    change(cx, |s| s.one_tab_per_folder = true);
     ws.update_in(cx, |ws, window, cx| {
         ws.open_external(Target::Folder(p(r"C:\b")), Vec::new(), window, cx);
     });
@@ -1890,7 +1913,11 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
 
 /// Alt+Left or Alt+Right, as typed.
 fn key_step(cx: &mut VisualTestContext, back: bool) {
-    cx.simulate_keystrokes(if back { "alt-left" } else { "alt-right" });
+    cx.simulate_keystrokes(if back {
+        "ctrl-alt-left"
+    } else {
+        "ctrl-alt-right"
+    });
     cx.run_until_parked();
 }
 
@@ -2167,24 +2194,24 @@ fn back_crosses_tabs_in_the_order_you_went_and_forward_retraces_it(cx: &mut Test
         cx.run_until_parked();
     };
 
-    step(cx, "alt-left");
+    step(cx, "ctrl-alt-left");
     wait_until(cx, &b, "B back to c", loaded(r"C:\c"));
     assert_eq!(active(&ws, cx), 1, "still in tab B");
     // B is at its first folder: back returns to tab A as it was left.
-    step(cx, "alt-left");
+    step(cx, "ctrl-alt-left");
     assert_eq!(active(&ws, cx), 0);
     assert_eq!(
         a.update(cx, |e, _| e.current_path().map(Path::to_path_buf)),
         Some(p(r"C:\b"))
     );
-    step(cx, "alt-left");
+    step(cx, "ctrl-alt-left");
     wait_until(cx, &a, "A back to a", loaded(r"C:\a"));
 
-    step(cx, "alt-right");
+    step(cx, "ctrl-alt-right");
     wait_until(cx, &a, "A forward to b", loaded(r"C:\b"));
-    step(cx, "alt-right");
+    step(cx, "ctrl-alt-right");
     assert_eq!(active(&ws, cx), 1, "forward goes back into tab B");
-    step(cx, "alt-right");
+    step(cx, "ctrl-alt-right");
     wait_until(cx, &b, "B forward to d", loaded(r"C:\d"));
 }
 
@@ -2197,9 +2224,9 @@ fn within_the_current_tab_back_stays_in_the_tab(cx: &mut TestAppContext) {
         });
     });
     let (_, b) = two_tabs_with_history(&ws, cx);
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &b, "B back to c", loaded(r"C:\c"));
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 1, "nothing left in this tab: stays");
     assert_eq!(
@@ -2240,7 +2267,7 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     // Nothing is above Home, so Up stays there, as its button is off (#878).
     cx.simulate_keystrokes("escape");
     open_home(cx);
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     assert_eq!(shown_page(cx), home);
     cx.simulate_keystrokes("ctrl-k");
@@ -2823,6 +2850,9 @@ fn sidebar_with_tabs(
             },
         }));
     let (ws, cx) = setup_workspace_with(cx, fs, shell, &paths[0]);
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(&paths[0]));
     let rest: Vec<&str> = paths[1..].iter().map(String::as_str).collect();
@@ -3206,7 +3236,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
     });
 
     // Back from there returns to the pinned tab; its own history stays put (no tab per step).
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0);
     assert!(
@@ -3218,7 +3248,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
         None,
         "and so is its history menu"
     );
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 2);
     assert_eq!(
@@ -3228,6 +3258,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
 
     // The sidebar too: a new tab the first time, the tab already on it the second (a tile with
     // another spelling of the folder).
+    change(cx, |s| s.one_tab_per_folder = true);
     favorite_tiles(cx, &[r"C:\other", r"C:\Other\"]);
     click_tile(cx, "other", gpui::Modifiers::none());
     cx.run_until_parked();
@@ -3261,6 +3292,9 @@ fn a_favorites_menu_opens_it_in_a_window_or_a_split(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 1);
     fs.insert_many(r"C:\b", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     favorite_tiles(cx, &[r"C:\b"]);
@@ -3308,6 +3342,7 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\a", 1);
     fs.insert_many(r"C:\b", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |s| s.one_tab_per_folder = true);
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
@@ -3341,7 +3376,7 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     side_menus::pick(cx, &t!("sidebar.open_in_new_tab"));
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 0));
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\b");
     cx.simulate_keystrokes("enter");
@@ -3387,6 +3422,7 @@ fn one_tab_per_folder_holds_from_home_and_the_go_to_box(cx: &mut TestAppContext)
     fs.insert_many(r"C:\a", 1);
     fs.insert_many(r"C:\b", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |s| s.one_tab_per_folder = true);
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
@@ -3406,14 +3442,14 @@ fn one_tab_per_folder_holds_from_home_and_the_go_to_box(cx: &mut TestAppContext)
     });
 
     // The box: the folder in front typed again is no second tab.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\a");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 0));
     // Its first row, with nothing typed, is "new tab here".
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -3497,7 +3533,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\a"));
 
     // Default: the Go to folder box.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_some()));
     cx.simulate_keystrokes("escape");
@@ -3506,7 +3542,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
 
     // A new tab on the current folder, straight away.
     change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert!(ws.palette.open.is_none());
@@ -3516,7 +3552,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
 
     // A new tab with Home.
     change(cx, |s| s.new_tab = NewTabAction::Home);
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
     ws.update(cx, |ws, _| {
@@ -3531,7 +3567,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
         s.new_tab = NewTabAction::Folder;
         s.new_tab_folder = Some(p(r"C:\b"));
     });
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx).last(), Some(&Some(p(r"C:\b"))));
@@ -3688,7 +3724,7 @@ fn a_history_jump_that_fails_leaves_the_timeline_alone(cx: &mut TestAppContext) 
     wait_until(cx, &b, "the error", |e| e.error.is_some());
     assert_eq!(at(&b, cx), Some(p(r"C:\e")));
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &b, "back in this tab", loaded(r"C:\d"));
     assert_eq!(active(&ws, cx), 1);
 }
@@ -3726,7 +3762,10 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
         (active(&ws, cx), at(&view, cx).expect("a folder"))
     };
     let mut trip = Vec::new();
-    for keys in ["alt-left"; 5].into_iter().chain(["alt-right"; 7]) {
+    for keys in ["ctrl-alt-left"; 5]
+        .into_iter()
+        .chain(["ctrl-alt-right"; 7])
+    {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
         trip.push(here(cx));
@@ -3753,7 +3792,7 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
 
     // Back over the folders the jump passed: then the first row is what the button does.
     for _ in 0..2 {
-        cx.simulate_keystrokes("alt-left");
+        cx.simulate_keystrokes("ctrl-alt-left");
         cx.run_until_parked();
         here(cx);
     }
@@ -3929,7 +3968,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
     for (tabs, active_tab) in [(2, 1), (3, 2)] {
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-t");
         cx.run_until_parked();
         ws.update(cx, |ws, _| {
             assert_eq!((ws.tab_views().count(), ws.active), (tabs, active_tab));
@@ -3938,7 +3977,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     }
     // From another tab too: a new one, not a switch to the tab with Home.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!((ws.tab_views().count(), ws.active), (4, 3));
@@ -4080,6 +4119,7 @@ fn no_spring_countdown_over_a_pinned_tab(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
 fn a_folder_already_open_flashes_its_tab(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, folders(&[r"C:\a", r"C:\b"]), r"C:\a");
+    change(cx, |s| s.one_tab_per_folder = true);
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
@@ -4184,6 +4224,9 @@ fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\home\videos", 1);
     fs.insert_many(r"C:\home\downloads", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\home\videos");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "videos", loaded(r"C:\home\videos"));
     open_tabs(&ws, cx, &[r"C:\home\downloads"]);
@@ -4199,7 +4242,7 @@ fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
     wait_until(cx, &right, "split", loaded(r"C:\home\videos"));
 
     // Step by step: up, then into a folder that the other tab shows.
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     wait_until(cx, &right, "up in place", loaded(r"C:\home"));
     right.update(cx, |e, cx| {
         e.navigate(p(r"C:\home\downloads"), NavKind::New, cx);
@@ -4252,6 +4295,9 @@ fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
 fn a_pinned_tab_dragged_into_a_split_stays_pinned(cx: &mut TestAppContext) {
     let fs = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
@@ -4287,6 +4333,9 @@ fn a_pinned_tab_dragged_into_a_split_stays_pinned(cx: &mut TestAppContext) {
 fn closing_a_split_made_by_dragging_gives_both_tabs_back(cx: &mut TestAppContext) {
     let fs = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "a", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);
@@ -4407,7 +4456,7 @@ fn up_from_a_pinned_tab_selects_where_it_came_from(cx: &mut TestAppContext) {
     wait_until(cx, &pinned, "sub", loaded(r"C:\p\sub"));
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     let up = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &up, "p with sub selected", |e| {
@@ -4480,7 +4529,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     assert_eq!(locks(cx), [false]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true, false]);
     assert_eq!(locks(cx), [true, false]);
@@ -4509,13 +4558,13 @@ fn back_and_forward_tooltips_name_the_destination(cx: &mut TestAppContext) {
             assert_eq!(found.len(), 1, "one button with {key}: {found:?}");
             found[0].clone()
         };
-        (named("(Alt+Left)"), named("(Alt+Right)"))
+        (named("(Ctrl+Alt+Left)"), named("(Ctrl+Alt+Right)"))
     };
     assert_eq!(
         tips(cx),
         (
-            "Back (Alt+Left)".to_owned(),
-            "Forward (Alt+Right)".to_owned()
+            "Back (Ctrl+Alt+Left)".to_owned(),
+            "Forward (Ctrl+Alt+Right)".to_owned()
         ),
         "nothing to go to: the plain tooltips"
     );
@@ -4526,8 +4575,8 @@ fn back_and_forward_tooltips_name_the_destination(cx: &mut TestAppContext) {
     assert_eq!(
         tips(cx),
         (
-            "Back to b (Alt+Left)".to_owned(),
-            "Forward (Alt+Right)".to_owned()
+            "Back to b (Ctrl+Alt+Left)".to_owned(),
+            "Forward (Ctrl+Alt+Right)".to_owned()
         )
     );
     view.update_in(cx, |e, window, cx| {
@@ -4537,8 +4586,8 @@ fn back_and_forward_tooltips_name_the_destination(cx: &mut TestAppContext) {
     assert_eq!(
         tips(cx),
         (
-            "Back to a (Alt+Left)".to_owned(),
-            "Forward to c (Alt+Right)".to_owned()
+            "Back to a (Ctrl+Alt+Left)".to_owned(),
+            "Forward to c (Ctrl+Alt+Right)".to_owned()
         )
     );
 }
@@ -4597,7 +4646,7 @@ fn a_new_home_tab_leaves_the_home_tab_it_came_from(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 1);
@@ -4632,7 +4681,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
     for _ in 0..2 {
-        cx.simulate_keystrokes("ctrl-t");
+        cx.simulate_keystrokes("ctrl-shift-t");
         cx.run_until_parked();
     }
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
@@ -4665,7 +4714,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 3, "the new tab is the last one");
@@ -4686,7 +4735,7 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
     let home = t!("home.title").into_owned();
     // Home over b: its history has Home after b. A second tab starts on Home.
     open_home(cx, false);
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let second = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(tab_names(cx), [home.clone(), home.clone()]);
@@ -5023,6 +5072,9 @@ fn tabs_reorder_with_the_shared_drag(cx: &mut TestAppContext) {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
@@ -5123,6 +5175,9 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     settle(cx);
@@ -5241,7 +5296,7 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
         ws.update_in(cx, |ws, window, cx| ws.close_tab(ix, window, cx));
         cx.run_until_parked();
         assert_eq!(tab_names(cx).len(), expected.len() - 1);
-        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.dispatch_action(crate::workspace::ReopenClosedTab);
         cx.run_until_parked();
         assert_eq!(tab_names(cx), expected, "tab {ix} came back as its page");
         assert_eq!(active(&ws, cx), ix);
@@ -5250,7 +5305,7 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
     // A folder tab is still a folder.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     assert_eq!(tab_names(cx), expected);
     assert_eq!(shown_page(cx), None);
@@ -5458,12 +5513,13 @@ fn a_reopened_tab_has_its_history_again(cx: &mut TestAppContext) {
     go(cx, &view, r"C:\c");
     // The left side: b, c, Home, and back on c with Home ahead. The right side: c, then a.
     open_home(cx, false);
-    press(cx, "alt-left");
+    press(cx, "ctrl-alt-left");
     let (left, _) = split_to(&ws, cx, r"C:\a");
 
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
-    press(cx, "ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
+    cx.run_until_parked();
     let views = ws.update(cx, |ws, _| ws.pane_views());
     assert_ne!(views[0].entity_id(), left.entity_id(), "a new pane");
     for (view, path) in views.iter().zip([r"C:\c", r"C:\a"]) {
@@ -5471,26 +5527,26 @@ fn a_reopened_tab_has_its_history_again(cx: &mut TestAppContext) {
     }
 
     // The side in use first, then the other, then the tab it was reopened from.
-    press(cx, "alt-left");
+    press(cx, "ctrl-alt-left");
     wait_until(cx, &views[1], "the right side back to c", loaded(r"C:\c"));
-    press(cx, "alt-left");
+    press(cx, "ctrl-alt-left");
     wait_until(cx, &views[0], "the left side back to b", loaded(r"C:\b"));
-    press(cx, "alt-left");
+    press(cx, "ctrl-alt-left");
     assert_eq!(active(&ws, cx), 0);
 
     // And forward again, up to the page that was ahead.
-    press(cx, "alt-right");
+    press(cx, "ctrl-alt-right");
     assert_eq!(active(&ws, cx), 1);
-    press(cx, "alt-right");
+    press(cx, "ctrl-alt-right");
     wait_until(cx, &views[0], "the left side forward to c", loaded(r"C:\c"));
-    press(cx, "alt-right");
+    press(cx, "ctrl-alt-right");
     wait_until(
         cx,
         &views[1],
         "the right side forward to a",
         loaded(r"C:\a"),
     );
-    press(cx, "alt-right");
+    press(cx, "ctrl-alt-right");
     assert_eq!(
         views[0].update(cx, |e, _| e.page()),
         Some(arke_core::NavPage::Home)
@@ -5508,6 +5564,9 @@ fn splitting_a_tab_moves_no_tab_below_it(cx: &mut TestAppContext) {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     open_tabs(&ws, cx, &[r"C:\b"]);

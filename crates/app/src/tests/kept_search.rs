@@ -65,6 +65,14 @@ fn restored(
     session: Session,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     let (ws, cx) = cold_window(cx, fs, session, Instant::now(), None);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
     cx.run_until_parked();
     (ws, cx)
@@ -283,7 +291,7 @@ fn a_reopened_tab_searches_again(cx: &mut TestAppContext) {
 
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     let view = tab_view(&ws, cx, 1);
     wait_until(cx, &view, "searched again", |v| {
         final_hits(v) == [r"deep\report.txt"]

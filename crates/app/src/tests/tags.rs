@@ -91,6 +91,7 @@ fn shelf() -> Arc<FakeFs> {
 fn open(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext) {
     let (view, cx) = setup(cx, shelf(), Arc::new(FakeShell::default()), DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     (view, cx)
 }
@@ -110,6 +111,7 @@ fn open_on_disk(
     cx.update(|cx| TagStore::init(None, Some(disk), cx));
     let (view, cx) = setup(cx, fs, shell, DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     (view, cx)
 }
@@ -291,6 +293,7 @@ fn a_tag_leaves_a_tiles_name_in_the_middle(cx: &mut TestAppContext) {
     fs.insert_dir(DIR, vec![file("a.txt", 1), file(long, 1)]);
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
     draws(cx, &[]);
@@ -780,6 +783,7 @@ fn the_pile_stays_without_the_status_row(cx: &mut TestAppContext) {
     fs.insert_dir(DIR, files);
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     make(cx, "Work");
     let settle = |cx: &mut VisualTestContext| {
@@ -1182,6 +1186,7 @@ fn the_list_of_tags_is_kept_and_found_again(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     // The tags are known from the settings, which are read before the list.
     cx.update(|_, cx| {
         let settings = crate::settings::SettingsStore::global(cx);
@@ -1360,6 +1365,7 @@ fn what_came_while_nobody_looked_is_filled_in(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
     wait_until(cx, &view, "load", loaded(DIR));
+    change_settings(cx, |s| s.tags_on = true);
     cx.update(|_, cx| {
         let settings = crate::settings::SettingsStore::global(cx);
         settings.update(cx, crate::settings::SettingsStore::mark_loaded);
@@ -1511,7 +1517,10 @@ fn tags_from_the_keyboard(cx: &mut TestAppContext, row: bool) {
     let (ws, cx) = setup_workspace(cx, shelf(), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(DIR));
-    change_settings(cx, |s| s.status_chip = row);
+    change_settings(cx, |s| {
+        s.tags_on = true;
+        s.status_chip = row;
+    });
     make(cx, "Work");
     let held = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.read(cx).tag_list_held(window, cx))

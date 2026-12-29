@@ -366,8 +366,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-space", ToggleCursor, list),
         // Where Ctrl+Space turns the Chinese input method on and off (#944).
         KeyBinding::new("ctrl-alt-space", ToggleCursor, list),
-        KeyBinding::new("space", SpacePreview, list),
         KeyBinding::new("shift-space", SpacePreview, list),
+        KeyBinding::new("ctrl-q", SpacePreview, list),
         KeyBinding::new("escape", Escape, list),
         KeyBinding::new("enter", OpenSelected, list),
         KeyBinding::new("ctrl-enter", OpenInNewTab, list),
@@ -400,9 +400,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("down", SelectNext, Some("PaneFilter")),
         KeyBinding::new("shift-enter", ApplyPaneFilter, Some("PaneFilter")),
-        KeyBinding::new("alt-up", GoUp, root),
-        KeyBinding::new("alt-left", GoBack, root),
-        KeyBinding::new("alt-right", GoForward, root),
+        KeyBinding::new("ctrl-alt-up", GoUp, root),
+        KeyBinding::new("ctrl-alt-left", GoBack, root),
+        KeyBinding::new("ctrl-alt-right", GoForward, root),
         // The Browser Back / Forward keys, and what gesture software sends for them (#472).
         KeyBinding::new("back", GoBack, root),
         KeyBinding::new("forward", GoForward, root),

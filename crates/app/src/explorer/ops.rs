@@ -80,7 +80,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-d", DeleteFiles, root),
         KeyBinding::new("shift-delete", DeletePermanently, root),
         KeyBinding::new("f2", RenameFile, root),
-        KeyBinding::new("ctrl-shift-n", NewFolder, root),
         // Ctrl+Z inside a text input undoes the typing (`text_input.rs`), not a file operation; Ctrl+Y
         // redoes nothing there either.
         KeyBinding::new("ctrl-y", gpui::NoAction, Some("TextInput")),

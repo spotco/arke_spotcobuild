@@ -205,6 +205,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleSplit, window, cx| {
                 this.toggle_split_here(window, cx);
             }))
+            .on_action(cx.listener(Self::new_pane_beside))
             .on_action(cx.listener(|this, _: &SwapPanes, window, cx| {
                 this.swap_sides(window, cx);
             }))

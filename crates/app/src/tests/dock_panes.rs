@@ -436,8 +436,8 @@ fn close_tabs_and_collapse_back_to_single_pane(cx: &mut TestAppContext) {
             .is_none()
     );
 
-    // Ctrl+Shift+T reopens the last closed tab cleanly.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    // ReopenClosedTab reopens the last closed tab cleanly.
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     settle(cx);
     assert_eq!(active_folder(&ws, cx), r"C:\two");
 }
@@ -1256,9 +1256,9 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
 
-    // Reopen 2 closed tabs via Ctrl+Shift+T and dock again cleanly!
+    // Reopen 2 closed tabs via ReopenClosedTab and dock again cleanly!
     for _ in 0..2 {
-        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.dispatch_action(crate::workspace::ReopenClosedTab);
         settle(cx);
     }
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 3);
@@ -1608,4 +1608,76 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
     assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
     assert_eq!(pane_folders(&ws, cx), [r"C:\x", r"C:\y"]);
     assert_eq!(active_folder(&ws, cx), r"C:\y");
+}
+
+/// `Alt+Shift+N` (`NewPaneBeside`) duplicates the active pane's current folder into a new tab
+/// docked to the right (`DockZone::Right`), both from single-pane mode and from an already-docked
+/// leaf, focuses the new pane, and is a no-op on full-window pages like Settings.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
+    let dirs = [r"C:\alpha", r"C:\beta"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+    assert!(ws.update(cx, |ws, _| ws.dock().is_none()));
+
+    // 1. From single-pane mode: enters dock mode with 2 horizontal leaves, both on C:\alpha,
+    //    and focuses the new right leaf.
+    cx.simulate_keystrokes("alt-shift-n");
+    wait_active(&ws, cx, r"C:\alpha");
+    let (left, right) = ws.update(cx, |ws, _| {
+        let dock = ws.dock().expect("Alt+Shift+N must enter dock mode");
+        assert_eq!(dock.leaf_count(), 2);
+        let leaves = dock.leaves();
+        assert_eq!(dock.active_leaf, leaves[1], "new right leaf must be active");
+        (leaves[0], leaves[1])
+    });
+    assert_eq!(pane_folders(&ws, cx), [r"C:\alpha", r"C:\alpha"]);
+    let left_b = bounds_of(cx, format!("dock-leaf-{}", left.0));
+    let right_b = bounds_of(cx, format!("dock-leaf-{}", right.0));
+    assert!(
+        left_b.right() <= right_b.left() + px(2.),
+        "new pane must be to the right of active pane: {left_b:?} {right_b:?}"
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // Navigate the right pane to C:\beta, then press Alt+Shift+N again from that docked leaf.
+    ws.update_in(cx, |ws, _, cx| {
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\beta"), NavKind::New, cx));
+    });
+    wait_active(&ws, cx, r"C:\beta");
+
+    // 2. From an already-docked leaf: splits that leaf horizontally to the right duplicating C:\beta.
+    cx.simulate_keystrokes("alt-shift-n");
+    wait_active(&ws, cx, r"C:\beta");
+    let third = ws.update(cx, |ws, _| {
+        let dock = ws.dock().unwrap();
+        assert_eq!(dock.leaf_count(), 3);
+        let leaves = dock.leaves();
+        assert_eq!(leaves[0], left);
+        assert_eq!(leaves[1], right);
+        assert_eq!(dock.active_leaf, leaves[2]);
+        leaves[2]
+    });
+    assert_eq!(pane_folders(&ws, cx), [r"C:\alpha", r"C:\beta", r"C:\beta"]);
+    let right_b = bounds_of(cx, format!("dock-leaf-{}", right.0));
+    let third_b = bounds_of(cx, format!("dock-leaf-{}", third.0));
+    assert!(
+        right_b.right() <= third_b.left() + px(2.),
+        "third pane must sit to the right of the split leaf: {right_b:?} {third_b:?}"
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // 3. Full-window page (Settings): Alt+Shift+N is a safe no-op and does not add a pane.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
+    let leaves_before = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    cx.simulate_keystrokes("alt-shift-n");
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()),
+        leaves_before
+    );
 }

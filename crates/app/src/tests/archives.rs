@@ -513,15 +513,15 @@ fn folders_open_and_lead_back_out(cx: &mut TestAppContext) {
         wait_until(cx, &view, "the folder opens", loaded(&photos));
         assert_eq!(view.update(cx, |v, _| view_names(v)), ["c.txt"]);
 
-        cx.simulate_keystrokes("alt-up");
+        cx.simulate_keystrokes("ctrl-alt-up");
         wait_until(cx, &view, "up in the archive", |v| {
             loaded(root)(v) && selected_names(v) == ["photos"]
         });
-        cx.simulate_keystrokes("alt-up");
+        cx.simulate_keystrokes("ctrl-alt-up");
         wait_until(cx, &view, "up out of the archive", |v| {
             loaded(r"C:\t")(v) && selected_names(v) == [name]
         });
-        cx.simulate_keystrokes("alt-left");
+        cx.simulate_keystrokes("ctrl-alt-left");
         wait_until(cx, &view, "back into it", loaded(root));
     }
     world.assert_kept_in(cx);
@@ -554,7 +554,7 @@ fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
     click_drawn(cx, "name:pack.zip");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "into the zip", loaded(ROOTS[0]));
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back out of it", loaded(r"C:\t"));
     right_click(&view, cx, Some(2));
     run_command(&view, cx, MenuCommand::Open);
@@ -566,7 +566,7 @@ fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
     assert_eq!(opened(), Vec::<PathBuf>::new());
 
     // Back is the folder before it: its own path was no step of its own.
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "one step back", loaded(r"C:\t\docs"));
 
     let other = PathBuf::from(r"C:\t\pack.7z");
@@ -715,7 +715,7 @@ fn a_path_through_an_archive_leads_into_it(cx: &mut TestAppContext) {
         let photos = format!("{root}/photos");
         type_path(cx, &shown(&photos));
         wait_until(cx, &view, "into it", loaded(&photos));
-        cx.simulate_keystrokes("alt-left");
+        cx.simulate_keystrokes("ctrl-alt-left");
         wait_until(cx, &view, "back", loaded(r"C:\t\docs"));
     }
     world.assert_kept_in(cx);
@@ -974,14 +974,7 @@ fn keys_say_why_an_archive_stays_as_it_is(cx: &mut TestAppContext) {
     *world.shell.clipboard.lock() = Some((on_clipboard.clone(), 0));
     let (_ws, view, cx) = world.window(cx, ROOTS[1]);
     click_drawn(cx, "name:a.txt");
-    for keys in [
-        "ctrl-x",
-        "ctrl-v",
-        "delete",
-        "shift-delete",
-        "f2",
-        "ctrl-shift-n",
-    ] {
+    for keys in ["ctrl-x", "ctrl-v", "delete", "shift-delete", "f2"] {
         view.update(cx, |v, cx| {
             v.error = None;
             v.select_index(1, cx);
@@ -997,6 +990,20 @@ fn keys_say_why_an_archive_stays_as_it_is(cx: &mut TestAppContext) {
             assert!(v.renaming.is_none(), "{keys} opens no name box");
         });
     }
+    view.update(cx, |v, cx| {
+        v.error = None;
+        v.select_index(1, cx);
+    });
+    cx.dispatch_action(crate::explorer::NewFolder);
+    for _ in 0..10 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |v, _| {
+        assert_eq!(v.error, why, "NewFolder");
+        assert!(v.confirm_title().is_none(), "NewFolder asks nothing");
+        assert!(v.renaming.is_none(), "NewFolder opens no name box");
+    });
     assert_eq!(world.shell.clipboard(), Some(on_clipboard));
     assert!(world.shell.ops().is_empty());
     world.assert_kept_in(cx);

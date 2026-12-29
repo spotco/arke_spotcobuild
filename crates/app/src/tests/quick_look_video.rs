@@ -25,7 +25,7 @@ fn look_at_videos<'a>(
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\clips");
     wait_until(cx, &view, "load", loaded(r"C:\clips"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     (view, shell, cx)
 }
@@ -146,7 +146,7 @@ fn player_keys_send_commands(cx: &mut TestAppContext) {
     assert_eq!(shown(&view, cx), Some(VideoShown::Paused));
 
     // Space closes Quick Look, and with it the video.
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(!view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     assert_eq!(shown(&view, cx), None);
@@ -339,7 +339,7 @@ fn a_ts_recording_plays_and_typescript_reads(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\clips"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
 
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "the source shows as text", |v, cx| {
         v.preview.read(cx).shown().is_some_and(|p| {
             p.entry.name.as_ref() == "app.ts" && matches!(p.body, PreviewBody::Text { .. })
@@ -457,7 +457,7 @@ fn double_click_and_the_button_toggle_fullscreen(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(fullscreen(cx));
     // Space closes Quick Look (Esc would leave fullscreen first).
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     cx.run_until_parked();
     assert!(!view.update(cx, |v, _| v.quick_look.open));
     assert!(!fullscreen(cx), "closing Quick Look leaves fullscreen");

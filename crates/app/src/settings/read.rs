@@ -133,6 +133,18 @@ fn own_commands(file: &mut File, key: &str, slot: &mut Vec<CustomCommand>) {
     }
 }
 
+/// [`plain`] for a percentage (`0..=100`): non-negative integers above 100 clamp cleanly to 100.
+#[inline(never)]
+fn percent(file: &mut File, key: &str, slot: &mut u8) {
+    if let Some(value) = file.keys.remove(key) {
+        if let Some(n) = value.as_u64() {
+            *slot = u8::try_from(n.min(100)).unwrap_or(100);
+        } else {
+            file.put(key, slot, u8::deserialize(value));
+        }
+    }
+}
+
 /// [`plain`] for a setting a later version may add values to ([`lenient_field`]).
 #[inline(never)]
 fn lenient<T: DeserializeOwned + Default>(file: &mut File, key: &str, slot: &mut T) {
@@ -157,6 +169,7 @@ pub(super) fn from_slice(json: &[u8]) -> serde_json::Result<(Settings, Vec<Strin
 macro_rules! settings {
     (
         plain: $($plain:ident)*;
+        percent: $($percent:ident)*;
         lenient: $($lenient:ident)*;
         lists: $($list:ident)*;
         unset_or_lists: $($unset_or_list:ident)*;
@@ -172,7 +185,7 @@ macro_rules! settings {
                 version,
                 other,
                 kept,
-                $($plain,)* $($lenient,)* $($list,)* $($unset_or_list,)* $($sections,)*
+                $($plain,)* $($percent,)* $($lenient,)* $($list,)* $($unset_or_list,)* $($sections,)*
                 $($commands,)*
             } = &mut settings;
             // New settings are of this version, and so is a file whose number can't be read; a file
@@ -182,6 +195,7 @@ macro_rules! settings {
             }
             plain(&mut file, "version", version);
             $(plain(&mut file, stringify!($plain), $plain);)*
+            $(percent(&mut file, stringify!($percent), $percent);)*
             $(lenient(&mut file, stringify!($lenient), $lenient);)*
             $(list(&mut file, stringify!($list), $list);)*
             $(unset_or_list(&mut file, stringify!($unset_or_list), $unset_or_list);)*
@@ -231,6 +245,8 @@ settings! {
         redirection_guard_by_policy taskbar_pins_id whats_new_auto whats_new_seen
         whats_new_previewed autostart start_menu start_menu_offered
         onboarding_done onboarding_offered start_folder start_workspace new_tab_folder;
+    percent:
+        unfocused_pane_opacity;
     lenient:
         tab_layout tab_strip_place new_tab last_tab density search_default theme dark_shade file_icons accent
         tint material copy_path_style start_location sort_by folders default_view nav_scope

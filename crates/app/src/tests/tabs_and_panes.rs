@@ -166,11 +166,19 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\t\one", 1);
     fs.insert_many(r"C:\t\two", 2);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Full path + Enter opens in a new tab.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\one");
     cx.simulate_keystrokes("enter");
@@ -192,7 +200,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     wait_until(cx, &second, "load", loaded(r"C:\t\one"));
 
     // Fuzzy match on recent folders: "t" is an open tab, so Enter switches to it.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let palette = ws.palette.open.as_ref().unwrap().0.read(cx);
@@ -204,7 +212,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
 
     // Shift+Enter opens in a split.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\two");
     cx.simulate_keystrokes("shift-enter");
@@ -232,6 +240,14 @@ fn a_folder_opens_in_the_other_pane_from_its_command_and_menu(cx: &mut TestAppCo
     fs.insert_many(r"C:\t\one", 1);
     fs.insert_many(r"C:\t\two", 2);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\t"));
     assert!(
@@ -351,6 +367,14 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
     fs.insert_dir(r"C:\t\two", vec![file("other.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t\one");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &left, "load", loaded(r"C:\t\one"));
 
@@ -392,7 +416,7 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
         assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\one"))]);
     });
     // ... and Ctrl+Shift+T brings it back as a tab of its own, after the one it was in.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -428,7 +452,7 @@ fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
     assert_eq!(paths(cx), [Some(p(r"C:\t")), Some(p(r"C:\t\two"))]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     assert_eq!(
         paths(cx),
@@ -445,7 +469,7 @@ fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_other_tabs(1, window, cx));
     cx.run_until_parked();
     assert_eq!(paths(cx), [Some(p(r"C:\t\one"))]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     assert_eq!(paths(cx).len(), 2);
 }

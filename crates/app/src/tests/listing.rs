@@ -118,9 +118,9 @@ fn keyboard_navigation_typeahead_and_history(cx: &mut TestAppContext) {
         Some("docs")
     );
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back to docs", loaded(r"C:\root\docs"));
-    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes("ctrl-alt-right");
     wait_until(cx, &view, "forward to root", loaded(r"C:\root"));
 
     // The Browser Back and Forward keys (and what gesture software sends for them, which the
@@ -174,7 +174,17 @@ fn a_space_typed_as_a_character_opens_quick_look(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let space = |cx: &mut VisualTestContext| typed(cx, " ");
-    // A remote desktop sends Space as the character: it is the Space key, Quick Look.
+    // With default bindings, bare Space does not open Quick Look.
+    space(cx);
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+    // Once Space is bound to Quick Look, a remote desktop sending Space as a character opens it.
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "space",
+            crate::explorer::SpacePreview,
+            Some("FileList"),
+        )]);
+    });
     space(cx);
     assert!(
         view.update(cx, |v, _| v.quick_look.open),
@@ -740,7 +750,7 @@ fn missing_start_folder_shows_error_state(cx: &mut TestAppContext) {
         assert_eq!(v.display_path(), Some(Path::new(r"C:\home\missing")));
         assert_eq!(v.tab_title().as_ref(), "missing");
     });
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     wait_until(cx, &view, "up one level", loaded(r"C:\home"));
     assert!(view.update(cx, |v, _| v.failed.is_none()));
 }

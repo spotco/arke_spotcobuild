@@ -171,14 +171,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "go_to_folder",
         WORKSPACE,
-        ["ctrl-t"],
+        ["ctrl-shift-t"],
         crate::workspace::OpenPalette
     ),
     command!("new_tab", WORKSPACE, [], crate::workspace::NewTab),
     command!(
         "duplicate_tab",
         WORKSPACE,
-        [],
+        ["ctrl-t"],
         crate::workspace::DuplicateTab
     ),
     command!(
@@ -190,7 +190,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "new_window",
         WORKSPACE,
-        ["ctrl-n"],
+        ["ctrl-shift-n"],
         crate::workspace::NewWindow
     ),
     command!(
@@ -202,7 +202,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "reopen_closed_tab",
         WORKSPACE,
-        ["ctrl-shift-t"],
+        [],
         crate::workspace::ReopenClosedTab
     ),
     command!(
@@ -220,6 +220,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     // No keys by default: which ones other file managers use for the split differs, and everyone
     // who asked wanted to choose their own (#1960, #2055, #2278).
     command!("toggle_split", WORKSPACE, [], crate::workspace::ToggleSplit),
+    command!(
+        "new_pane_beside",
+        WORKSPACE,
+        ["alt-shift-n"],
+        crate::workspace::NewPaneBeside
+    ),
     command!("swap_panes", WORKSPACE, [], crate::workspace::SwapPanes),
     command!(
         "same_folder_in_other_pane",
@@ -312,7 +318,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "go_up",
         EXPLORER_PAGES,
-        ["alt-up"],
+        ["ctrl-alt-up"],
         also["backspace"],
         crate::explorer::GoUp
     ),
@@ -322,14 +328,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "go_back",
         EXPLORER_PAGES,
-        ["alt-left"],
+        ["ctrl-alt-left"],
         also["back"],
         crate::explorer::GoBack
     ),
     command!(
         "go_forward",
         EXPLORER_PAGES,
-        ["alt-right"],
+        ["ctrl-alt-right"],
         also["forward"],
         crate::explorer::GoForward
     ),
@@ -494,13 +500,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         files "new_folder",
         EXPLORER,
-        ["ctrl-shift-n"],
+        [],
         crate::explorer::ops::NewFolder
     ),
     command!(
         files "new_file",
         WORKSPACE,
-        ["ctrl-alt-shift-n"],
+        ["ctrl-n"],
         crate::workspace::OpenNewItemPalette
     ),
     command!(
@@ -571,7 +577,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "quick_look",
         LIST,
-        ["space", "shift-space"],
+        ["shift-space", "ctrl-q"],
         crate::explorer::SpacePreview
     ),
     command!(

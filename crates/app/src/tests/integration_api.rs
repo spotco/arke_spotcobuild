@@ -103,6 +103,15 @@ fn answer(request: &str) -> (Value, Option<Action>) {
 fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
     left.update(cx, |e, cx| {
         e.select_in_folder(
             Path::new(r"C:\work"),

@@ -311,6 +311,10 @@ fn it_makes_way(cx: &mut TestAppContext) {
 #[gpui::test]
 fn try_it_shows_the_thing(cx: &mut TestAppContext) {
     let (ws, cx) = before_update(cx, &PICTURES);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.tags_on = true, cx));
+    });
     restart_as(&ws, cx, "0.5.0", Some(Channel::Stable), false);
     press_as(cx, "Button", &t!("whats_new.try"));
     assert_eq!(shown(cx), None);

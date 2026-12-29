@@ -114,7 +114,7 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     });
 
     // Cut: sources drawn translucent; clipboard cleared after paste.
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back to a", loaded(r"C:\a"));
     cx.simulate_keystrokes("end ctrl-x");
     wait_shell("cut", || shell.clipboard().is_some_and(|c| c.cut));
@@ -132,7 +132,7 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes("ctrl-alt-right");
     wait_until(cx, &view, "to b", loaded(r"C:\b"));
     cx.simulate_keystrokes("ctrl-v");
     wait_until(cx, &view, "move done", |_| shell.ops().len() == 2);
@@ -1352,7 +1352,7 @@ fn ctrl_y_redoes_the_last_undo_until_something_new_happens(cx: &mut TestAppConte
     wait_shell("third undo", || shell.undone.lock().len() == 3);
     wait_until(cx, &view, "third undo done", |v| v.running.count() == 0);
     assert!(cx.update(|_, cx| crate::explorer::RedoStack::last(cx).is_some()));
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.dispatch_action(crate::explorer::NewFolder);
     wait_shell("new file", || shell.ops().len() == 4);
     wait_until(cx, &view, "new file done", |v| v.running.count() == 0);
     assert!(cx.update(|_, cx| crate::explorer::RedoStack::last(cx).is_none()));

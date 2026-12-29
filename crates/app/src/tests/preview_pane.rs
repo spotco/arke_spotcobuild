@@ -141,7 +141,7 @@ fn quick_look_buttons_move_and_open(cx: &mut TestAppContext) {
     fs.set_content(Path::new(r"C:\q\b.bin"), vec![0, 1, 2, 3]);
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     let previewing = |name: &'static str| {
         move |v: &Explorer, cx: &App| {
             v.preview
@@ -206,7 +206,7 @@ fn ctrl_shift_enter_opens_with_in_quick_look(cx: &mut TestAppContext) {
     // Quick Look closed: the key is not for it.
     cx.simulate_keystrokes("down down ctrl-shift-enter");
     // On a folder, which has no Open with button.
-    cx.simulate_keystrokes("up space");
+    cx.simulate_keystrokes("up shift-space");
     wait_until_app(cx, &view, "sub previewed", previewing("sub"));
     cx.simulate_keystrokes("ctrl-shift-enter");
     // On the file.
@@ -235,7 +235,7 @@ fn space_opens_quick_look_with_text_preview(cx: &mut TestAppContext) {
     fs.set_content(Path::new(r"C:\q\c.md"), b"# Title\n- item".to_vec());
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     wait_until_app(cx, &view, "text preview", |v, cx| {
         matches!(
@@ -322,7 +322,7 @@ fn markdown_preview_draws_pictures_from_its_own_folder_only(cx: &mut TestAppCont
     // Drawn with the pictures in place (and again in Quick Look).
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!(view.update(cx, |v, _| v.quick_look.open));
@@ -357,7 +357,7 @@ fn quick_look_owns_the_wheel_and_closes_for_good(cx: &mut TestAppContext) {
         "the wheel should scroll the plain list"
     );
     // ...but not while Quick Look is open.
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     let before = scrolled(cx);
@@ -376,7 +376,7 @@ fn quick_look_owns_the_wheel_and_closes_for_good(cx: &mut TestAppContext) {
     );
 
     // Leaving the folder closes it too, rather than hiding it until the next click.
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(r"C:\other"), NavKind::New, cx);
@@ -393,7 +393,7 @@ fn quick_look_owns_the_wheel_and_closes_for_good(cx: &mut TestAppContext) {
     // So does switching to another window.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.deactivate_window();
     assert!(!view.update(cx, |v, _| v.quick_look.open));

@@ -212,7 +212,10 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
     let first = ws.update(vcx, |ws, _| ws.active_view().clone());
     wait_until(vcx, &first, "a", loaded(r"C:\a"));
     let cx = &mut vcx.cx;
-    settings(cx, |s| s.start_location = StartLocation::HomePage);
+    settings(cx, |s| {
+        s.single_window = true;
+        s.start_location = StartLocation::HomePage;
+    });
     let services = services(&fs);
     let window = workspaces(cx)[0];
 

@@ -3182,13 +3182,17 @@ mod tests {
     /// decision, not an accident.
     #[test]
     fn the_other_menus_follow_the_one_changed_first() {
-        let built = Settings::default();
+        let built = Settings {
+            tags_on: true,
+            ..Settings::default()
+        };
         // Every kind is checked before it fails, so one run says what all of them are.
         let mut wrong: Vec<String> = Vec::new();
         for changed in MenuKind::ALL {
             let layout = menu_built_layout(changed, &[], &[]);
             let s = Settings {
                 menu_layout: layout.iter().map(Token::text).collect(),
+                tags_on: true,
                 ..Settings::default()
             };
             assert_eq!(labels(changed, &s), labels(changed, &built), "{changed:?}");

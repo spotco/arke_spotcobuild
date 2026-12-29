@@ -1768,7 +1768,7 @@ mod tests {
         let mut s = Settings {
             show_hidden: true,
             sort_by: crate::settings::SortBy::Size,
-            theme: crate::settings::ThemeMode::Dark,
+            theme: crate::settings::ThemeMode::Light,
             show_created: true,
             external_copy: "copy.exe".to_owned(),
             ..Settings::default()
@@ -1803,7 +1803,7 @@ mod tests {
         use crate::settings::{DarkShade, ThemeMode};
         let defaults = Settings::default();
         let mut s = Settings {
-            theme: ThemeMode::Dark,
+            theme: ThemeMode::System,
             dark_shade: DarkShade::Gray,
             ..Settings::default()
         };
@@ -1816,7 +1816,7 @@ mod tests {
         assert_eq!(keys(&s), ["theme", "dark-style"]);
         let dark_style = find("dark-style").expect("the dark style is a row");
         copy_rows(&[dark_style], &mut s, &defaults);
-        assert_eq!(s.theme, ThemeMode::Dark, "the theme stays");
+        assert_eq!(s.theme, ThemeMode::System, "the theme stays");
         assert_eq!(s.dark_shade, DarkShade::Black);
         assert_eq!(keys(&s), ["theme"]);
     }

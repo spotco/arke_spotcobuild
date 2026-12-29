@@ -205,14 +205,14 @@ pub(crate) fn sample(kind: MenuKind, settings: &Settings) -> Vec<Shown> {
     let own = crate::custom_commands::keys(&settings.commands);
     let plan = menu_layout::plan(&settings.menu_layout, &own, pinned);
     let mut built = kind.built_with(&settings.commands);
-    if !settings.tags_on {
-        built.retain(|entry| !is_tags(entry));
-    }
     let layout = if plan.is_some() {
         menu_layout::resolve(&settings.menu_layout, &own, pinned)
     } else {
         menu_layout::of_menu(built.iter().map(order_slot), &own, pinned)
     };
+    if !settings.tags_on {
+        built.retain(|entry| !is_tags(entry));
+    }
     let mut entries = match &plan {
         Some(plan) => {
             let rows = buttons_as_rows(built, plan, None);
@@ -1001,7 +1001,10 @@ mod tests {
     /// Every entry of the layout is in some kind of menu Settings shows, so each can be placed.
     #[test]
     fn every_entry_can_be_placed() {
-        let settings = Settings::default();
+        let settings = Settings {
+            tags_on: true,
+            ..Settings::default()
+        };
         for key in ENTRIES {
             let found = MenuKind::ALL.iter().any(|&kind| {
                 owners(kind, &settings).contains(&Some(Owner::Entry(key)))

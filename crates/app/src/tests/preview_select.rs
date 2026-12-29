@@ -238,7 +238,7 @@ fn markdown_in_quick_look_can_be_selected_and_copied(cx: &mut TestAppContext) {
         "# Title\n\nSome **bold** text.\n\n- one\n- two\n",
         is_markdown,
     );
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     // Well inside the stage: the card's edges (which the stage runs to on the left and right)
@@ -287,7 +287,7 @@ fn looking_at_content<'a>(
     let (view, cx) = setup(cx, fs, shell, dir);
     wait_until(cx, &view, "load", loaded(dir));
     cx.simulate_resize(gpui::size(px(1500.), px(900.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     wait_until_app(cx, &view, "the preview", move |v, cx| {
         v.preview.read(cx).shown().is_some_and(|p| ready(&p.body))

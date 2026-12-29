@@ -181,6 +181,7 @@ fn a_hidden_item_listed_in_settings_shows_again(cx: &mut TestAppContext) {
 #[gpui::test]
 fn edit_layout_is_in_the_right_click_of_places_that_cant_be_hidden(cx: &mut TestAppContext) {
     let (_ws, cx) = open(cx);
+    change(cx, |st| st.tab_layout = TabLayout::Vertical);
     let edit = t!("layout.edit_menu").into_owned();
     let try_menu = |cx: &mut VisualTestContext, selector: &str| {
         side_menus::right_click(cx, selector);

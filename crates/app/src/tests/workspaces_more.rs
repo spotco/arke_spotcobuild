@@ -299,14 +299,14 @@ fn the_tabs_a_workspace_replaced_come_back_together(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown(&ws, cx), [p(r"C:\saved")]);
 
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     let mut all = before;
     all.push(p(r"C:\saved"));
     assert_eq!(shown(&ws, cx), all);
     assert_eq!(ws.update(cx, |ws, _| ws.active), 2, "the tab shown before");
 
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     cx.run_until_parked();
     assert!(shown(&ws, cx).contains(&p(r"C:\closed")));
 }

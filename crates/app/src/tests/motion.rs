@@ -109,7 +109,7 @@ fn quick_look_fades_out_and_keeps_its_item_until_then(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     assert!(!view.update(cx, |v, _| v.display.preview_pane));
 
-    cx.simulate_keystrokes("home space");
+    cx.simulate_keystrokes("home shift-space");
     cx.run_until_parked();
     assert!(view.update(cx, |v, cx| v.quick_look.open
         && v.preview.read(cx).shown().is_some()));
@@ -132,7 +132,7 @@ fn quick_look_fades_out_and_keeps_its_item_until_then(cx: &mut TestAppContext) {
     });
     assert!(!ghost && !item, "both gone after the fade");
 
-    cx.simulate_keystrokes("space escape space");
+    cx.simulate_keystrokes("shift-space escape shift-space");
     let (open, ghost) = view.update(cx, |v, _| {
         (v.quick_look.open, v.quick_look.closing.is_some())
     });
@@ -316,7 +316,7 @@ fn reduced_motion_leaves_no_ghosts(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\r"));
     cx.simulate_keystrokes("home shift-f10 escape");
     assert_eq!(menu_state(&view, cx), (false, false));
-    cx.simulate_keystrokes("space escape");
+    cx.simulate_keystrokes("shift-space escape");
     assert!(view.update(cx, |v, _| v.quick_look.closing.is_none()));
     cx.simulate_keystrokes("ctrl-shift-2");
     assert!(!view.update(cx, |v, _| v.view_cue.live_at(std::time::Instant::now())));

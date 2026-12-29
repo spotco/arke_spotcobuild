@@ -612,7 +612,7 @@ fn the_keys_change_a_zip(cx: &mut TestAppContext) {
     shows(cx, &["docs", "note.txt", "page.pdf"]);
     focus_list(&view, cx);
 
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.dispatch_action(crate::explorer::NewFolder);
     wait_until_ticking(cx, &view, "its name is asked", |v| v.renaming.is_some());
     cx.simulate_input("made");
     cx.simulate_keystrokes("enter");

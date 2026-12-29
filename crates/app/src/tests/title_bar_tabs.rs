@@ -189,14 +189,16 @@ fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
     });
     settle(cx);
     for strip_row in [false, true] {
-        if strip_row {
-            place(
-                cx,
-                TabLayout::Horizontal,
-                TabStripPlace::OwnRow,
-                NavPlace::SidebarTop,
-            );
-        }
+        place(
+            cx,
+            if strip_row {
+                TabLayout::Horizontal
+            } else {
+                TabLayout::Vertical
+            },
+            TabStripPlace::OwnRow,
+            NavPlace::SidebarTop,
+        );
         let title = bounds(cx, "title-row");
         assert!(!drawn(cx, "filter-box"), "no search box in the title row");
         assert!(!drawn(cx, "path-search"), "no magnifier in the path box");

@@ -870,8 +870,8 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
         assert!(v.query.is_empty());
     });
 
-    // Ctrl+T doesn't list files.
-    cx.simulate_keystrokes("ctrl-t");
+    // Ctrl+Shift+T doesn't list files.
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_input("quarterly");
     cx.run_until_parked();

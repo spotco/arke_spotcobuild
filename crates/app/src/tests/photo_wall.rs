@@ -532,7 +532,7 @@ fn quick_look_on_the_wall_goes_through_the_list(cx: &mut TestAppContext) {
     let cursor = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.cursor);
     cx.simulate_keystrokes("home right right");
     assert_eq!(cursor(cx), Some(2));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open), "Quick Look");
     cx.simulate_keystrokes("down");
     assert_eq!(cursor(cx), Some(3), "the next one");

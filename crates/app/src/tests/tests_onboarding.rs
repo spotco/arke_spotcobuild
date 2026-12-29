@@ -440,7 +440,7 @@ fn the_look_applies_as_it_is_picked(cx: &mut TestAppContext) {
     }
     click(cx, "welcome-icons-1");
     assert_eq!(settings(cx).file_icons, FileIcons::System);
-    assert_eq!(settings(cx).tab_layout, TabLayout::Vertical);
+    assert_eq!(settings(cx).tab_layout, TabLayout::Horizontal);
     click(cx, "welcome-tabs-0");
     click(cx, "welcome-skip");
     let s = settings(cx);

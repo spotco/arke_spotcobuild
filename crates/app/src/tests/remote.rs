@@ -177,7 +177,7 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     assert_eq!(saved[0].url, PathBuf::from(&url));
 
     // New folder is created on the server and shows up (relisted: no watcher on servers).
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.dispatch_action(crate::explorer::NewFolder);
     let new_folder = t!("ops.new_folder_name").into_owned();
     wait(cx, "new folder on the server", &|_| {
         root.join(&new_folder).is_dir()

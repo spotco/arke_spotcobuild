@@ -78,7 +78,7 @@ fn view_and_sort_are_remembered_per_folder(cx: &mut TestAppContext) {
     assert_eq!(sort_of(&view, cx), (SortColumn::Name, true));
     assert_eq!(remembered(cx, r"C:\b"), None, "leaving A records nothing");
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back to a", loaded(r"C:\a"));
     assert_eq!(view_mode(&view, cx), ViewMode::Icons);
     assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
@@ -86,7 +86,7 @@ fn view_and_sort_are_remembered_per_folder(cx: &mut TestAppContext) {
         names(v) == ["big.txt", "small.txt"]
     });
 
-    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes("ctrl-alt-right");
     wait_until(cx, &view, "forward to b", loaded(r"C:\b"));
     assert_eq!(view_mode(&view, cx), ViewMode::Details);
     assert_eq!(remembered_count(cx), 1);
@@ -107,7 +107,7 @@ fn remembered_view_follows_the_folder_into_new_tabs(cx: &mut TestAppContext) {
     assert_eq!(view_mode(&first, cx), ViewMode::Icons);
 
     // Ctrl+T, Enter: a new tab in the current folder
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();

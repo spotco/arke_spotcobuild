@@ -80,6 +80,9 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
     let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+    });
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
     refresh(cx);
     (ws, cx)

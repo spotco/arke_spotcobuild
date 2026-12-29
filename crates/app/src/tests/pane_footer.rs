@@ -1045,7 +1045,7 @@ fn file_ops_under_active_category_filter_never_select_or_arm_rename_for_hidden_i
 
     // 2) Creating a new folder (Ctrl+Shift+N) while folders are hidden must not select it or
     // leave `rename_when_appears` armed to fire when folders are toggled back ON later.
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.dispatch_action(crate::explorer::NewFolder);
     wait_until(cx, &view, "new folder on model", |v| {
         v.model.as_ref().is_some_and(|m| m.entries.len() == 3)
     });
@@ -1356,7 +1356,7 @@ fn async_text_filter_keeps_selection_and_rename_for_matching_new_folder(cx: &mut
     // Create a new folder ("New folder"), which matches the filter.
     let list_pt = bounds(cx, "file-list").center();
     cx.simulate_click(list_pt, Modifiers::none());
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.dispatch_action(crate::explorer::NewFolder);
     wait_until(cx, &view, "new folder visible and renaming", |v| {
         v.view().is_some_and(|e| e.len() == 2) && v.renaming.is_some()
     });

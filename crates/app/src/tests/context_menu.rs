@@ -46,8 +46,8 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
             .open
             .as_ref()
             .and_then(|m| m.shortcut_at(1, 0))),
-        Some("Ctrl+Shift+N"),
-        "the shortcut stays on New folder"
+        None,
+        "New folder has no default shortcut"
     );
     cx.simulate_keystrokes("left");
     let more_options = format!("{} ›", t!("menu.more_options"));
@@ -105,7 +105,7 @@ fn shortcuts_to_folders_open_inside_arke(cx: &mut TestAppContext) {
         "folder shortcuts should not go to Windows"
     );
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes("ctrl-alt-left");
     wait_until(cx, &view, "back", loaded(r"C:\s"));
     right_click(&view, cx, Some(0));
     let labels = menu_labels(&view, cx).unwrap();
@@ -547,13 +547,13 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     assert_eq!(labels.first(), Some(&format!("{} ›", t!("menu.new"))));
     cx.simulate_keystrokes("escape");
 
-    // Keyboard: Shift+F10 opens the menu; Down x8 then Enter runs the eighth enabled item (after
-    // "Tags", "Add to favorites" and "Add to shelf"). Cut, copy, rename and delete are in the icon
-    // row, and the keyboard uses their shortcuts.
+    // Keyboard: Shift+F10 opens the menu; Down x7 then Enter runs the seventh enabled item (after
+    // "Add to favorites" and "Add to shelf"; "Tags" is off by default). Cut, copy, rename and
+    // delete are in the icon row, and the keyboard uses their shortcuts.
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());
-    cx.simulate_keystrokes("down down down down down down down down enter");
+    cx.simulate_keystrokes("down down down down down down down enter");
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),

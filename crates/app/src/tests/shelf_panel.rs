@@ -518,6 +518,15 @@ fn the_tab_comes_back_with_the_session(cx: &mut TestAppContext) {
 fn a_reopened_shelf_tab_is_the_only_one(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (ws, cx) = open_card(cx, folders(), shell, r"C:\dest", &FOUR);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    redraw(cx);
     // How many panes each tab has, and which of the shown tab's list the shelf.
     let panes = |cx: &mut VisualTestContext| {
         ws.update(cx, |ws, cx| {
@@ -538,7 +547,7 @@ fn a_reopened_shelf_tab_is_the_only_one(cx: &mut TestAppContext) {
     redraw(cx);
     click_drawn(cx, "shelf-open-tab");
     assert_eq!(panes(cx), (vec![1, 1], vec![true]));
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     redraw(cx);
     let (tabs, shown) = panes(cx);
     assert_eq!(tabs.iter().sum::<usize>(), 4, "both its folders are back");

@@ -83,7 +83,7 @@ fn ctrl_shift_alt_n_opens_location_palette_and_esc_returns_focus(cx: &mut TestAp
     let shell = Arc::new(FakeShell::default());
     let (ws, view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
 
     let pal = palette(&ws, cx);
@@ -114,7 +114,7 @@ fn direct_filename_creates_file_selects_it_and_prevents_overwrite(cx: &mut TestA
     );
 
     // Direct filename creation: creates exact file, no inline rename, selects it.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("test.txt");
     cx.run_until_parked();
@@ -143,7 +143,7 @@ fn direct_filename_creates_file_selects_it_and_prevents_overwrite(cx: &mut TestA
 
     // Collision safety (exact case and different case): blocked with feedback, never overwrites.
     for colliding in ["existing.txt", "EXISTING.TXT"] {
-        cx.simulate_keystrokes("ctrl-shift-alt-n");
+        cx.simulate_keystrokes("ctrl-n");
         cx.run_until_parked();
         cx.simulate_input(colliding);
         cx.run_until_parked();
@@ -184,7 +184,7 @@ fn invalid_filenames_are_rejected_with_validation_feedback(cx: &mut TestAppConte
     let (ws, _view, _fs, shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
     for bad in ["bad:name.txt", "CON", "a/b.txt", "trailing."] {
-        cx.simulate_keystrokes("ctrl-shift-alt-n");
+        cx.simulate_keystrokes("ctrl-n");
         cx.run_until_parked();
         cx.simulate_input(bad);
         cx.run_until_parked();
@@ -215,7 +215,7 @@ fn guards_refuse_pages_search_bare_server_and_read_only_archive(cx: &mut TestApp
 
     // 1. Home page
     open_home(cx, false);
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |ws, _| ws.palette.open.is_none()),
@@ -225,7 +225,7 @@ fn guards_refuse_pages_search_bare_server_and_read_only_archive(cx: &mut TestApp
     // 2. Settings page
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |ws, _| ws.palette.open.is_none()),
@@ -243,7 +243,7 @@ fn guards_refuse_pages_search_bare_server_and_read_only_archive(cx: &mut TestApp
         cx.notify();
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |ws, _| ws.palette.open.is_none()),
@@ -260,7 +260,7 @@ fn guards_refuse_pages_search_bare_server_and_read_only_archive(cx: &mut TestApp
         v.navigate(PathBuf::from(r"\\nas"), NavKind::New, cx);
     });
     wait_until(cx, &view, "load bare server", loaded(r"\\nas"));
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |ws, _| ws.palette.open.is_none()),
@@ -279,7 +279,7 @@ fn guards_refuse_pages_search_bare_server_and_read_only_archive(cx: &mut TestApp
         "load archive",
         loaded("archive://C:/work/pack.7z!"),
     );
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(
         ws.read_with(cx, |ws, _| ws.palette.open.is_none()),
@@ -298,7 +298,7 @@ fn arrow_down_ordering_and_async_os_templates_deduped_live(cx: &mut TestAppConte
     *shell.new_types.lock() = os_templates();
     let (ws, _view, _fs, shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
 
     let pal = palette(&ws, cx);
@@ -348,7 +348,7 @@ fn empty_folder_and_template_workflows_start_inline_rename(cx: &mut TestAppConte
     let (_ws, view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
     // 1. Empty input + Enter on Row 0 (Folder) -> auto-named folder + inline rename.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     let expected_folder = t!("ops.new_folder_name").into_owned();
@@ -361,7 +361,7 @@ fn empty_folder_and_template_workflows_start_inline_rename(cx: &mut TestAppConte
     cx.run_until_parked();
 
     // 2. Empty input + Down + Enter on Row 1 (.txt) -> create_new_of_type + inline rename.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_keystrokes("down enter");
     let expected_txt = format!("{}.txt", t!("ops.new_text_file_name"));
@@ -381,7 +381,7 @@ fn typed_stem_folder_and_template_workflows(cx: &mut TestAppContext) {
     let (ws, view, _fs, shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
     // 1. Typed stem "notes" + Down to "Create folder notes" + Enter -> direct folder, no rename.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("notes");
     cx.run_until_parked();
@@ -396,7 +396,7 @@ fn typed_stem_folder_and_template_workflows(cx: &mut TestAppContext) {
     }));
 
     // 2. Typed stem "readme" + Down to Markdown (.md) + Enter -> creates "readme.md" directly.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("readme");
     cx.run_until_parked();
@@ -416,7 +416,7 @@ fn typed_stem_folder_and_template_workflows(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.renaming.is_none()));
 
     // 3. Typed "guide.md" does not double the extension on Markdown row ("guide.md", not "guide.md.md").
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("guide.md");
     cx.run_until_parked();
@@ -428,7 +428,7 @@ fn typed_stem_folder_and_template_workflows(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // 4. Typed stem "report" + OS .docx template -> creates "report.docx" and applies ShellNew fill.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("report");
     cx.run_until_parked();
@@ -472,15 +472,15 @@ fn existing_palettes_and_shortcuts_remain_unaffected(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (ws, view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
-    // Ctrl+T opens Go to folder mode.
-    cx.simulate_keystrokes("ctrl-t");
+    // Ctrl+Shift+T opens Go to folder mode.
+    cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     let pal = palette(&ws, cx);
     assert!(!pal.read_with(cx, |p, _| p.is_commands()));
     assert!(!pal.read_with(cx, |p, _| p.is_new_item()));
 
-    // Ctrl+Shift+Alt+N switches cleanly from Go to folder into New Item mode.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    // Ctrl+N switches cleanly from Go to folder into New Item mode.
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     assert!(palette(&ws, cx).read_with(cx, |p, _| p.is_new_item()));
 
@@ -502,10 +502,19 @@ fn existing_palettes_and_shortcuts_remain_unaffected(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // Ctrl+Shift+N still creates a new folder directly in inline rename.
+    // Ctrl+Shift+N opens a new window instead of creating a new folder, while NewFolder stays
+    // runnable as an action.
+    crate::instance::take_new_windows();
     cx.simulate_keystrokes("ctrl-shift-n");
+    cx.run_until_parked();
+    assert_eq!(
+        crate::instance::take_new_windows(),
+        [Some(PathBuf::from(DIR))]
+    );
+    assert!(view.read_with(cx, |v, _| v.renaming.is_none()));
+    cx.dispatch_action(crate::explorer::NewFolder);
     let expected_folder = t!("ops.new_folder_name").into_owned();
-    wait_until(cx, &view, "ctrl-shift-n inline rename", |v| {
+    wait_until(cx, &view, "NewFolder inline rename", |v| {
         v.renaming
             .as_ref()
             .is_some_and(|r| r.name.as_ref() == expected_folder.as_str())
@@ -543,7 +552,7 @@ fn hidden_file_collision_on_disk_fails_safely_without_overwrite(cx: &mut TestApp
 
     // 1. Direct filename matching hidden `.env`: background Fs::stat refuses with AlreadyExists
     //    before FileOp::NewFile ever runs, never overwriting or creating `.env (2)`.
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input(".env");
     cx.run_until_parked();
@@ -560,7 +569,7 @@ fn hidden_file_collision_on_disk_fails_safely_without_overwrite(cx: &mut TestApp
     // 2. Template creation matching hidden `secret.txt` (with OS NewFill::Data): also refused
     //    before FileOp::NewFile or fill_new_file runs.
     view.update(cx, |v, _| v.error = None);
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("secret");
     cx.run_until_parked();
@@ -599,7 +608,7 @@ fn async_template_load_preserves_highlighted_target_when_rows_shift(cx: &mut Tes
     let shell = Arc::new(FakeShell::default());
     let (ws, _view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     // Type "doc" so built-in "Text document" and "Markdown document" match; highlight `doc.md`.
     cx.simulate_input("doc");
@@ -650,7 +659,7 @@ fn folder_change_while_palette_open_does_not_create_in_wrong_folder(cx: &mut Tes
     let (ws, view, fs, shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
     fs.insert_dir(r"C:\other", vec![file("other.txt", 1)]);
 
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     cx.simulate_input("draft.txt");
     cx.run_until_parked();
@@ -677,7 +686,7 @@ fn new_item_palette_a11y_dialog_name_and_disabled_blocked_rows(cx: &mut TestAppC
     let (_ws, _view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
     screen::connect(cx);
 
-    cx.simulate_keystrokes("ctrl-shift-alt-n");
+    cx.simulate_keystrokes("ctrl-n");
     cx.run_until_parked();
     let s = screen::Screen::read(cx);
     assert!(

@@ -244,7 +244,7 @@ fn closing_a_sides_last_tab_leaves_one_side(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tab-strip-right").is_none());
 
     // It comes back as a tab of the one row.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.dispatch_action(crate::workspace::ReopenClosedTab);
     settle(cx);
     let back = sides(&ws, cx);
     assert_eq!(back.right, Vec::<String>::new());

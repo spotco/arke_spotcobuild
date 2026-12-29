@@ -3095,6 +3095,24 @@ cmd.toggle_split:
   uk: Розділити на дві панелі або повернутися до однієї
   sk: Rozdeliť na dva panely alebo späť na jeden
   cs: Rozdělit na dva panely nebo zpět na jeden
+cmd.new_pane_beside:
+  en: New pane beside
+  zh-TW: 在右側新增窗格
+  zh-CN: 在右侧新建窗格
+  de: Neuer Bereich daneben
+  es: Nuevo panel al lado
+  pt-BR: Novo painel ao lado
+  ja: 右隣に新しいペインを開く
+  ru: "Новая панель рядом"
+  fr: "Nouveau volet à côté"
+  ko: "옆에 새 창 열기"
+  th: "เปิดบานหน้าต่างใหม่ด้านข้าง"
+  vi: Ngăn mới bên cạnh
+  it: Nuovo riquadro accanto
+  pl: Nowe okienko obok
+  uk: Нова панель поруч
+  sk: Nový panel vedľa
+  cs: Nový panel vedle
 cmd.swap_panes:
   en: Swap the two panes
   zh-TW: 交換兩側窗格

@@ -129,24 +129,24 @@ fn space_goes_to_the_external_preview_program_when_set(cx: &mut TestAppContext) 
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
 
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     assert!(
         view.update(cx, |v, _| v.quick_look.open),
         "off: Arke's Quick Look"
     );
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(!view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     assert!(runs(&shell).is_empty());
 
     let exe = r"C:\Users\u\AppData\Local\Programs\QuickLook\QuickLook.exe";
     set_programs(cx, "", &format!("\"{exe}\" {{file}}"));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(!view.update(cx, |v, _| v.quick_look.open), "on: not Arke's");
     wait_runs(cx, &shell, 1);
     let run = (PathBuf::from(exe), r#""C:\q\a b.txt""#.to_owned());
     assert_eq!(runs(&shell), std::slice::from_ref(&run));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_runs(cx, &shell, 2);
     assert_eq!(runs(&shell), [run.clone(), run]);
     assert!(!view.update(cx, |v, _| v.quick_look.open));
@@ -164,7 +164,7 @@ fn space_falls_back_to_quick_look_when_the_preview_program_fails(cx: &mut TestAp
     wait_until(cx, &view, "load", loaded(r"C:\q"));
 
     set_programs(cx, "", r"C:\Gone\viewer.exe {file}");
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_runs(cx, &shell, 1);
     wait_until(cx, &view, "Quick Look opened", |v| v.quick_look.open);
     view.update(cx, |v, _| {
@@ -172,12 +172,12 @@ fn space_falls_back_to_quick_look_when_the_preview_program_fails(cx: &mut TestAp
         assert_eq!(v.notice.text, None);
     });
     // Space again closes it, as always.
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(!view.update(cx, |v, _| v.quick_look.open));
 
     // A placeholder the setting doesn't have: Quick Look right away, nothing started.
     set_programs(cx, "", r"C:\Tools\viewer.exe {bogus}");
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     assert_eq!(runs(&shell).len(), 1);
@@ -211,7 +211,7 @@ fn space_writes_to_the_preview_pipe_without_starting_a_program(cx: &mut TestAppC
         "",
         &format!(r#"{PIPE_LINE} || "C:\Gone\viewer.exe" {{file}}"#),
     );
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_pipe_writes(cx, &shell, 1);
     let line = (
         r"\\.\pipe\arke-test-tool".to_owned(),
@@ -221,7 +221,7 @@ fn space_writes_to_the_preview_pipe_without_starting_a_program(cx: &mut TestAppC
         shell.pipe_writes.lock().clone(),
         std::slice::from_ref(&line)
     );
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_pipe_writes(cx, &shell, 2);
     assert_eq!(shell.pipe_writes.lock().clone(), [line.clone(), line]);
     cx.run_until_parked();
@@ -243,7 +243,7 @@ fn space_starts_the_fallback_when_the_pipe_is_missing(cx: &mut TestAppContext) {
 
     let exe = r"C:\Tools\viewer.exe";
     set_programs(cx, "", &format!(r#"{PIPE_LINE} || "{exe}" {{file}}"#));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_runs(cx, &shell, 1);
     assert_eq!(
         shell.pipe_writes.lock().len(),
@@ -262,7 +262,7 @@ fn space_starts_the_fallback_when_the_pipe_is_missing(cx: &mut TestAppContext) {
 
     // Pipe alone: nothing to start, so Quick Look.
     set_programs(cx, "", PIPE_LINE);
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_pipe_writes(cx, &shell, 2);
     wait_until(cx, &view, "Quick Look opened", |v| v.quick_look.open);
     assert_eq!(runs(&shell).len(), 1, "no program to start");
@@ -315,7 +315,7 @@ fn the_selection_change_is_told_to_the_open_preview_program(cx: &mut TestAppCont
 
     // Open, with the message empty: nothing is sent when it moves.
     set_switch(cx, "");
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_pipe_writes(cx, &shell, 1);
     cx.simulate_keystrokes("down");
     rest(cx);
@@ -338,7 +338,7 @@ fn the_selection_change_is_told_to_the_open_preview_program(cx: &mut TestAppCont
     assert_eq!(writes().len(), 2);
 
     // Space closes the program's preview; moving then tells nothing.
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_pipe_writes(cx, &shell, 3);
     cx.simulate_keystrokes("up");
     rest(cx);

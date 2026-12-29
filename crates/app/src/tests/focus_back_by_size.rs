@@ -36,7 +36,7 @@ fn the_folder_we_came_from_stays_selected_while_sizes_re_sort_the_list(cx: &mut 
         "d05",
         loaded(d05.to_str().expect("a UTF-8 path")),
     );
-    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("ctrl-alt-up");
     wait_until(cx, &view, "back up", loaded(r"C:\sz"));
     wait_until(cx, &view, "sizes again", |v| !v.folder_sizes_computing());
     cx.run_until_parked();

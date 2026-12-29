@@ -35,7 +35,7 @@ fn quick_look_turns_pdf_pages(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     wait_page(cx, &view, 0);
     // Left/Right, Page Up/Down, Home/End turn pages and stop at the ends.
@@ -101,7 +101,7 @@ fn online_only_pdfs_are_not_rendered(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "cloud body", |v, cx| {
         matches!(
             v.preview.read(cx).shown().map(|p| &p.body),
@@ -120,7 +120,7 @@ fn pdf_failure(cx: &mut TestAppContext, code: i32) -> String {
     *shell.pdf_fails_with.lock() = Some(code);
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "the reason", |v, cx| {
         matches!(
             v.preview.read(cx).shown().map(|p| &p.body),
@@ -155,7 +155,7 @@ fn a_pdf_windows_cant_draw_shows_a_programs_picture(cx: &mut TestAppContext) {
     *shell.pdf_fails_with.lock() = Some(-2_147_221_164);
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "the picture", |v, cx| {
         matches!(
             v.preview.read(cx).shown().map(|p| &p.body),
@@ -914,7 +914,7 @@ fn arrows_leave_a_presentation_where_items_are_side_by_side(cx: &mut TestAppCont
             v.select_index(1, cx);
         });
         cx.run_until_parked();
-        cx.simulate_keystrokes("space");
+        cx.simulate_keystrokes("shift-space");
         wait_until_app(cx, &view, "slides", |v, cx| slide(v, cx) == Some((0, 3)));
         cx.simulate_keystrokes("pagedown");
         wait_until_app(cx, &view, "slide 2", |v, cx| slide(v, cx) == Some((1, 3)));
@@ -956,7 +956,7 @@ fn key_hints_leave_room_for_the_position(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\o"));
     cx.simulate_resize(gpui::size(px(730.), px(600.)));
     view.update(cx, |v, cx| v.select_index(0, cx));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     wait_until_app(cx, &view, "slides", |v, cx| slide(v, cx) == Some((0, 2)));
     let mut at = None;
     for locale in arke_lang::codes() {
@@ -1014,7 +1014,7 @@ fn quick_look_previews_office_files(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, shell, r"C:\o");
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "slides", |v, cx| slide(v, cx) == Some((0, 3)));
     cx.simulate_keystrokes("right");
     wait_until_app(cx, &view, "slide 2", |v, cx| slide(v, cx) == Some((1, 3)));

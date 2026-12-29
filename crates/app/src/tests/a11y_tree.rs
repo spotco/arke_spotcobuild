@@ -161,7 +161,7 @@ fn every_control_is_named(cx: &mut TestAppContext) {
     assert_eq!(unnamed(&main), Vec::<String>::new(), "main window");
 
     // Quick look over the first file.
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     let look = tree(cx);
     assert_eq!(unnamed(&look), Vec::<String>::new(), "quick look");
     cx.simulate_keystrokes("escape");
@@ -222,6 +222,11 @@ fn every_control_is_named(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn f6_names_each_area(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.tags_on = true, cx));
+    });
+    cx.run_until_parked();
     // The tree shows "w" once its parents are read on a background thread; F6 before that has
     // only the drive to start on.
     tree_with_here(cx);
@@ -500,7 +505,7 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
         gpui::AccessibleAction::Click,
     );
     assert_eq!(
-        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[0].len(),
+        ws.update(cx, |ws, _| ws.pane_views().len()),
         2,
         "split by Click"
     );
@@ -1157,6 +1162,8 @@ fn the_theme_is_a_mode_and_a_dark_style(cx: &mut TestAppContext) {
 
     press_as(cx, "RadioButton", &t!("settings.theme_system"));
     assert_eq!(settings_now(cx).theme, ThemeMode::System);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("modified theme").is_some());
     press_as(cx, "RadioButton", &dark);
     let s = settings_now(cx);
     assert_eq!(
@@ -1166,7 +1173,7 @@ fn the_theme_is_a_mode_and_a_dark_style(cx: &mut TestAppContext) {
     );
 
     cx.run_until_parked();
-    assert!(cx.debug_bounds("modified theme").is_some());
+    assert!(cx.debug_bounds("modified theme").is_none());
     assert!(cx.debug_bounds("modified dark-style").is_some());
     press_as(
         cx,
@@ -1180,7 +1187,7 @@ fn the_theme_is_a_mode_and_a_dark_style(cx: &mut TestAppContext) {
         "its reset leaves the theme"
     );
     cx.run_until_parked();
-    assert!(cx.debug_bounds("modified theme").is_some());
+    assert!(cx.debug_bounds("modified theme").is_none());
     assert!(cx.debug_bounds("modified dark-style").is_none());
 }
 
@@ -2740,7 +2747,7 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
     let file = focused(&tree(cx));
     assert_eq!(file.0, "ListBoxOption", "{file:?}");
 
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     let t = tree(cx);
     let look = focused(&t);
     assert_eq!(
@@ -2791,7 +2798,7 @@ fn look_said(t: &Value) -> Option<String> {
 #[gpui::test]
 fn quick_look_tells_the_details_of_the_next_file(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     let t = tree(cx);
     assert_eq!(look_said(&t), None, "opening: the description says it");
 
@@ -2827,7 +2834,7 @@ fn subtree<'a>(t: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
 #[gpui::test]
 fn quick_look_exposes_nothing_that_makes_nvda_browse(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     for _ in 0..2 {
         let t = tree(cx);
         let (role_is, name) = focused(&t);
@@ -2964,7 +2971,7 @@ fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quick_look_buttons_tell_their_keys(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     let t = tree(cx);
     // By element id: the selection bar has an Open button too.
     let button = |id: &str| {

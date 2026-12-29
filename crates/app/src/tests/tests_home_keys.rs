@@ -635,7 +635,7 @@ fn up_in_a_drive_root_opens_home_on_that_drive(cx: &mut TestAppContext) {
     let (ws, _shell, cx) = drive_root_window(cx);
     assert!(cx.debug_bounds("home-path-row").is_none(), "a folder shows");
 
-    key(cx, "alt-up");
+    key(cx, "ctrl-alt-up");
     settle(cx, "Home opens", |cx| {
         cx.debug_bounds("home-path-row").is_some()
     });
@@ -645,7 +645,7 @@ fn up_in_a_drive_root_opens_home_on_that_drive(cx: &mut TestAppContext) {
     assert_eq!(stop(&ws, cx), "list0", "the page has the keyboard");
 
     // Back is the folder, and the Up button there works too.
-    key(cx, "alt-left");
+    key(cx, "ctrl-alt-left");
     settle(cx, "the folder is back", |cx| {
         cx.debug_bounds("home-path-row").is_none()
     });
@@ -661,11 +661,11 @@ fn up_in_a_drive_root_opens_home_on_that_drive(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn up_on_home_stays_on_home(cx: &mut TestAppContext) {
     let (_ws, _shell, cx) = drive_root_window(cx);
-    key(cx, "alt-up");
+    key(cx, "ctrl-alt-up");
     settle(cx, "Home opens", |cx| {
         cx.debug_bounds("home-path-row").is_some()
     });
-    key(cx, "alt-up");
+    key(cx, "ctrl-alt-up");
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("home-path-row").is_some(),

@@ -1396,6 +1396,22 @@ impl Workspace {
         Some(landed)
     }
 
+    /// `Alt+Shift+N`: duplicates the active pane's current folder (or home if none) into a new
+    /// tab and splits it to the right (`DockZone::Right`) of the active pane using the recursive
+    /// dock tree. Full-window pages (Settings, Recycle Bin, etc.) have nothing to split.
+    pub(super) fn new_pane_beside(
+        &mut self,
+        _: &super::NewPaneBeside,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.full_page_shown() {
+            return;
+        }
+        let folder = self.current_dir(cx);
+        self.split_pane_in_direction(DockAxis::Horizontal, Some(folder), window, cx);
+    }
+
     /// Cycles active focus across all docked panes (or toggles between the two sides in legacy
     /// dual-pane mode).
     pub(crate) fn focus_next_pane(

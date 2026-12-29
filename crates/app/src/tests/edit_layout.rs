@@ -433,6 +433,7 @@ fn every_pane_bar_button_is_on_the_editors_bar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
+    change(cx, |st| st.tab_layout = TabLayout::Vertical);
     edit(cx);
     assert_eq!(current(cx).tab_layout, TabLayout::Vertical);
     click(cx, "layout-strip-title");
@@ -478,6 +479,7 @@ fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
+    change(cx, |st| st.tab_layout = TabLayout::Vertical);
     edit(cx);
     drag(cx, "layout-piece-sort", "layout-tray");
     assert_eq!(

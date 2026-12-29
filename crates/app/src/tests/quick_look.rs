@@ -40,7 +40,7 @@ fn long_text(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     );
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "text previewed", previewed);
     cx.run_until_parked();
     (view, cx)
@@ -175,10 +175,10 @@ fn ctrl_wheel_zooms_text_in_quick_look(cx: &mut TestAppContext) {
     assert!(!view.update(cx, |v, _| v.quick_look.open));
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     assert!((view.update(cx, |v, cx| v.preview.read(cx).doc_zoom()) - 1.).abs() < f32::EPSILON);
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(!view.update(cx, |v, _| v.quick_look.open));
 }
 
@@ -289,7 +289,7 @@ fn a_held_space_toggles_quick_look_once(cx: &mut TestAppContext) {
         });
         for row in [0, 1] {
             view.update(cx, |v, cx| v.select_index(row, cx));
-            hold_to_toggle(cx, &view, "space");
+            hold_to_toggle(cx, &view, "shift-space");
         }
     }
 }
@@ -306,6 +306,13 @@ fn a_held_space_an_input_method_took_is_one_press(cx: &mut TestAppContext) {
         r"C:\q",
     );
     wait_until(cx, &view, "load", loaded(r"C:\q"));
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "space",
+            crate::explorer::SpacePreview,
+            Some("FileList"),
+        )]);
+    });
     view.update(cx, |v, cx| v.select_index(1, cx));
     let open = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.quick_look.open);
     cx.simulate_input_method_text(" ", false);
@@ -410,7 +417,7 @@ fn held_arrows_still_step_through_the_files_in_quick_look(cx: &mut TestAppContex
     );
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     view.update(cx, |v, cx| v.select_index(1, cx));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     repeat_of(cx, "down");
     repeat_of(cx, "down");
@@ -436,7 +443,7 @@ fn wheel_turns_pdf_pages_after_scrolling_them(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "page 0", |v, cx| pdf_page(v, cx) == Some(0));
     cx.run_until_parked();
 
@@ -532,7 +539,7 @@ fn clicking_an_item_of_a_folder_in_quick_look_enters_it(cx: &mut TestAppContext)
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "the folder's items", |v, cx| {
         v.preview.read(cx).shown().is_some_and(
             |p| matches!(&p.body, PreviewBody::Folder { entries, .. } if entries.len() == 2),
@@ -579,7 +586,7 @@ fn the_picture_stays_while_the_next_one_loads(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "a.png previewed", previewed);
     cx.run_until_parked();
     assert!(cx.debug_bounds("ql-image").is_some(), "a.png on the stage");
@@ -629,7 +636,7 @@ fn left_and_right_step_through_the_items_in_quick_look(cx: &mut TestAppContext) 
     let cursor = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_name(v));
 
     // Details: the arrows did nothing sideways there before.
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &view, "a.txt previewed", previewed);
     assert_eq!(cursor(cx).as_deref(), Some("a.txt"));
     cx.simulate_keystrokes("right");
@@ -644,7 +651,7 @@ fn left_and_right_step_through_the_items_in_quick_look(cx: &mut TestAppContext) 
     cx.run_until_parked();
     view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.simulate_keystrokes("right right");
     assert_eq!(cursor(cx).as_deref(), Some("c.txt"));
@@ -684,7 +691,7 @@ fn up_and_down_in_quick_look_step_through_the_icons(cx: &mut TestAppContext) {
         "the pane takes room: {beside}"
     );
     view.update(cx, |v, cx| v.select_index(0, cx));
-    cx.simulate_keystrokes("space");
+    cx.simulate_keystrokes("shift-space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
     cx.run_until_parked();
     cx.simulate_keystrokes("down down down up");
@@ -805,7 +812,7 @@ fn look_over_the_other_side(
     let (left, right) = super::tabs::split_to(&ws, cx, r"C:\b");
     cx.simulate_keystrokes("shift-tab");
     cx.run_until_parked();
-    cx.simulate_keystrokes("down space");
+    cx.simulate_keystrokes("down shift-space");
     wait_until_app(cx, &left, "text previewed", previewed);
     cx.run_until_parked();
     assert!(left.update(cx, |v, _| v.quick_look.open));
@@ -927,7 +934,7 @@ fn look_in<'a>(
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn delete_in_quick_look_moves_to_the_next_item(cx: &mut TestAppContext) {
-    let (view, cx) = look_in(cx, &["a.txt", "b.txt", "c.txt"], "down down space");
+    let (view, cx) = look_in(cx, &["a.txt", "b.txt", "c.txt"], "down down shift-space");
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["b.txt"]);
     cx.simulate_keystrokes("delete");
     wait_until(cx, &view, "c is selected", |v| {
@@ -940,7 +947,11 @@ fn delete_in_quick_look_moves_to_the_next_item(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn delete_of_the_last_item_in_quick_look_shows_the_previous_one(cx: &mut TestAppContext) {
-    let (view, cx) = look_in(cx, &["a.txt", "b.txt", "c.txt"], "down down down space");
+    let (view, cx) = look_in(
+        cx,
+        &["a.txt", "b.txt", "c.txt"],
+        "down down down shift-space",
+    );
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["c.txt"]);
     cx.simulate_keystrokes("delete");
     wait_until(cx, &view, "b is selected", |v| {
@@ -979,7 +990,7 @@ fn quick_look_goes_on_when_the_list_loses_the_file_before_the_delete_ends(cx: &m
     let (view, cx) = setup(cx, fs, shell, r"C:\q");
     wait_until(cx, &view, "load", loaded(r"C:\q"));
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    cx.simulate_keystrokes("down down space");
+    cx.simulate_keystrokes("down down shift-space");
     wait_until_app(cx, &view, "previewed", previewed);
     cx.simulate_keystrokes("delete");
     wait_until(cx, &view, "c is selected", |v| {
@@ -996,7 +1007,7 @@ fn quick_look_goes_on_when_the_list_loses_the_file_before_the_delete_ends(cx: &m
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn delete_of_the_only_item_closes_quick_look(cx: &mut TestAppContext) {
-    let (view, cx) = look_in(cx, &["a.txt"], "down space");
+    let (view, cx) = look_in(cx, &["a.txt"], "down shift-space");
     cx.simulate_keystrokes("delete");
     wait_until(cx, &view, "Quick Look closed", |v| !v.quick_look.open);
 }

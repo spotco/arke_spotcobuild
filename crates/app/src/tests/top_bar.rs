@@ -192,6 +192,15 @@ const LONG_QUERY: &str = "quarterly budget review summary for the acme corporati
 #[gpui::test]
 fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    settle(cx);
     assert!(
         cx.debug_bounds("title-row").is_none(),
         "default compact chrome omits standalone title row"

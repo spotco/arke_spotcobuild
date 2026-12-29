@@ -176,6 +176,11 @@ fn cursor(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> 
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn f6_goes_round_the_window(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.tags_on = true, cx));
+    });
+    cx.run_until_parked();
     assert_eq!(region(&ws, cx), "list");
     key(cx, "f6");
     assert_eq!(region(&ws, cx), "sidebar");
@@ -917,6 +922,14 @@ fn shift_alt_arrows_move_a_favorite_in_the_sidebar(cx: &mut TestAppContext) {
 fn sidebar_rows_follow_the_density(cx: &mut TestAppContext) {
     use crate::settings::Density;
     let (ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     let mut tiles = Vec::new();
     for (density, side, list) in [
