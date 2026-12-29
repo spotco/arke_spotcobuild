@@ -86,9 +86,7 @@ pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
 mod workspace_card;
-#[cfg(test)]
-pub(crate) use dock::DockNode;
-pub(crate) use dock::{DockAxis, DockBoundsCache, DockSplitId, DockTree, DockZone};
+pub(crate) use dock::{DockAxis, DockBoundsCache, DockNode, DockSplitId, DockTree, DockZone};
 pub(crate) use follow_rename::{
     Renames, folder_gone_everywhere, follow_own_renames, follow_rename_everywhere,
 };
