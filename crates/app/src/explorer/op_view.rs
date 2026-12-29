@@ -7,30 +7,33 @@
 //! only draws.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use arke_core::path::shown_text;
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, SharedString, Transformation,
-    Window, anchored, deferred, div, point, prelude::*, px, radians, svg,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Transformation, Window, anchored, deferred, div, point, prelude::*, px, radians, svg,
 };
 use rust_i18n::t;
 
 use super::Explorer;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::MenuRow;
 use crate::op_center::{JobState, OpCenter, TitleParts};
 use crate::shell::OpProgress;
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 use crate::workspace::TooltipBelowExt as _;
 
-/// As wide as the toasts, so a running job's status line fits beside its Cancel button.
-fn panel_w() -> gpui::Pixels {
-    crate::theme::width_for_text(360.)
+/// Wide enough for source/destination paths and compact actions, clamped to the viewport width.
+fn panel_w(viewport_w: Pixels) -> Pixels {
+    crate::theme::width_for_text(392.).min((viewport_w - theme::s_16()).max(theme::scaled_px(260.)))
 }
-fn panel_max_h() -> gpui::Pixels {
+fn panel_max_h() -> Pixels {
     crate::theme::scaled_px(440.)
 }
 /// How much more readily a job title's name shrinks than the words after it (flex shrink
@@ -104,6 +107,8 @@ struct Row {
     icon: Icon,
     title: TitleParts,
     detail: String,
+    source_path: Option<PathBuf>,
+    dest_path: Option<PathBuf>,
     state: JobState,
     fraction: Option<f32>,
     stopping: bool,
@@ -124,6 +129,14 @@ struct Row {
     pause: Option<bool>,
 }
 
+/// Right-click context menu opened on an operation row that has at least one path.
+#[derive(Clone, Debug)]
+pub(crate) struct OpsContextMenu {
+    pub(crate) position: Point<Pixels>,
+    pub(crate) source_path: Option<PathBuf>,
+    pub(crate) dest_path: Option<PathBuf>,
+}
+
 /// The progress center's dropdown: whether it is open and its fade out once dismissed. Only
 /// this module changes it; tests ask whether it is open and see it fading.
 #[derive(Default)]
@@ -131,6 +144,8 @@ pub(crate) struct OpsList {
     open: bool,
     /// Just dismissed and fading out (see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<()>>,
+    /// Open right-click menu for copying a row's source/destination path.
+    pub(crate) context_menu: Option<OpsContextMenu>,
 }
 
 impl OpsList {
@@ -192,13 +207,25 @@ impl Explorer {
     pub(super) fn open_ops(&mut self, cx: &mut Context<Self>) {
         self.ops_list.open = true;
         self.ops_list.closing = None;
+        self.ops_list.context_menu = None;
         OpCenter::mark_seen(cx);
         cx.notify();
     }
 
+    /// Dismisses the operation row right-click context menu if open.
+    pub(crate) fn close_ops_context_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.ops_list.context_menu.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Dismisses the list (its button or a click outside): it fades out. Returns whether it was
     /// open.
-    fn close_ops(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn close_ops(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ops_list.context_menu = None;
         if !std::mem::take(&mut self.ops_list.open) {
             return false;
         }
@@ -252,33 +279,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let jobs = OpCenter::jobs(cx);
-        // Newest first
-        let rows: Vec<Row> = jobs
-            .iter()
-            .rev()
-            .map(|job| Row {
-                id: job.id,
-                icon: crate::op_center::op_icon(job.verb),
-                title: job.title_parts(),
-                detail: job.detail(),
-                state: job.state.clone(),
-                fraction: job.fraction(),
-                stopping: job.progress.cancel.load(Ordering::Relaxed),
-                progress: Arc::clone(&job.progress),
-                undo: job
-                    .undo
-                    .filter(|id| crate::explorer::UndoHistory::has(cx, *id)),
-                redo: job
-                    .redo
-                    .filter(|id| crate::explorer::RedoStack::has(cx, *id)),
-                retry: job.retry.is_some(),
-                // Approved, it runs like any job.
-                admin: job.admin_shown().cloned(),
-                failures: job.failures.clone(),
-                waits: job.queued() || job.asks(),
-                pause: job.can_pause().then(|| job.paused()),
-            })
-            .collect();
+        let rows = collect_rows(jobs, cx);
         let running: Vec<&Row> = rows
             .iter()
             .filter(|row| row.state == JobState::Running)
@@ -289,8 +290,11 @@ impl Explorer {
             .map(|row| row.fraction)
             .sum::<Option<f32>>()
             .map(|sum| sum / running.len().max(1) as f32);
-        // A card asking about permission waits on the user: the button keeps a dot until then.
-        let unseen = OpCenter::unseen(cx).or_else(|| OpCenter::asking_admin(cx).then_some(false));
+        // Only show an indicator for unseen failures or cards waiting on administrator approval;
+        // routine completions never show an unseen amber/yellow dot.
+        let indicator = OpCenter::unseen(cx)
+            .filter(|failed| *failed)
+            .or_else(|| OpCenter::asking_admin(cx).then_some(false));
         let open = self.ops_list.is_open();
         let tip = if running.is_empty() {
             t!("ops.center_title").into_owned()
@@ -305,7 +309,7 @@ impl Explorer {
             .filter(|job| job.running())
             .find_map(crate::op_center::Job::speed_text);
         let ring = busy.then(|| self.header_ring(&running, overall, cx));
-        let button = button(style, ring, unseen, open, tip, speed, cx);
+        let button = button(style, ring, indicator, open, tip, speed, cx);
         if !draw_flyout {
             return button.into_any_element();
         }
@@ -317,6 +321,7 @@ impl Explorer {
             OpButtonStyle::SidebarRow { .. } => theme::h_bar() + theme::h_row_side() + theme::s_8(),
             OpButtonStyle::Rail => px(crate::workspace::RAIL_BUTTON) + theme::s_12(),
         };
+        let width = panel_w(viewport.width);
         let max_h = panel_max_h()
             .min(viewport.height - top - theme::s_8())
             .max(theme::h_ctl() * 2.);
@@ -325,37 +330,26 @@ impl Explorer {
                 return button.into_any_element();
             };
             let panel = crate::motion::leave(
-                panel(rows, max_h, cx),
+                panel(rows, width, max_h, cx),
                 ghost.id("op-center-leave"),
                 0.,
                 -crate::motion::NUDGE,
             );
-            return Self::op_center_with(style, button, None, panel);
+            return Self::op_center_with(style, button, None, panel, Vec::new());
         }
-        let scrim = deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("op-center-scrim")
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.close_ops(cx);
-                        }),
-                    ),
-            ),
-        )
-        .with_priority(1);
+        let scrim = panel_scrim(viewport, cx);
         let panel = crate::motion::appear(
-            panel(rows, max_h, cx),
+            panel(rows, width, max_h, cx),
             "op-center-appear",
             0.,
             -crate::motion::NUDGE,
         );
-        Self::op_center_with(style, button, Some(scrim), panel)
+        let context_overlays = self
+            .ops_list
+            .context_menu
+            .as_ref()
+            .map_or_default(|menu| render_context_menu_overlays(menu, viewport, cx));
+        Self::op_center_with(style, button, Some(scrim), panel, context_overlays)
     }
 
     /// The button with its list (open, or fading out), anchored cleanly inside the window without
@@ -365,6 +359,7 @@ impl Explorer {
         button: gpui::Stateful<gpui::Div>,
         scrim: Option<gpui::Deferred>,
         panel: AnyElement,
+        context_overlays: Vec<gpui::Deferred>,
     ) -> AnyElement {
         let (anchor, offset) = match style {
             OpButtonStyle::TitleBar => (
@@ -406,13 +401,80 @@ impl Explorer {
             .child(button)
             .children(scrim)
             .child(offset.child(flyout))
+            .children(context_overlays)
             .into_any_element()
     }
 }
 
-/// Unseen finished/failed status dot on the operation center button.
-fn unseen_dot(failed: bool) -> gpui::Div {
+/// Copies the global operation list into newest-first display rows.
+fn collect_rows(jobs: &[crate::op_center::Job], cx: &gpui::App) -> Vec<Row> {
+    jobs.iter()
+        .rev()
+        .map(|job| Row {
+            id: job.id,
+            icon: crate::op_center::op_icon(job.verb),
+            title: job.title_parts(),
+            detail: job.detail(),
+            source_path: job.source_path.clone(),
+            dest_path: job.dest_path.clone(),
+            state: job.state.clone(),
+            fraction: job.fraction(),
+            stopping: job.progress.cancel.load(Ordering::Relaxed),
+            progress: Arc::clone(&job.progress),
+            undo: job
+                .undo
+                .filter(|id| crate::explorer::UndoHistory::has(cx, *id)),
+            redo: job
+                .redo
+                .filter(|id| crate::explorer::RedoStack::has(cx, *id)),
+            retry: job.retry.is_some(),
+            // Approved, it runs like any job.
+            admin: job.admin_shown().cloned(),
+            failures: job.failures.clone(),
+            waits: job.queued() || job.asks(),
+            pause: job.can_pause().then(|| job.paused()),
+        })
+        .collect()
+}
+
+/// Full-viewport scrim behind the open operation center flyout.
+fn panel_scrim(viewport: gpui::Size<Pixels>, cx: &mut Context<Explorer>) -> gpui::Deferred {
+    deferred(
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id("op-center-scrim")
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.close_ops(cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.close_ops(cx);
+                    }),
+                ),
+        ),
+    )
+    .with_priority(1)
+}
+
+/// Indicator dot on the operation center button (only for unseen failures or pending admin
+/// prompts; never drawn for routine completed operations).
+fn unseen_dot(failed: bool, peek: bool) -> gpui::Div {
+    let selector = if peek {
+        "peek-op-center-unseen-dot"
+    } else {
+        "op-center-unseen-dot"
+    };
     div()
+        .debug_selector(move || selector.to_owned())
         .size(theme::s_6())
         .flex_none()
         .rounded(theme::R_FULL)
@@ -423,20 +485,9 @@ fn unseen_dot(failed: bool) -> gpui::Div {
         })
 }
 
-/// Operation center trigger button: a ring while running (`ring`: its start and length in turns,
-/// and whether every job running is paused, which greys it as their bars are), `Icon::History` at
-/// rest, and a dot if something finished while the list was closed.
-fn button(
-    style: OpButtonStyle,
-    ring: Option<(f32, f32, bool)>,
-    unseen: Option<bool>,
-    open: bool,
-    tip: String,
-    speed: Option<String>,
-    cx: &mut Context<Explorer>,
-) -> gpui::Stateful<gpui::Div> {
-    let busy = ring.is_some();
-    let glyph = if let Some((start, sweep, paused)) = ring {
+/// Live progress ring while running, or history icon at rest.
+fn trigger_glyph(ring: Option<(f32, f32, bool)>, open: bool) -> AnyElement {
+    if let Some((start, sweep, paused)) = ring {
         self::ring(start, sweep, paused).into_any_element()
     } else {
         svg()
@@ -449,7 +500,23 @@ fn button(
                 theme::text_muted()
             })
             .into_any_element()
-    };
+    }
+}
+
+/// Operation center trigger button: a ring while running (`ring`: its start and length in turns,
+/// and whether every job running is paused, which greys it as their bars are), `Icon::History` at
+/// rest, and a dot only if an operation failed or awaits administrator approval.
+fn button(
+    style: OpButtonStyle,
+    ring: Option<(f32, f32, bool)>,
+    unseen: Option<bool>,
+    open: bool,
+    tip: String,
+    speed: Option<String>,
+    cx: &mut Context<Explorer>,
+) -> gpui::Stateful<gpui::Div> {
+    let busy = ring.is_some();
+    let glyph = trigger_glyph(ring, open);
     let (id, selector): (&'static str, &'static str) = match style {
         OpButtonStyle::SidebarRow { peek: true } => ("peek-op-center", "peek-op-center"),
         _ => ("op-center", "op-center"),
@@ -477,8 +544,9 @@ fn button(
             .text_color(theme::text_muted())
             .child(speed)
     });
-    let corner_dot = |failed: bool| {
-        unseen_dot(failed)
+    let peek = matches!(style, OpButtonStyle::SidebarRow { peek: true });
+    let corner_dot = move |failed: bool| {
+        unseen_dot(failed, peek)
             .absolute()
             .top(theme::s_4())
             .right(theme::s_4())
@@ -507,7 +575,11 @@ fn button(
                     .child(tip),
             )
             .children(speed_el)
-            .children(unseen.filter(|_| !open).map(unseen_dot)),
+            .children(
+                unseen
+                    .filter(|_| !open)
+                    .map(|failed| unseen_dot(failed, peek)),
+            ),
         OpButtonStyle::Rail => base
             .size(px(crate::workspace::RAIL_BUTTON))
             .justify_center()
@@ -542,7 +614,8 @@ fn button(
 /// so their left and right edges line up.
 fn panel(
     rows: Vec<Row>,
-    max_h: gpui::Pixels,
+    width: Pixels,
+    max_h: Pixels,
     cx: &mut Context<Explorer>,
 ) -> gpui::Stateful<gpui::Div> {
     let any_finished = rows.iter().any(|row| row.state != JobState::Running);
@@ -574,7 +647,7 @@ fn panel(
         .debug_selector(|| "op-center-panel".to_owned())
         .a11y(gpui::Role::List, t!("ops.center_title"))
         .occlude()
-        .w(panel_w())
+        .w(width)
         .max_h(max_h)
         .overflow_y_scroll()
         .p(theme::s_8())
@@ -586,7 +659,7 @@ fn panel(
         .text_size(theme::fs_14())
         .text_color(theme::text())
         .child(header(any_running || paused, paused, any_finished, cx))
-        .child(rule("op-center-header-rule".to_owned()).my(theme::s_4()))
+        .child(rule("op-center-header-rule".to_owned()).my(theme::s_2()))
         .children(list)
 }
 
@@ -603,18 +676,19 @@ fn header(
     div()
         .debug_selector(|| "op-center-header".to_owned())
         .flex_none()
-        .min_h(theme::h_ctl())
+        .min_h(theme::h_ctl_sm())
         .px(theme::s_8())
         .flex()
         .flex_wrap()
         .items_center()
         .gap_x(theme::s_8())
-        .gap_y(theme::s_4())
+        .gap_y(theme::s_2())
         .child(
             div()
                 .flex_auto()
                 .min_w_0()
                 .truncate()
+                .text_size(theme::fs_13())
                 .font_weight(theme::FW_STRONG)
                 .child(t!("ops.center_title").into_owned()),
         )
@@ -693,21 +767,37 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
         theme::text_muted()
     };
     let failures = row.failures.take().filter(|_| failed);
+    let source_path = row.source_path.take();
+    let dest_path = row.dest_path.take();
+    let source_for_menu = source_path.clone();
+    let dest_for_menu = dest_path.clone();
     let job = usize::try_from(row.id).unwrap_or(0);
     div()
-        .id(("op-center-job", usize::try_from(row.id).unwrap_or(0)))
+        .id(("op-center-job", job))
         .debug_selector(move || format!("op-center-row-{ix}"))
         .a11y_lazy(gpui::Role::ListItem, || {
             crate::a11y::item_label(&row.title.text(), &[&row.detail])
         })
         .flex_none()
         .px(theme::s_8())
-        .py(theme::s_8())
+        .py(theme::s_6())
         .flex()
         .items_center()
         .gap(theme::s_8())
         .rounded(theme::r_8())
         .hover(|s| s.bg(theme::wash()))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_ops_context_menu(
+                    event.position,
+                    source_for_menu.clone(),
+                    dest_for_menu.clone(),
+                    cx,
+                );
+            }),
+        )
         .child(
             svg()
                 .debug_selector(move || format!("op-center-row-{ix}-icon"))
@@ -723,7 +813,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(theme::s_4())
+                .gap(theme::s_2())
                 .child(title_line(ix, row.title))
                 .child(
                     div()
@@ -732,6 +822,22 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                         .text_color(tint)
                         .child(row.detail),
                 )
+                .when_some(source_path, |d, path| {
+                    d.child(path_line(
+                        ("op-center-src", job),
+                        format!("op-center-row-{ix}-source"),
+                        t!("ops.source_label").into_owned(),
+                        &path,
+                    ))
+                })
+                .when_some(dest_path, |d, path| {
+                    d.child(path_line(
+                        ("op-center-dst", job),
+                        format!("op-center-row-{ix}-dest"),
+                        t!("ops.dest_label").into_owned(),
+                        &path,
+                    ))
+                })
                 .when_some(failures, |d, list| {
                     d.child(failures_toggle(ix, job, &list, cx))
                         .when(list.open, |d| d.child(failures_list(job, &list)))
@@ -741,6 +847,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                         div()
                             .id("op-center-progress")
                             .a11y_progress(row.fraction)
+                            .mt(theme::s_2())
                             .h(theme::s_4())
                             .w_full()
                             .rounded(theme::R_FULL)
@@ -767,6 +874,152 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
         )
         .children(trailing)
         .into_any_element()
+}
+
+/// Compact source/destination metadata line under a job row, truncated with a full-path hover
+/// tooltip.
+fn path_line(
+    id: impl Into<gpui::ElementId>,
+    selector: String,
+    label: String,
+    path: &Path,
+) -> gpui::Stateful<gpui::Div> {
+    let full = shown_text(path);
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(theme::s_4())
+        .tooltip(crate::workspace::tooltip(full.clone()))
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme::fs_11())
+                .text_color(theme::text_subtle())
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(theme::fs_11())
+                .text_color(theme::text_muted())
+                .child(full),
+        )
+}
+
+/// Opens the right-click context menu for an operation row, or dismisses any open one when the
+/// row has neither a source nor a destination path.
+impl Explorer {
+    fn open_ops_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        source_path: Option<PathBuf>,
+        dest_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if source_path.is_some() || dest_path.is_some() {
+            self.ops_list.context_menu = Some(OpsContextMenu {
+                position,
+                source_path,
+                dest_path,
+            });
+        } else {
+            self.ops_list.context_menu = None;
+        }
+        cx.notify();
+    }
+}
+
+/// Deferred scrim + floating menu for copying a job's source and/or destination path.
+fn render_context_menu_overlays(
+    menu: &OpsContextMenu,
+    viewport: gpui::Size<Pixels>,
+    cx: &mut Context<Explorer>,
+) -> Vec<gpui::Deferred> {
+    let scrim = deferred(
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id("op-center-menu-scrim")
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.close_ops_context_menu(cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.close_ops_context_menu(cx);
+                    }),
+                ),
+        ),
+    )
+    .with_priority(3);
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(2);
+    if let Some(source) = menu.source_path.clone() {
+        rows.push(
+            MenuRow::new(
+                "op-center-copy-source",
+                t!("ops.copy_source_path").into_owned(),
+            )
+            .selector("op-center-copy-source")
+            .icon(Icon::Copy)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.copy_paths(&[(source.clone(), false)], cx);
+                this.close_ops_context_menu(cx);
+            }))
+            .into_any_element(),
+        );
+    }
+    if let Some(dest) = menu.dest_path.clone() {
+        rows.push(
+            MenuRow::new("op-center-copy-dest", t!("ops.copy_dest_path").into_owned())
+                .selector("op-center-copy-dest")
+                .icon(Icon::Copy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.copy_paths(&[(dest.clone(), false)], cx);
+                    this.close_ops_context_menu(cx);
+                }))
+                .into_any_element(),
+        );
+    }
+    let panel = div()
+        .id("op-center-context-menu")
+        .debug_selector(|| "op-center-context-menu".to_owned())
+        .role(gpui::Role::Menu)
+        .aria_label(t!("ops.center_title"))
+        .occlude()
+        .min_w(theme::menu_min_w())
+        .py(theme::menu_inset())
+        .flex()
+        .flex_col()
+        .rounded(theme::r_12())
+        .bg(theme::overlay())
+        .shadow(theme::elev_menu())
+        .ui_font()
+        .text_size(theme::fs_14())
+        .text_color(theme::text())
+        .children(rows);
+    let popup = deferred(
+        anchored()
+            .position(menu.position)
+            .anchor(gpui::Anchor::TopLeft)
+            .snap_to_window_with_margin(theme::s_8())
+            .child(panel),
+    )
+    .with_priority(4);
+    vec![scrim, popup]
 }
 
 /// "Show all 12" under a failed row's summary, which opens the list of every failed item.
@@ -832,6 +1085,7 @@ fn title_line(ix: usize, title: TitleParts) -> impl IntoElement {
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
+        .text_size(theme::fs_13())
         .flex()
         .children(piece(before).map(|d| {
             if only_op {
@@ -879,6 +1133,7 @@ fn clear_button(enabled: bool, cx: &mut Context<Explorer>) -> AnyElement {
         t!("ops.center_clear").into_owned(),
         enabled,
         cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.ops_list.context_menu = None;
             OpCenter::clear_finished(cx);
             // Nothing left in the list once everything is cleared, so close it.
             if OpCenter::jobs(cx).is_empty() {
@@ -953,23 +1208,15 @@ fn retry_button(ix: usize, row: u64, cx: &mut Context<Explorer>) -> AnyElement {
     .into_any_element()
 }
 
-/// A job whose card asks to run items as administrator (#586), the same as its toast: the UAC
-/// shield, the sentence naming what and where, and under it how many items wait (or the item's
-/// name) or that the system's prompt waits; Continue (and Skip, for several items) while it asks.
-/// Neutral, not red: it asks, it isn't a failure yet.
-fn admin_row(
+/// Continue (and Skip, for several items) on an operation row waiting for administrator approval.
+fn admin_answers(
     ix: usize,
-    row: Row,
+    id: u64,
     ask: &crate::op_center::AdminAsk,
     cx: &mut Context<Explorer>,
-) -> AnyElement {
-    let sentence = super::elevate::card_sentence(ask);
-    let status = super::elevate::status(ask);
-    let label = crate::a11y::item_label(&sentence, &[&status]);
-    let names_item = ask.phase == crate::op_center::AdminPhase::Asking && ask.of <= 1;
-    let id = row.id;
+) -> Option<gpui::Div> {
     let job = usize::try_from(id).unwrap_or(0);
-    let answers = ask.asks().then(|| {
+    ask.asks().then(|| {
         div()
             .ml_auto()
             .flex()
@@ -1002,19 +1249,54 @@ fn admin_row(
                     })),
                 )
             })
-    });
+    })
+}
+
+/// A job whose card asks to run items as administrator (#586), the same as its toast: the UAC
+/// shield, the sentence naming what and where, and under it how many items wait (or the item's
+/// name) or that the system's prompt waits; Continue (and Skip, for several items) while it asks.
+/// Neutral, not red: it asks, it isn't a failure yet.
+fn admin_row(
+    ix: usize,
+    row: Row,
+    ask: &crate::op_center::AdminAsk,
+    cx: &mut Context<Explorer>,
+) -> AnyElement {
+    let sentence = super::elevate::card_sentence(ask);
+    let status = super::elevate::status(ask);
+    let label = crate::a11y::item_label(&sentence, &[&status]);
+    let names_item = ask.phase == crate::op_center::AdminPhase::Asking && ask.of <= 1;
+    let id = row.id;
+    let job = usize::try_from(id).unwrap_or(0);
+    let source_path = row.source_path;
+    let dest_path = row.dest_path;
+    let source_for_menu = source_path.clone();
+    let dest_for_menu = dest_path.clone();
+    let answers = admin_answers(ix, id, ask, cx);
     div()
         .id(("op-center-job", job))
         .debug_selector(move || format!("op-center-row-{ix}"))
         .a11y_lazy(gpui::Role::ListItem, move || label)
         .flex_none()
         .px(theme::s_8())
-        .py(theme::s_8())
+        .py(theme::s_6())
         .flex()
         .items_start()
         .gap(theme::s_8())
         .rounded(theme::r_8())
         .hover(|s| s.bg(theme::wash()))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_ops_context_menu(
+                    event.position,
+                    source_for_menu.clone(),
+                    dest_for_menu.clone(),
+                    cx,
+                );
+            }),
+        )
         .child(
             div()
                 .debug_selector(move || format!("op-center-row-{ix}-icon"))
@@ -1030,8 +1312,24 @@ fn admin_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(theme::s_4())
-                .child(div().child(sentence))
+                .gap(theme::s_2())
+                .child(div().text_size(theme::fs_13()).child(sentence))
+                .when_some(source_path, |d, path| {
+                    d.child(path_line(
+                        ("op-center-src", job),
+                        format!("op-center-row-{ix}-source"),
+                        t!("ops.source_label").into_owned(),
+                        &path,
+                    ))
+                })
+                .when_some(dest_path, |d, path| {
+                    d.child(path_line(
+                        ("op-center-dst", job),
+                        format!("op-center-row-{ix}-dest"),
+                        t!("ops.dest_label").into_owned(),
+                        &path,
+                    ))
+                })
                 .child(
                     div()
                         .flex()

@@ -347,3 +347,365 @@ fn a_finished_job_always_shows_complete(cx: &mut TestAppContext) {
     assert_eq!(short_progress.work().fraction(), Some(1.0));
     assert_eq!(stopped_progress.work().fraction(), Some(0.25));
 }
+
+/// Completing routine file operations (copy, move, delete, new file) produces NO unseen
+/// yellow/orange dot on the File operations button across sidebar row, collapsed rail, peek
+/// overlay, and title-bar button; only an unseen failure shows the indicator dot (cleared once
+/// opened).
+#[gpui::test]
+fn completed_operations_show_no_unseen_dot_across_all_surfaces(cx: &mut TestAppContext) {
+    // 1. Standalone PaneHost (TitleBar style).
+    let (view, cx) = pane(cx, 1200., 800.);
+    cx.update(|_, cx| {
+        for (verb, name) in [
+            ("op.copy", "a.txt"),
+            ("op.move", "b.txt"),
+            ("op.recycle", "c.txt"),
+            ("op.new_file", "d.txt"),
+        ] {
+            let (id, _) = OpCenter::begin(cx, verb, Some((name.to_owned(), 1)));
+            OpCenter::finish::<String>(cx, id, verb, &Ok(OpOutcome::Done));
+        }
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, "op-center-unseen-dot"),
+        "title-bar op-center must not draw unseen dot for completed jobs"
+    );
+
+    // A failed operation still draws the failure indicator dot until the list is opened.
+    cx.update(|_, cx| {
+        let (id, _) = OpCenter::begin(cx, "op.copy", Some(("fail.txt".to_owned(), 1)));
+        OpCenter::finish(cx, id, "op.copy", &Err("Disk full".to_owned()));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        drawn(cx, "op-center-unseen-dot"),
+        "failed job shows error indicator dot"
+    );
+    open_list(cx, &view);
+    // Opening the list marks the failure seen; closing it keeps the dot cleared.
+    let button = bounds(cx, "op-center");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, "op-center-unseen-dot"),
+        "indicator clears once opened"
+    );
+}
+
+/// Sidebar expanded row, collapsed rail icon, and collapsed peek overlay all omit the unseen dot
+/// after routine file operations complete.
+#[gpui::test]
+fn sidebar_rail_and_peek_show_no_unseen_dot_on_completed_ops(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.update(|_, cx| {
+        for (verb, name) in [
+            ("op.copy", "a.txt"),
+            ("op.move", "b.txt"),
+            ("op.delete_permanently", "c.txt"),
+        ] {
+            let (id, _) = OpCenter::begin(cx, verb, Some((name.to_owned(), 1)));
+            OpCenter::finish::<String>(cx, id, verb, &Ok(OpOutcome::Done));
+        }
+    });
+    cx.run_until_parked();
+
+    // Expanded sidebar row.
+    assert!(drawn(cx, "op-center"));
+    assert!(
+        !drawn(cx, "op-center-unseen-dot"),
+        "expanded sidebar row must not draw unseen dot"
+    );
+
+    // Collapsed sidebar rail.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.settings.sidebar_collapsed = true;
+            s.settings.sidebar_peek = true;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "op-center"));
+    assert!(
+        !drawn(cx, "op-center-unseen-dot"),
+        "collapsed rail icon must not draw unseen dot"
+    );
+
+    // Collapsed sidebar hover peek overlay.
+    let rail = bounds(cx, "sidebar-rail");
+    cx.simulate_mouse_move(
+        gpui::point(px(2.), rail.center().y),
+        None,
+        gpui::Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(drawn(cx, "peek-op-center"));
+    assert!(
+        !drawn(cx, "peek-op-center-unseen-dot"),
+        "peek sidebar row must not draw unseen dot"
+    );
+}
+
+fn right_click(cx: &mut VisualTestContext, selector: &str) {
+    let rect = bounds(cx, selector);
+    cx.simulate_mouse_down(
+        rect.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        rect.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+}
+
+fn wait_clipboard(shell: &FakeShell) -> Option<String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while shell.clipboard_text.lock().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    shell.clipboard_text.lock().clone()
+}
+
+/// Seeds four finished jobs covering all path combinations (newest first: Copy, Delete,
+/// NewFolder, and a pathless job) and returns the pane + fake shell.
+fn seed_path_jobs(
+    cx: &mut TestAppContext,
+) -> (Entity<Explorer>, Arc<FakeShell>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.settings.copy_path_style = crate::settings::CopyPathStyle::Plain;
+            cx.notify();
+        });
+        let (none_id, _) = OpCenter::begin(cx, "op.copy", Some(("mystery.bin".to_owned(), 1)));
+        OpCenter::finish::<String>(cx, none_id, "op.copy", &Ok(OpOutcome::Done));
+
+        let (create_id, _) = OpCenter::begin(cx, "op.new_folder", Some(("assets".to_owned(), 1)));
+        OpCenter::set_paths(cx, create_id, None, Some(PathBuf::from(r"C:\proj\assets")));
+        OpCenter::finish::<String>(cx, create_id, "op.new_folder", &Ok(OpOutcome::Done));
+
+        let (del_id, _) = OpCenter::begin(cx, "op.recycle", Some(("old.log".to_owned(), 1)));
+        OpCenter::set_paths(cx, del_id, Some(PathBuf::from(r"C:\tmp\old.log")), None);
+        OpCenter::finish::<String>(cx, del_id, "op.recycle", &Ok(OpOutcome::Done));
+
+        let (copy_id, _) = OpCenter::begin(cx, "op.copy", Some(("report.pdf".to_owned(), 1)));
+        OpCenter::set_paths(
+            cx,
+            copy_id,
+            Some(PathBuf::from(r"C:\src\report.pdf")),
+            Some(PathBuf::from(r"D:\dst\report.pdf")),
+        );
+        OpCenter::finish::<String>(cx, copy_id, "op.copy", &Ok(OpOutcome::Done));
+    });
+    open_list(cx, &view);
+    (view, shell, cx)
+}
+
+/// File Operations flyout renders source and/or destination path lines only when relevant, and
+/// omits irrelevant lines (no dest for Delete, no source for NewFolder, neither for pathless).
+#[gpui::test]
+fn ops_list_renders_only_relevant_path_lines(cx: &mut TestAppContext) {
+    let (_view, _shell, cx) = seed_path_jobs(cx);
+
+    assert!(
+        drawn(cx, "op-center-row-0-source"),
+        "copy shows source path"
+    );
+    assert!(drawn(cx, "op-center-row-0-dest"), "copy shows dest path");
+
+    assert!(
+        drawn(cx, "op-center-row-1-source"),
+        "delete shows source path"
+    );
+    assert!(!drawn(cx, "op-center-row-1-dest"), "delete omits dest path");
+
+    assert!(
+        !drawn(cx, "op-center-row-2-source"),
+        "new folder omits source path"
+    );
+    assert!(
+        drawn(cx, "op-center-row-2-dest"),
+        "new folder shows dest path"
+    );
+
+    assert!(
+        !drawn(cx, "op-center-row-3-source"),
+        "pathless job omits source"
+    );
+    assert!(
+        !drawn(cx, "op-center-row-3-dest"),
+        "pathless job omits dest"
+    );
+}
+
+/// Right-clicking a row opens a compact context menu offering only the applicable copy actions,
+/// copies the expected path on click, dismisses on click/Esc/outside-click, and opens no empty
+/// menu on pathless rows.
+#[gpui::test]
+fn ops_list_right_click_menu_copies_relevant_paths_and_dismisses(cx: &mut TestAppContext) {
+    let (_view, shell, cx) = seed_path_jobs(cx);
+
+    // Row 3 (no paths): right-click opens no menu.
+    right_click(cx, "op-center-row-3");
+    assert!(!drawn(cx, "op-center-context-menu"));
+
+    // Row 0 (Copy): both options appear; clicking Copy source path copies and dismisses.
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+    assert!(drawn(cx, "op-center-copy-source") && drawn(cx, "op-center-copy-dest"));
+    *shell.clipboard_text.lock() = None;
+    let copy_src = bounds(cx, "op-center-copy-source");
+    cx.simulate_click(copy_src.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(drawn(cx, "op-center-panel"));
+    assert_eq!(
+        wait_clipboard(&shell).as_deref(),
+        Some(r"C:\src\report.pdf")
+    );
+
+    // Clicking Copy destination path copies destination and dismisses.
+    right_click(cx, "op-center-row-0");
+    *shell.clipboard_text.lock() = None;
+    let copy_dst = bounds(cx, "op-center-copy-dest");
+    cx.simulate_click(copy_dst.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert_eq!(
+        wait_clipboard(&shell).as_deref(),
+        Some(r"D:\dst\report.pdf")
+    );
+
+    // Row 1 (Delete): only Copy source path appears; Esc closes menu while keeping panel open.
+    right_click(cx, "op-center-row-1");
+    assert!(drawn(cx, "op-center-copy-source") && !drawn(cx, "op-center-copy-dest"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(drawn(cx, "op-center-panel"));
+
+    // Row 2 (NewFolder): only Copy destination path appears; clicking outside dismisses menu.
+    right_click(cx, "op-center-row-2");
+    assert!(!drawn(cx, "op-center-copy-source") && drawn(cx, "op-center-copy-dest"));
+    cx.simulate_click(gpui::point(px(10.), px(10.)), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(drawn(cx, "op-center-panel"));
+}
+
+/// Real file operations (copy, move, delete, extract, compress) populate `source_path` and
+/// `dest_path` on their `OpCenter::Job` records.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn real_file_and_archive_ops_record_source_and_dest_paths(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("src");
+    let dst_dir = dir.path().join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let sample = src_dir.join("note.txt");
+    std::fs::write(&sample, b"hello world").unwrap();
+
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        src_dir.to_string_lossy().as_ref(),
+        vec![file("note.txt", 11)],
+    );
+    fs.insert_dir(dst_dir.to_string_lossy().as_ref(), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(
+        cx,
+        fs,
+        Arc::clone(&shell),
+        src_dir.to_string_lossy().as_ref(),
+    );
+    wait_until(
+        cx,
+        &view,
+        "load",
+        loaded(src_dir.to_string_lossy().as_ref()),
+    );
+
+    // 1. Copy single file via `run_transfer`.
+    view.update(cx, |v, cx| {
+        v.run_transfer(vec![sample.clone()], dst_dir.clone(), false, cx);
+    });
+    wait_until(cx, &view, "copy done", |v| v.running.count() == 0);
+    cx.update(|_, cx| {
+        let job = OpCenter::jobs(cx).last().expect("copy job recorded");
+        assert_eq!(job.source_path.as_deref(), Some(sample.as_path()));
+        assert_eq!(
+            job.dest_path.as_deref(),
+            Some(dst_dir.join("note.txt").as_path())
+        );
+        assert_eq!(
+            OpCenter::unseen(cx),
+            None,
+            "completed copy sets no unseen dot"
+        );
+    });
+
+    // 2. Delete via `run_op`.
+    view.update(cx, |v, cx| {
+        v.run_op(
+            crate::shell::FileOp::Delete {
+                paths: vec![sample.clone()],
+                recycle: true,
+            },
+            crate::explorer::ops::OpFollowUp::default(),
+            cx,
+        );
+    });
+    wait_until(cx, &view, "delete done", |v| v.running.count() == 0);
+    cx.update(|_, cx| {
+        let job = OpCenter::jobs(cx).last().expect("delete job recorded");
+        assert_eq!(job.source_path.as_deref(), Some(sample.as_path()));
+        assert_eq!(job.dest_path, None);
+    });
+
+    // 3. Compress a real file into a zip, then extract that zip.
+    let zip_src = src_dir.join("pack.txt");
+    std::fs::write(&zip_src, b"archive me").unwrap();
+    view.update(cx, |v, cx| {
+        v.start_compress(&[(zip_src.clone(), false)], cx);
+    });
+    wait_until(cx, &view, "compress done", |v| v.archives.jobs.is_empty());
+    let zip_path = src_dir.join("pack.zip");
+    assert!(zip_path.exists(), "zip created at {}", zip_path.display());
+    cx.update(|_, cx| {
+        let job = OpCenter::jobs(cx).last().expect("compress job recorded");
+        assert_eq!(job.verb, "op.compress");
+        assert_eq!(job.source_path.as_deref(), Some(zip_src.as_path()));
+        assert_eq!(job.dest_path.as_deref(), Some(zip_path.as_path()));
+    });
+
+    view.update(cx, |v, cx| {
+        v.extract_archive(zip_path.clone(), false, None, cx);
+    });
+    wait_until(cx, &view, "extract done", |v| v.archives.jobs.is_empty());
+    cx.update(|_, cx| {
+        let job = OpCenter::jobs(cx).last().expect("extract job recorded");
+        assert_eq!(job.verb, "op.extract");
+        assert_eq!(job.source_path.as_deref(), Some(zip_path.as_path()));
+        assert_eq!(
+            job.dest_path.as_deref(),
+            Some(src_dir.join("pack").as_path())
+        );
+    });
+}

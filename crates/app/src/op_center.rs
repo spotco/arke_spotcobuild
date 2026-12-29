@@ -10,7 +10,7 @@
 //! duration, failure reasons) for later. Memory only, gone when Arke quits.
 
 use std::collections::VecDeque;
-
+use std::path::{Component, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -110,6 +110,12 @@ pub(crate) struct Job {
     pub(crate) verb: &'static str,
     /// Target: first item's name and total count (unknown for paste until the clipboard is read)
     pub(crate) subject: Option<(String, usize)>,
+    /// Source file or common parent folder when relevant (copy, move, rename, delete, extract,
+    /// compress, undo).
+    pub(crate) source_path: Option<PathBuf>,
+    /// Destination file or folder when relevant (copy, move, rename, create, extract, compress,
+    /// undo).
+    pub(crate) dest_path: Option<PathBuf>,
     pub(crate) progress: Arc<OpProgress>,
     pub(crate) started: Instant,
     pub(crate) state: JobState,
@@ -213,6 +219,117 @@ pub(crate) fn item_count(op: &crate::shell::FileOp) -> usize {
         | FileOp::Delete { paths, .. } => paths.len(),
         FileOp::RenameMany { items } => items.len(),
         FileOp::Rename { .. } | FileOp::NewFolder { .. } | FileOp::NewFile { .. } => 1,
+    }
+}
+
+/// Deepest common parent folder of `paths`, falling back to the first item's parent when paths
+/// share no common root (e.g. different drives).
+pub(crate) fn common_parent(paths: &[PathBuf]) -> Option<PathBuf> {
+    let first_parent = paths.first()?.parent()?;
+    let mut common: Vec<Component<'_>> = first_parent.components().collect();
+    for path in paths.iter().skip(1) {
+        let Some(parent) = path.parent() else {
+            return Some(first_parent.to_path_buf());
+        };
+        let matched = common
+            .iter()
+            .zip(parent.components())
+            .take_while(|(a, b)| {
+                a.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+            })
+            .count();
+        common.truncate(matched);
+        if common.is_empty() {
+            return Some(first_parent.to_path_buf());
+        }
+    }
+    // On Windows a bare Prefix without RootDir is not a usable folder path; fall back to the
+    // first item's parent.
+    if common.len() == 1 && matches!(common[0], Component::Prefix(_)) {
+        return Some(first_parent.to_path_buf());
+    }
+    let mut out = PathBuf::new();
+    for part in common {
+        out.push(part.as_os_str());
+    }
+    (!out.as_os_str().is_empty())
+        .then_some(out)
+        .or_else(|| Some(first_parent.to_path_buf()))
+}
+
+/// Source path summary for a slice of items: the single path when there is one, otherwise their
+/// common parent folder.
+pub(crate) fn source_for_paths(paths: &[PathBuf]) -> Option<PathBuf> {
+    match paths {
+        [] => None,
+        [single] => Some(single.clone()),
+        many => common_parent(many),
+    }
+}
+
+/// Source and destination paths for a [`crate::shell::FileOp`] when relevant.
+pub(crate) fn paths_for_op(op: &crate::shell::FileOp) -> (Option<PathBuf>, Option<PathBuf>) {
+    use crate::shell::FileOp;
+    match op {
+        FileOp::Copy { sources, dest } | FileOp::Move { sources, dest } => {
+            let source = source_for_paths(sources);
+            let destination = if sources.len() == 1 {
+                sources[0]
+                    .file_name()
+                    .map(|name| dest.join(name))
+                    .or_else(|| Some(dest.clone()))
+            } else {
+                Some(dest.clone())
+            };
+            (source, destination)
+        }
+        FileOp::Rename { path, new_name } => {
+            (Some(path.clone()), path.parent().map(|p| p.join(new_name)))
+        }
+        FileOp::RenameMany { items } => match items.as_slice() {
+            [] => (None, None),
+            [(path, new_name)] => (Some(path.clone()), path.parent().map(|p| p.join(new_name))),
+            many => {
+                let srcs: Vec<PathBuf> = many.iter().map(|(p, _)| p.clone()).collect();
+                (common_parent(&srcs), None)
+            }
+        },
+        FileOp::Delete { paths, .. } => (source_for_paths(paths), None),
+        FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name } => {
+            (None, Some(parent.join(name)))
+        }
+    }
+}
+
+/// Whether `now` in [`crate::shell::PutBack`] is a real filesystem/remote/archive path rather than
+/// an opaque Recycle Bin parsing name.
+fn is_displayable_path(now: &str) -> bool {
+    !now.is_empty()
+        && !now.starts_with("::")
+        && !now.starts_with("bin:")
+        && !now.starts_with("shell:")
+        && !now.starts_with("trash://")
+}
+
+/// Source and destination paths for an [`crate::shell::Undo`] when relevant.
+pub(crate) fn paths_for_undo(undo: &crate::shell::Undo) -> (Option<PathBuf>, Option<PathBuf>) {
+    use crate::shell::Undo;
+    match undo {
+        Undo::PutBack(items) => {
+            let sources: Vec<PathBuf> = items
+                .iter()
+                .filter(|item| is_displayable_path(&item.now))
+                .map(|item| PathBuf::from(&item.now))
+                .collect();
+            let dests: Vec<PathBuf> = items
+                .iter()
+                .map(|item| item.parent.join(&item.name))
+                .collect();
+            (source_for_paths(&sources), source_for_paths(&dests))
+        }
+        Undo::Remove(paths) => (source_for_paths(paths), None),
     }
 }
 
@@ -713,7 +830,8 @@ pub(crate) struct OpCenter {
     next_id: u64,
     /// The periodic progress task is running
     ticking: bool,
-    /// Something finished while the list was closed: mark the button (`true` if anything failed)
+    /// A job failed while the list was closed: mark the button (`Some(true)`). Routine
+    /// completions and cancellations stay quiet without an unseen dot.
     unseen: Option<bool>,
     /// What the windows' taskbar buttons were last told (#895): sent again only when it changes.
     taskbar: TaskbarProgress,
@@ -761,6 +879,8 @@ impl OpCenter {
             id,
             verb,
             subject,
+            source_path: None,
+            dest_path: None,
             progress,
             started: Instant::now(),
             state: JobState::Running,
@@ -963,8 +1083,9 @@ impl OpCenter {
             };
             center.news.finished(job, Instant::now());
             center.ended.extend(job.notice());
-            let failed = matches!(job.state, JobState::Failed(_));
-            center.unseen = Some(center.unseen.unwrap_or(false) || failed);
+            if matches!(job.state, JobState::Failed(_)) {
+                center.unseen = Some(true);
+            }
             center.trim();
         });
         Self::notify_ended(cx);
@@ -1276,6 +1397,24 @@ impl OpCenter {
         });
     }
 
+    /// Sets or updates the source and destination paths shown for job `id`.
+    pub(crate) fn set_paths(
+        cx: &mut App,
+        id: u64,
+        source_path: Option<PathBuf>,
+        dest_path: Option<PathBuf>,
+    ) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
+                job.source_path = source_path;
+                job.dest_path = dest_path;
+            }
+        });
+    }
+
     /// Periodic: record a speed sample; returns whether anything is still running (otherwise stop
     /// polling).
     fn tick(&mut self) -> bool {
@@ -1393,7 +1532,8 @@ impl OpCenter {
             .map_or(&[], |center| center.jobs.as_slice())
     }
 
-    /// Finished while the list was closed and not yet seen: `Some(true)` if any failed.
+    /// Failed while the list was closed and not yet seen (`Some(true)`). Routine completions
+    /// stay `None` so no amber/yellow unseen dot is shown.
     pub(crate) fn unseen(cx: &App) -> Option<bool> {
         cx.try_global::<Self>()?.unseen
     }
@@ -1490,6 +1630,8 @@ mod tests {
             id: 1,
             verb: "op.recycle",
             subject: Some(("big".into(), 1)),
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: Instant::now(),
             state: JobState::Running,
@@ -1528,6 +1670,8 @@ mod tests {
             id: 1,
             verb: "op.copy",
             subject: Some(("big.iso".into(), 1)),
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: Instant::now(),
             state: JobState::Running,
@@ -1569,6 +1713,8 @@ mod tests {
             id: 1,
             verb: "op.copy",
             subject: Some(("big.bin".into(), 1)),
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: Instant::now(),
             state: JobState::Running,
@@ -1600,6 +1746,8 @@ mod tests {
             id: 1,
             verb: "op.paste",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: now.checked_sub(Duration::from_secs(20)).unwrap(),
             state: JobState::Running,
@@ -1706,6 +1854,8 @@ mod tests {
             id,
             verb: "op.copy",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::new(OpProgress::default()),
             started: Instant::now(),
             state,
@@ -1743,6 +1893,8 @@ mod tests {
             id: 1,
             verb: "op.copy",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: Instant::now(),
             state: JobState::Running,
@@ -1780,6 +1932,8 @@ mod tests {
             id: 1,
             verb: "op.copy",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: long_ago,
             state: JobState::Running,
@@ -1821,6 +1975,8 @@ mod tests {
             id: 1,
             verb: "op.paste",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: long_ago,
             state: JobState::Running,
@@ -1874,6 +2030,8 @@ mod tests {
             id: 7,
             verb: "op.copy",
             subject: Some(("big.iso".into(), 1)),
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: start,
             state: JobState::Running,
@@ -1955,6 +2113,8 @@ mod tests {
             id: 1,
             verb: "op.copy",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: long_ago,
             state: JobState::Running,
@@ -2035,6 +2195,8 @@ mod tests {
             id: 1,
             verb: "op.move",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::clone(&progress),
             started: Instant::now(),
             state: JobState::Running,
@@ -2070,6 +2232,8 @@ mod tests {
             id,
             verb: "op.copy",
             subject: None,
+            source_path: None,
+            dest_path: None,
             progress: Arc::new(OpProgress::default()),
             started: Instant::now(),
             state,
@@ -2115,6 +2279,8 @@ mod tests {
                 id,
                 verb: "op.recycle",
                 subject: None,
+                source_path: None,
+                dest_path: None,
                 progress,
                 started: Instant::now(),
                 state: JobState::Running,
@@ -2136,5 +2302,177 @@ mod tests {
         assert!(matches!(center.jobs[1].state, JobState::Done { .. }));
         drop(held);
         assert!(!center.tick());
+    }
+
+    #[test]
+    fn paths_for_op_extracts_source_and_dest_for_every_variant() {
+        use crate::shell::FileOp;
+        let p = PathBuf::from;
+
+        // Single-item Copy & Move: exact source file and exact destination file.
+        assert_eq!(
+            paths_for_op(&FileOp::Copy {
+                sources: vec![p(r"C:\src\report.pdf")],
+                dest: p(r"D:\dst"),
+            }),
+            (Some(p(r"C:\src\report.pdf")), Some(p(r"D:\dst\report.pdf")))
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::Move {
+                sources: vec![p(r"C:\src\report.pdf")],
+                dest: p(r"D:\dst"),
+            }),
+            (Some(p(r"C:\src\report.pdf")), Some(p(r"D:\dst\report.pdf")))
+        );
+
+        // Multi-item Copy & Move in same folder: common parent and destination folder.
+        assert_eq!(
+            paths_for_op(&FileOp::Copy {
+                sources: vec![p(r"C:\src\a.txt"), p(r"C:\src\b.txt")],
+                dest: p(r"D:\dst"),
+            }),
+            (Some(p(r"C:\src")), Some(p(r"D:\dst")))
+        );
+        // Multi-item in sibling subfolders: deepest common ancestor folder.
+        assert_eq!(
+            paths_for_op(&FileOp::Move {
+                sources: vec![p(r"C:\work\alpha\a.txt"), p(r"C:\work\beta\b.txt")],
+                dest: p(r"D:\archive"),
+            }),
+            (Some(p(r"C:\work")), Some(p(r"D:\archive")))
+        );
+        // Multi-item across different drives: falls back to first item's parent.
+        assert_eq!(
+            paths_for_op(&FileOp::Copy {
+                sources: vec![p(r"C:\alpha\a.txt"), p(r"E:\beta\b.txt")],
+                dest: p(r"D:\dst"),
+            }),
+            (Some(p(r"C:\alpha")), Some(p(r"D:\dst")))
+        );
+
+        // Rename single item.
+        assert_eq!(
+            paths_for_op(&FileOp::Rename {
+                path: p(r"C:\docs\old.txt"),
+                new_name: "new.txt".to_owned(),
+            }),
+            (Some(p(r"C:\docs\old.txt")), Some(p(r"C:\docs\new.txt")))
+        );
+
+        // RenameMany: single item vs multiple items.
+        assert_eq!(
+            paths_for_op(&FileOp::RenameMany {
+                items: vec![(p(r"C:\docs\a.txt"), "b.txt".to_owned())],
+            }),
+            (Some(p(r"C:\docs\a.txt")), Some(p(r"C:\docs\b.txt")))
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::RenameMany {
+                items: vec![
+                    (p(r"C:\docs\a.txt"), "a1.txt".to_owned()),
+                    (p(r"C:\docs\b.txt"), "b1.txt".to_owned()),
+                ],
+            }),
+            (Some(p(r"C:\docs")), None)
+        );
+
+        // Delete / Trash: source only, no destination.
+        assert_eq!(
+            paths_for_op(&FileOp::Delete {
+                paths: vec![p(r"C:\tmp\junk.log")],
+                recycle: true,
+            }),
+            (Some(p(r"C:\tmp\junk.log")), None)
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::Delete {
+                paths: vec![p(r"C:\tmp\a.log"), p(r"C:\tmp\b.log")],
+                recycle: false,
+            }),
+            (Some(p(r"C:\tmp")), None)
+        );
+
+        // NewFolder & NewFile: destination only, no source.
+        assert_eq!(
+            paths_for_op(&FileOp::NewFolder {
+                parent: p(r"C:\proj"),
+                name: "assets".to_owned(),
+            }),
+            (None, Some(p(r"C:\proj\assets")))
+        );
+        assert_eq!(
+            paths_for_op(&FileOp::NewFile {
+                parent: p(r"C:\proj"),
+                name: "notes.md".to_owned(),
+            }),
+            (None, Some(p(r"C:\proj\notes.md")))
+        );
+    }
+
+    #[test]
+    fn paths_for_undo_handles_put_back_recycle_and_remove() {
+        use crate::shell::{PutBack, Undo};
+        let p = PathBuf::from;
+
+        // Undo a single move/rename: real path in `now` -> source and dest both populated.
+        assert_eq!(
+            paths_for_undo(&Undo::PutBack(vec![PutBack {
+                now: r"D:\dst\doc.txt".to_owned(),
+                parent: p(r"C:\src"),
+                name: "doc.txt".to_owned(),
+            }])),
+            (Some(p(r"D:\dst\doc.txt")), Some(p(r"C:\src\doc.txt")))
+        );
+
+        // Undo a recycle: opaque Recycle Bin parsing name is omitted from source.
+        assert_eq!(
+            paths_for_undo(&Undo::PutBack(vec![PutBack {
+                now: r"::{645FF040-5081-101B-9F08-00AA002F954E}\$R1234.txt".to_owned(),
+                parent: p(r"C:\src"),
+                name: "deleted.txt".to_owned(),
+            }])),
+            (None, Some(p(r"C:\src\deleted.txt")))
+        );
+
+        // Undo a copy/create (`Undo::Remove`): source is what gets removed, dest is None.
+        assert_eq!(
+            paths_for_undo(&Undo::Remove(vec![p(r"D:\dst\copy.txt")])),
+            (Some(p(r"D:\dst\copy.txt")), None)
+        );
+        assert_eq!(
+            paths_for_undo(&Undo::Remove(vec![p(r"D:\dst\a.txt"), p(r"D:\dst\b.txt")])),
+            (Some(p(r"D:\dst")), None)
+        );
+    }
+
+    #[gpui::test]
+    fn unseen_is_only_marked_on_failures_not_routine_completions(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let (done_id, _) = OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 1)));
+            OpCenter::finish::<String>(cx, done_id, "op.copy", &Ok(OpOutcome::Done));
+            assert_eq!(
+                OpCenter::unseen(cx),
+                None,
+                "completed job must not mark unseen dot"
+            );
+
+            let (cancel_id, _) = OpCenter::begin(cx, "op.move", Some(("b.txt".to_owned(), 1)));
+            OpCenter::finish::<String>(cx, cancel_id, "op.move", &Ok(OpOutcome::Cancelled));
+            assert_eq!(
+                OpCenter::unseen(cx),
+                None,
+                "cancelled job must not mark unseen dot"
+            );
+
+            let (fail_id, _) = OpCenter::begin(cx, "op.recycle", Some(("c.txt".to_owned(), 1)));
+            OpCenter::finish(cx, fail_id, "op.recycle", &Err("Access denied".to_owned()));
+            assert_eq!(
+                OpCenter::unseen(cx),
+                Some(true),
+                "failed job still sets failure indicator"
+            );
+            OpCenter::mark_seen(cx);
+            assert_eq!(OpCenter::unseen(cx), None);
+        });
     }
 }

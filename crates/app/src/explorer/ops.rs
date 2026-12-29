@@ -2473,6 +2473,9 @@ impl Explorer {
         let tx = self.events_tx.clone();
         self.running.start();
         let (job, progress) = self.track_op("op.paste", None, true, cx);
+        if let Some(id) = job {
+            crate::op_center::OpCenter::set_paths(cx, id, None, Some(dest.clone()));
+        }
         spawn_thread("paste", move || {
             let mut follow = OpFollowUp {
                 dest: Some(dest.clone()),
@@ -2558,6 +2561,14 @@ impl Explorer {
         let subject = items.first().map(|item| (item.name.clone(), items.len()));
         self.running.start();
         let (job, _progress) = self.track_op("recycle.restore", subject.clone(), true, cx);
+        if let Some(id) = job {
+            let dest_path = if items.len() == 1 {
+                Some(dest.join(&items[0].name))
+            } else {
+                Some(dest.clone())
+            };
+            crate::op_center::OpCenter::set_paths(cx, id, None, dest_path);
+        }
         spawn_thread("paste-recycled", move || {
             let seq = shell.clipboard_seq();
             let restoring = Restoring::of(&items, Some(&dest), &*shell);
@@ -2787,6 +2798,10 @@ impl Explorer {
         let tx = self.events_tx.clone();
         self.running.start();
         let (job, progress) = self.track_op(op.verb(), op.subject(), true, cx);
+        if let Some(id) = job {
+            let (source_path, dest_path) = crate::op_center::paths_for_op(&op);
+            crate::op_center::OpCenter::set_paths(cx, id, source_path, dest_path);
+        }
         spawn_thread("transfer", move || {
             let verb = op.verb();
             // Dropped files the program they come from is still writing are waited for first.
@@ -2851,6 +2866,9 @@ impl Explorer {
         let tx = self.events_tx.clone();
         self.running.start();
         let (job, progress) = self.track_op("op.copy", drop.subject(), true, cx);
+        if let Some(id) = job {
+            crate::op_center::OpCenter::set_paths(cx, id, None, Some(dest.clone()));
+        }
         spawn_thread("virtual drop", move || {
             let _com = crate::platform::sys::drop_thread();
             let mut follow = OpFollowUp {
@@ -3871,6 +3889,10 @@ impl Explorer {
         self.running.start();
         self.notice.text = None;
         let (job, progress) = self.track_op(mv.verb(), mv.subject(), mv.listed(), cx);
+        if let Some(id) = job {
+            let (src, dst) = crate::op_center::paths_for_op(&mv);
+            crate::op_center::OpCenter::set_paths(cx, id, src, dst);
+        }
         spawn_thread("move-to-new-folder", move || {
             let (created, made) = shell.file_op_tracked(&create, owner, &progress);
             if let Err(error) = created {
@@ -4171,6 +4193,10 @@ impl Explorer {
         self.notice.text = None;
         // Progress center shows "Undo <name> and N more".
         let (job, progress) = self.track_op("op.undo", undo_subject(&entry.undo), true, cx);
+        if let Some(id) = job {
+            let (src, dst) = crate::op_center::paths_for_undo(&entry.undo);
+            crate::op_center::OpCenter::set_paths(cx, id, src, dst);
+        }
         let follow = OpFollowUp { job, ..follow };
         spawn_thread("undo", move || {
             let result = match &entry.made {
@@ -4442,6 +4468,10 @@ impl Explorer {
         self.notice.text = None;
         let verb = rerun.op.verb();
         let (job, progress) = self.track_op(verb, rerun.op.subject(), true, cx);
+        if let Some(id) = job {
+            let (src, dst) = crate::op_center::paths_for_op(&rerun.op);
+            crate::op_center::OpCenter::set_paths(cx, id, src, dst);
+        }
         // What redoes it: the same operation, when every item went straight into the
         // destination under its own name (then it reads as one).
         let plain = match &rerun.op {
@@ -4518,6 +4548,10 @@ impl Explorer {
             self.awaited.reselect = Some(deleted.clone());
         }
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
+        if let Some(id) = job {
+            let (src, dst) = crate::op_center::paths_for_op(&op);
+            crate::op_center::OpCenter::set_paths(cx, id, src, dst);
+        }
         spawn_thread("file-op", move || {
             let (follow, op) = follow.around_unlisted(op, &*env.fs);
             // Exact-name creation (New File picker): refuse on disk if an existing item (including
@@ -4691,6 +4725,46 @@ impl Explorer {
         if let Some(id) = follow.job {
             if let Some(subject) = follow.subject.clone() {
                 crate::op_center::OpCenter::set_subject(cx, id, subject);
+            }
+            if let Some(op) = follow.op.as_deref() {
+                let (src, mut dst) = crate::op_center::paths_for_op(op);
+                match op {
+                    FileOp::Copy { sources, .. } | FileOp::Move { sources, .. }
+                        if sources.len() == 1 =>
+                    {
+                        if let Some((dir, names)) = &follow.arrive
+                            && names.len() == 1
+                        {
+                            dst = Some(dir.join(names[0].as_ref()));
+                        } else if let Some(dir) = &follow.dest
+                            && follow.select.len() == 1
+                        {
+                            dst = Some(dir.join(follow.select[0].as_ref()));
+                        } else if let Some(made) = created_item(follow.undo.as_ref()) {
+                            dst = Some(made);
+                        }
+                    }
+                    FileOp::NewFolder { .. } | FileOp::NewFile { .. } => {
+                        if let Some(made) = created_item(follow.undo.as_ref()) {
+                            dst = Some(made);
+                        }
+                    }
+                    _ => {}
+                }
+                crate::op_center::OpCenter::set_paths(cx, id, src, dst);
+            } else if let Some((dir, names)) = &follow.arrive
+                && names.len() == 1
+            {
+                let src = crate::op_center::OpCenter::jobs(cx)
+                    .iter()
+                    .find(|job| job.id == id)
+                    .and_then(|job| job.source_path.clone());
+                crate::op_center::OpCenter::set_paths(
+                    cx,
+                    id,
+                    src,
+                    Some(dir.join(names[0].as_ref())),
+                );
             }
             let nothing_fit = purge.is_some()
                 && follow

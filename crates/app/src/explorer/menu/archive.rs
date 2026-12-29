@@ -295,6 +295,15 @@ impl Explorer {
         let (job, ops) = again.unwrap_or_else(|| {
             crate::op_center::OpCenter::begin(cx, "op.extract", Some((name.clone(), 1)))
         });
+        let initial_dest = folder
+            .as_ref()
+            .map_or_else(|| parent.clone(), |f| parent.join(f));
+        crate::op_center::OpCenter::set_paths(
+            cx,
+            job,
+            Some(archive_path.clone()),
+            Some(initial_dest),
+        );
         let admin = as_admin.then(|| Admin {
             env: self.job_env(false, cx),
             job,
@@ -337,7 +346,7 @@ impl Explorer {
     /// items (made unique). Runs in the background with cancellable progress in the banner, after
     /// this tab's extraction or compression running now, if any (#407). Items in an archive are
     /// unpacked first, and their zip goes into the folder the archive is in.
-    pub(super) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
+    pub(crate) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
         if let Some(parent) = self.targets_dir().map(folder_on_disk) {
             self.compress_into(targets, parent, cx);
         }
@@ -378,6 +387,12 @@ impl Explorer {
         let listed = self.model.as_ref().is_some_and(|m| m.path == parent);
         let taken = self.taken_names(&parent);
         let name = arke_core::path::unique_file_name(&stem, "zip", |n| taken.contains(n));
+        crate::op_center::OpCenter::set_paths(
+            cx,
+            job,
+            crate::op_center::source_for_paths(&sources),
+            Some(parent.join(&name)),
+        );
         let admin = as_admin.then(|| Admin {
             env: self.job_env(false, cx),
             job,
@@ -543,6 +558,11 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(job) = self.take_extract_job(id) {
+            let src = match &job.pack {
+                Pack::Compress(work) => crate::op_center::source_for_paths(&work.sources),
+                Pack::Extract(_) => None,
+            };
+            crate::op_center::OpCenter::set_paths(cx, job.job, src, Some(dest.clone()));
             // The count the job ends with, not the last progress tick the writer got to.
             if let Ok(s) = &result {
                 job.ops.done.store(s.files, Ordering::Relaxed);
@@ -651,6 +671,17 @@ impl Explorer {
         });
         let name = match job {
             Some(job) => {
+                if let Pack::Extract(work) = &job.pack {
+                    let dest = folder
+                        .as_ref()
+                        .map_or_else(|| work.parent.clone(), |f| work.parent.join(f));
+                    crate::op_center::OpCenter::set_paths(
+                        cx,
+                        job.job,
+                        Some(work.archive.clone()),
+                        Some(dest),
+                    );
+                }
                 // The count the job ends with, not the last progress tick the writer got to.
                 if let Ok(s) = &result {
                     job.ops.done.store(s.files, Ordering::Relaxed);

@@ -102,6 +102,7 @@ impl Explorer {
         let subject = first
             .file_name()
             .map(|name| (name.to_string_lossy().into_owned(), paths.len()));
+        let source_path = crate::op_center::source_for_paths(&paths);
         let progress = Arc::new(OpProgress::default());
         let (done, ended) = flume::bounded::<Result<OpOutcome, String>>(1);
         let shell = Arc::clone(&self.services.shell);
@@ -152,7 +153,11 @@ impl Explorer {
             if !ended.is_empty() || ended.is_disconnected() {
                 return;
             }
-            let job = cx.update(|cx| OpCenter::begin_with(cx, VERB, subject, progress));
+            let job = cx.update(|cx| {
+                let id = OpCenter::begin_with(cx, VERB, subject, progress);
+                OpCenter::set_paths(cx, id, source_path, None);
+                id
+            });
             let end = ended.recv_async().await;
             let end = end.unwrap_or(Ok(OpOutcome::Cancelled));
             cx.update(|cx| OpCenter::finish(cx, job, VERB, &end));

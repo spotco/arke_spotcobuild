@@ -1127,6 +1127,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
+        if ks.key == "escape" && !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.shift {
+            let view = self.active_view().clone();
+            let closed = view.update(cx, |e, cx| e.close_ops_context_menu(cx) || e.close_ops(cx));
+            if closed {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if !ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
             return;
         }
