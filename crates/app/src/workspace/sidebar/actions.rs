@@ -200,7 +200,7 @@ impl Workspace {
                 self.remove_recent_on_home(&path, cx);
             }
             // As the file list's menu writes it: in the style set in Settings › Context menu.
-            SidebarAction::CopyPath(path) => {
+            SidebarAction::CopyPath(path) | SidebarAction::CopyTabPath(path) => {
                 self.active_view().read(cx).copy_paths(&[(path, true)], cx);
             }
             SidebarAction::CopyItem(path) => {

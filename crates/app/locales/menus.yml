@@ -5107,6 +5107,24 @@ access.dup_tab:
   uk: И
   sk: D
   cs: D
+access.copy_tab_path:
+  en: "F"
+  zh-TW: "F"
+  zh-CN: "F"
+  de: "O"
+  es: "U"
+  pt-BR: "C"
+  ja: "F"
+  ru: "У"
+  fr: "H"
+  ko: "F"
+  th: "F"
+  vi: D
+  it: E
+  pl: C
+  uk: Ш
+  sk: C
+  cs: C
 access.close_tab:
   en: "C"
   zh-TW: "C"

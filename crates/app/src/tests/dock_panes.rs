@@ -1354,8 +1354,9 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     assert_dock_invariants(&ws, cx);
 }
 
-/// Pinned tabs in docked strips hide their close button and ignore middle-click; `close_tabs_after`
-/// scopes to the active leaf and `close_duplicate_tabs` protects every visible docked pane's active tab.
+/// Bulk close actions (`close_tabs_after`, `close_duplicate_tabs`) scope to the active leaf and
+/// protect pinned/visible tabs, while pinned docked tabs still render a clickable close button and
+/// close cleanly on middle-click.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) {
@@ -1424,9 +1425,14 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     settle(cx);
     assert!(
+        cx.debug_bounds(leak_selector(format!("dock-tab-pin-{tab_a}")))
+            .is_some(),
+        "pinned docked tab shows a pin indicator"
+    );
+    assert!(
         cx.debug_bounds(leak_selector(format!("dock-tab-close-{tab_a}")))
-            .is_none(),
-        "pinned docked tab must not show a close button"
+            .is_some(),
+        "pinned docked tab still keeps a visible close button"
     );
     let pinned_bounds = bounds_of(cx, format!("dock-tab-{tab_a}"));
     cx.simulate_mouse_down(
@@ -1440,8 +1446,11 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
         Modifiers::none(),
     );
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()), 2);
-    assert_dock_invariants(&ws, cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.dock().is_none()),
+        "middle-clicking the pinned tab in a 2-leaf dock closes it and collapses to single-pane"
+    );
+    assert_eq!(pane_folders(&ws, cx), [r"C:\b"]);
 }
 
 /// Promoting from a legacy split tab (`Tab::is_split()` in vertical-tabs mode) cleanly parts it
@@ -1916,4 +1925,385 @@ fn alt_left_right_switches_legacy_two_pane_split(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 1);
     assert_eq!(active_folder(&ws, cx), r"C:\right");
+}
+
+/// Top-most docked tab strips keep positive top margin matching single-pane horizontal tabs, and
+/// tab item height, top alignment, width, and paper top stay consistent across single-pane <->
+/// split/docked transitions.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext) {
+    let dirs = [r"C:\alpha", r"C:\beta", r"C:\gamma"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.compact_chrome = true;
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    // Measure single-pane tab and paper geometry before splitting.
+    let single_tab = bounds_of(cx, "tab-0".to_owned());
+    let single_paper = bounds_of(cx, "paper".to_owned());
+    assert!(
+        single_tab.top() > px(0.),
+        "single-pane horizontal tab has positive top margin: {single_tab:?}"
+    );
+
+    // Split horizontally via Alt+Shift+N into 2 docked panes.
+    cx.simulate_keystrokes("alt-shift-n");
+    wait_active(&ws, cx, r"C:\alpha");
+    let (left, right, left_tab_id, right_tab_id) = ws.read_with(cx, |ws, _| {
+        let dock = ws.dock().expect("entered dock mode");
+        let leaves = dock.leaves();
+        let l = leaves[0];
+        let r = leaves[1];
+        (
+            l,
+            r,
+            dock.leaf_tabs(l).unwrap()[0],
+            dock.leaf_tabs(r).unwrap()[0],
+        )
+    });
+
+    let strip_l = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    let strip_r = bounds_of(cx, format!("dock-tab-strip-{}", right.0));
+    let tab_l = bounds_of(cx, format!("dock-tab-{left_tab_id}"));
+    let tab_r = bounds_of(cx, format!("dock-tab-{right_tab_id}"));
+    let dock_paper = bounds_of(cx, "paper".to_owned());
+
+    // Top-most docked tab strips never collide with y = 0 and align with single-pane tabs.
+    assert!(
+        strip_l.top() > px(0.) && strip_r.top() > px(0.),
+        "top-most docked strips must have positive top margin: left={strip_l:?}, right={strip_r:?}"
+    );
+    assert!(
+        (strip_l.top() - single_tab.top()).abs() <= px(1.),
+        "top-most docked strip top ({:?}) matches single-pane tab top ({:?})",
+        strip_l.top(),
+        single_tab.top()
+    );
+    assert!(
+        (tab_l.top() - single_tab.top()).abs() <= px(1.)
+            && (tab_r.top() - single_tab.top()).abs() <= px(1.),
+        "docked tab tops ({:?}, {:?}) match single-pane tab top ({:?})",
+        tab_l.top(),
+        tab_r.top(),
+        single_tab.top()
+    );
+    assert!(
+        (tab_l.size.height - single_tab.size.height).abs() <= px(1.)
+            && (tab_r.size.height - single_tab.size.height).abs() <= px(1.),
+        "docked tab heights ({:?}, {:?}) match single-pane tab height ({:?})",
+        tab_l.size.height,
+        tab_r.size.height,
+        single_tab.size.height
+    );
+    assert!(
+        (strip_l.size.height - single_tab.size.height).abs() <= px(1.),
+        "docked strip height ({:?}) matches unified tab row height ({:?})",
+        strip_l.size.height,
+        single_tab.size.height
+    );
+    assert!(
+        (tab_l.size.width - single_tab.size.width).abs() <= px(1.),
+        "docked tab width ({:?}) matches single-pane tab width ({:?}) when room permits",
+        tab_l.size.width,
+        single_tab.size.width
+    );
+    assert!(
+        (dock_paper.top() - single_paper.top()).abs() <= px(1.),
+        "top-most docked paper top ({:?}) matches single-pane paper top ({:?})",
+        dock_paper.top(),
+        single_paper.top()
+    );
+
+    // Add a vertical split and confirm bottom strip shares the same unified height.
+    let bottom = ws.update_in(cx, |ws, window, cx| {
+        ws.split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\gamma")), window, cx)
+            .expect("split vertical")
+    });
+    wait_active(&ws, cx, r"C:\gamma");
+    let strip_b = bounds_of(cx, format!("dock-tab-strip-{}", bottom.0));
+    assert!(
+        (strip_b.size.height - strip_l.size.height).abs() <= px(1.),
+        "vertical split strip height ({:?}) matches top strip height ({:?})",
+        strip_b.size.height,
+        strip_l.size.height
+    );
+}
+
+fn assert_hover_tooltip(cx: &mut VisualTestContext, selector: String, expected: &str) {
+    let tab_b = bounds_of(cx, selector);
+    cx.simulate_mouse_move(
+        point(tab_b.left() + px(24.), tab_b.center().y),
+        None,
+        Modifiers::none(),
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(800));
+    settle(cx);
+    assert!(
+        cx.debug_bounds("tooltip-card").is_some(),
+        "tab hover must show tooltip card"
+    );
+    super::screen::connect(cx);
+    let found = super::screen::Screen::read(cx)
+        .with_role("Tooltip")
+        .any(|n| n.label() == expected);
+    assert!(found, "tooltip must display `{expected}`");
+}
+
+fn assert_copy_full_path(
+    cx: &mut VisualTestContext,
+    shell: &FakeShell,
+    selector: &str,
+    copy_label: &str,
+    expected: &str,
+) {
+    *shell.clipboard_text.lock() = None;
+    side_menus::right_click(cx, selector);
+    let labels = side_menus::labels(cx).expect("tab menu should open");
+    assert!(labels.contains(&copy_label.to_owned()), "{labels:?}");
+    side_menus::pick(cx, copy_label);
+    wait_shell("copy full path", || shell.clipboard_text.lock().is_some());
+    assert_eq!(shell.clipboard_text.lock().as_deref(), Some(expected));
+}
+
+fn assert_close_inside_tab(cx: &mut VisualTestContext, tab_sel: String, close_sel: String) {
+    let tab_b = bounds_of(cx, tab_sel);
+    let close_b = bounds_of(cx, close_sel);
+    assert!(
+        close_b.size.width > px(0.)
+            && close_b.size.height > px(0.)
+            && close_b.left() >= tab_b.left()
+            && close_b.right() <= tab_b.right() + px(1.),
+        "close button ({close_b:?}) must sit cleanly inside tab bounds ({tab_b:?})"
+    );
+}
+
+fn set_copy_path_style(cx: &mut VisualTestContext, style: crate::settings::CopyPathStyle) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.copy_path_style = style, cx);
+        });
+    });
+    settle(cx);
+}
+
+fn tab_index_for_path(ws: &Entity<Workspace>, cx: &VisualTestContext, path: &str) -> usize {
+    ws.read_with(cx, |ws, cx| {
+        ws.tab_views()
+            .enumerate()
+            .find(|(_, v)| v.read(cx).display_path() == Some(Path::new(path)))
+            .unwrap()
+            .0
+    })
+}
+
+/// Hovering single-pane and docked folder tabs shows the full filepath tooltip (or page title for
+/// Home), and right-clicking offers "Copy full path" for folder tabs (omitted on Home) which writes
+/// the full path to the clipboard.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn tab_tooltip_shows_full_path_and_copy_full_path_menu_action(cx: &mut TestAppContext) {
+    let deep = r"C:\Users\tester\Downloads\DeepFolder";
+    let other = r"C:\Projects\Arke";
+    let fs = folders(&[deep, other]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), deep);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    wait_active(&ws, cx, deep);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.copy_path_style = crate::settings::CopyPathStyle::Plain;
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    let copy_label = t!("sidebar.copy_full_path").into_owned();
+
+    // 1. Single-pane horizontal tab: hover shows full path tooltip, right-click copies full path.
+    assert_eq!(
+        ws.read_with(cx, |ws, cx| ws.tab_tip(0, cx)),
+        Some(deep.to_owned())
+    );
+    assert_hover_tooltip(cx, "tab-0".to_owned(), deep);
+    assert_copy_full_path(cx, &shell, "tab-0", &copy_label, deep);
+
+    set_copy_path_style(cx, crate::settings::CopyPathStyle::Quoted);
+    assert_copy_full_path(cx, &shell, "tab-0", &copy_label, &format!("\"{deep}\""));
+
+    // Non-folder page (Home): tooltip shows page title, right-click omits "Copy full path".
+    set_copy_path_style(cx, crate::settings::CopyPathStyle::Plain);
+    open_home(cx, true);
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, cx| ws.tab_tip(1, cx)),
+        Some(t!("home.title").into_owned())
+    );
+    side_menus::right_click(cx, "tab-1");
+    let home_labels = side_menus::labels(cx).expect("home tab menu opens");
+    assert!(
+        !home_labels.contains(&copy_label),
+        "Home tab must not offer Copy full path: {home_labels:?}"
+    );
+    cx.simulate_keystrokes("escape ctrl-w");
+    settle(cx);
+
+    // 2. Docked split mode: hover docked tab shows full path tooltip, right-click copies full path.
+    let (left, right) = ws.update_in(cx, |ws, window, cx| {
+        let l = ws.promote_to_dock(cx);
+        let r = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(other)), window, cx)
+            .expect("split right");
+        (l, r)
+    });
+    wait_active(&ws, cx, other);
+    let left_tab_id = ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(left).unwrap()[0]);
+    let right_tab_id = ws.read_with(cx, |ws, _| ws.dock().unwrap().leaf_tabs(right).unwrap()[0]);
+
+    let left_sel = format!("dock-tab-{left_tab_id}");
+    assert_hover_tooltip(cx, left_sel.clone(), deep);
+    assert_copy_full_path(cx, &shell, &left_sel, &copy_label, deep);
+
+    // Switch right docked leaf to Home -> menu omits "Copy full path".
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(right, window, cx);
+    });
+    settle(cx);
+    cx.dispatch_action(crate::workspace::GoHome);
+    settle(cx);
+    side_menus::right_click(cx, &format!("dock-tab-{right_tab_id}"));
+    let dock_home_labels = side_menus::labels(cx).expect("docked home tab menu opens");
+    assert!(
+        !dock_home_labels.contains(&copy_label),
+        "docked Home tab must not offer Copy full path: {dock_home_labels:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+}
+
+/// Regression: tabs never lose their clickable `×` close button — even when pinned, when inactive,
+/// or when holding a very long folder name inside a narrow docked pane — and dragging tabs in dock
+/// mode never shows the floating "Drop here to pin" zone.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_dock_pin_zone(
+    cx: &mut TestAppContext,
+) {
+    let long_dir = r"C:\VeryLongParentFolderName\ExtremelyLongSubfolderNameThatMustTruncateWithoutClippingClose";
+    let dirs = [r"C:\one", long_dir, r"C:\two", r"C:\three"];
+    let (ws, cx) = dock_window(cx, &dirs, 760., 600.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    // 1. Single-pane horizontal strip: pin tab 0 and verify its `×` button stays visible & closes it.
+    open_more_tabs(&ws, cx, &[long_dir]);
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    settle(cx);
+    assert_close_inside_tab(cx, "tab-0".to_owned(), "tab-close-0".to_owned());
+    let pinned_close_b = bounds_of(cx, "tab-close-0".to_owned());
+    cx.simulate_click(pinned_close_b.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 1);
+    assert_eq!(active_folder(&ws, cx), long_dir);
+
+    // 2. Docked split mode in a narrow window with 3 tabs in one narrow leaf (including a pinned
+    //    tab AND the very long folder name tab).
+    let (left, _right) = ws.update_in(cx, |ws, window, cx| {
+        let l = ws.promote_to_dock(cx);
+        let r = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\two")), window, cx)
+            .expect("split right");
+        ws.open_folder_in_dock_leaf(l, p(r"C:\one"), window, cx);
+        ws.open_folder_in_dock_leaf(l, p(r"C:\three"), window, cx);
+        (l, r)
+    });
+    wait_active(&ws, cx, r"C:\three");
+
+    let left_tabs = ws.read_with(cx, |ws, _| {
+        ws.dock().unwrap().leaf_tabs(left).unwrap().to_vec()
+    });
+    let [long_tab_id, other_tab_id, third_tab_id] = [left_tabs[0], left_tabs[1], left_tabs[2]];
+    let long_index = tab_index_for_path(&ws, cx, long_dir);
+    ws.update(cx, |ws, cx| ws.toggle_pin(long_index, cx));
+    settle(cx);
+
+    // Dragging an unpinned tab in dock mode must NOT show the floating "Drop here to pin" zone.
+    begin_drag(cx, format!("dock-tab-{other_tab_id}"));
+    assert!(
+        cx.debug_bounds("tab-pin-drop").is_none(),
+        "dock mode must never show the floating pin drop zone during tab drags"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.simulate_mouse_up(
+        point(px(400.), px(300.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(cx);
+
+    // Every tab in the narrow docked leaf keeps its `×` strictly inside its visible bounds.
+    for tab_id in [long_tab_id, other_tab_id, third_tab_id] {
+        assert_close_inside_tab(
+            cx,
+            format!("dock-tab-{tab_id}"),
+            format!("dock-tab-close-{tab_id}"),
+        );
+    }
+
+    // Clicking `×` on the pinned long-name docked tab closes it cleanly.
+    let close_long = bounds_of(cx, format!("dock-tab-close-{long_tab_id}"));
+    cx.simulate_click(close_long.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![other_tab_id, third_tab_id]
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // Pin `other_tab_id` too and verify middle-clicking closes it cleanly.
+    let other_index = tab_index_for_path(&ws, cx, r"C:\one");
+    ws.update(cx, |ws, cx| ws.toggle_pin(other_index, cx));
+    settle(cx);
+    let other_b = bounds_of(cx, format!("dock-tab-{other_tab_id}"));
+    cx.simulate_mouse_down(other_b.center(), MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(other_b.center(), MouseButton::Middle, Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .to_vec()),
+        vec![third_tab_id]
+    );
+    assert_dock_invariants(&ws, cx);
 }

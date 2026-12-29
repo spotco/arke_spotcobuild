@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Pixels, Point, ScrollHandle, Window, canvas, div, point,
+    AnyElement, App, ClickEvent, Context, Pixels, ScrollHandle, Window, canvas, div, point,
     prelude::*, px, svg,
 };
 use rust_i18n::t;
@@ -116,12 +116,6 @@ pub(super) fn measure_width(cell: &Rc<std::cell::Cell<Pixels>>) -> AnyElement {
     .into_any_element()
 }
 
-/// The room the close button takes at the end of a tab when it shows: the button and the gap
-/// before it.
-pub(super) fn close_room() -> Pixels {
-    theme::s_20() + theme::s_4()
-}
-
 /// One of the strips drawn: with two sides (`sides.rs`) each has its own over it, else the one
 /// there is has every tab.
 #[derive(Clone, Debug)]
@@ -167,9 +161,6 @@ pub(super) struct Strip {
     /// The tab last scrolled into view there (the active one, once each time it changes), and
     /// the strip's width then.
     pub(super) revealed: std::cell::Cell<Option<(usize, Pixels)>>,
-    /// The tab on top the pointer rests on (its place), as the strip was last laid out: its
-    /// close button shows and takes its room from the title.
-    pub(super) hovered: Rc<std::cell::Cell<Option<usize>>>,
     /// After a tab was closed with the mouse, the width the unpinned tabs keep until the pointer
     /// leaves the strip (#488), as in Chrome: the next tab's close button comes under the
     /// pointer, so several can be closed in a row.
@@ -225,29 +216,6 @@ fn step_to(
             .map_or(px(0.), |(left, _)| view.0 - *left)
     };
     target.clamp(-max, px(0.))
-}
-
-/// The tab under `mouse` in the strip, if any: only where the strip shows it, not where it is
-/// scrolled out of view.
-fn tab_at(scroll: &ScrollHandle, mouse: Point<Pixels>) -> Option<usize> {
-    if !scroll.bounds().contains(&mouse) {
-        return None;
-    }
-    let at = point(mouse.x - scroll.offset().x, mouse.y);
-    (0..scroll.children_count()).find(|&ix| {
-        scroll
-            .bounds_for_item(ix)
-            .is_some_and(|bounds| bounds.contains(&at))
-    })
-}
-
-/// The tab the pointer rests on, as hover styles count it: not while something is dragged or
-/// after a key press.
-fn hovered_tab(scroll: &ScrollHandle, window: &Window, cx: &App) -> Option<usize> {
-    if cx.has_active_drag() || window.last_input_was_keyboard() {
-        return None;
-    }
-    tab_at(scroll, window.mouse_position())
 }
 
 impl Workspace {
@@ -361,20 +329,14 @@ impl Workspace {
     }
 
     /// Draws the strip once more when this frame's layout changed what it was drawn from: the
-    /// tabs started or stopped overflowing, reached an end (the active tab was scrolled into
-    /// view), or another tab is under the pointer. `drawn` is what this frame's buttons were
-    /// drawn from. It settles at once: neither depends on what it changes (a hovered tab's title
-    /// gives way inside the tab, which keeps its width).
+    /// tabs started or stopped overflowing or reached an end (the active tab was scrolled into
+    /// view). `drawn` is what this frame's buttons were drawn from.
     pub(super) fn strip_watch(&self, side: usize, drawn: StripEdges) -> AnyElement {
         let strip = &self.strips[side];
         let scroll = strip.scroll.clone();
-        let hovered = Rc::clone(&strip.hovered);
-        let drawn_hover = hovered.get();
         canvas(
-            move |_, window, cx| {
-                let hover = hovered_tab(&scroll, window, cx);
-                if StripEdges::of(&scroll) != drawn || hover != drawn_hover {
-                    hovered.set(hover);
+            move |_, window, _| {
+                if StripEdges::of(&scroll) != drawn {
                     crate::redraw::after_this_frame(window);
                 }
             },
@@ -434,9 +396,13 @@ impl Workspace {
                 .shape_line(title, theme::fs_13(), &[run], None)
                 .width
         };
-        // As `render_tab` lays a tab out: the padding, the icon, the title between gaps, the pin.
-        let chrome =
-            theme::s_8() * 3. + theme::icon() + theme::s_20() + theme::s_6() + theme::s_2();
+        // As `render_tab` lays a tab out: padding, icon, gap, title, gap, pin button, gap, close button.
+        let chrome = theme::s_8() * 2.
+            + theme::icon()
+            + theme::s_4() * 2.
+            + theme::s_20() * 2.
+            + theme::s_6()
+            + theme::s_2();
         (text + chrome).clamp(theme::scaled_px(TITLE_TAB_MIN_W), widest)
     }
 
@@ -466,13 +432,6 @@ impl Workspace {
         if self.release_tab_widths() {
             cx.notify();
         }
-    }
-
-    /// Whether tab `ix` on top shows its close button: it is the tab shown, or the pointer rests
-    /// on it.
-    pub(super) fn strip_close_shown(&self, ix: usize) -> bool {
-        let (strip, at) = self.strip_of(ix);
-        self.shown_on_strip(ix) || strip.hovered.get() == Some(at)
     }
 
     /// A click on the strip's top edge (maximized, tabs in the title bar): the tab under the

@@ -393,33 +393,33 @@ mod access_tests {
         ),
         (
             "side_tab",
-            "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_add close_tab close_others close_right close_dups \
          close_all reopen_tab unsplit close_side save_ws",
         ),
         (
             "side_tab_rm",
-            "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_remove close_tab close_others close_right \
          close_dups close_all reopen_tab unsplit close_side save_ws",
         ),
         // With the window in two sides, and with one folder shown.
         (
             "side_tab_sides",
-            "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_add close_tab close_others close_right close_dups \
          close_all reopen_tab tab_side tab_copy_side unsplit save_ws",
         ),
         (
             "side_tab_sides_rm",
-            "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_remove close_tab close_others close_right \
          close_dups close_all reopen_tab tab_side tab_copy_side unsplit save_ws",
         ),
         (
             "side_tab_beside",
-            "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_add close_tab close_others close_right close_dups \
          close_all reopen_tab tab_beside tab_copy_side save_ws",
         ),
         (
             "side_tab_beside_rm",
-            "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
+            "pin_tab rename_tab dup_tab copy_tab_path fav_remove close_tab close_others close_right \
          close_dups close_all reopen_tab tab_beside tab_copy_side save_ws",
         ),
         (
@@ -467,7 +467,7 @@ mod access_tests {
          disconnect=sidebar.disconnect_drive eject=sidebar.eject format=menu.format_drive \
          cleanup=menu.disk_cleanup search_net=sidebar.search_network \
          forget=sidebar.forget_share secure=sidebar.require_secure pin_tab=sidebar.pin_tab \
-         dup_tab=sidebar.duplicate_tab close_tab=sidebar.close_tab \
+         dup_tab=sidebar.duplicate_tab copy_tab_path=sidebar.copy_full_path close_tab=sidebar.close_tab \
          close_others=sidebar.close_other_tabs close_all=sidebar.close_all_tabs \
          close_right=sidebar.close_tabs_right close_dups=sidebar.close_duplicate_tabs \
          rename_tab=menu.rename \

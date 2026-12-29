@@ -165,8 +165,7 @@ fn many_tabs_keep_readable_titles(cx: &mut TestAppContext) {
         ws.update(cx, |ws, _| ws.strip_max_offset_for_test()) > px(0.),
         "twelve tabs overflow the strip"
     );
-    let inactive_room = title_start(cx, 12);
-    let active_room = title_start(cx, 10);
+    let room = title_start(cx, 10);
     for ix in 0..12 {
         let tab = bounds(cx, tab_part("tab", ix));
         assert!(
@@ -174,7 +173,6 @@ fn many_tabs_keep_readable_titles(cx: &mut TestAppContext) {
             "tab {ix} stops at the minimum width: {tab:?}"
         );
         let title = bounds(cx, tab_part("tab-title", ix)).size.width;
-        let room = if ix == 0 { active_room } else { inactive_room };
         assert!(
             title >= room,
             "tab {ix}'s title has {title:?}, wanted at least {room:?}"
@@ -182,43 +180,33 @@ fn many_tabs_keep_readable_titles(cx: &mut TestAppContext) {
     }
 }
 
-/// An inactive tab's close button is hidden and leaves the title its room; it takes it only
-/// while the pointer rests on the tab (#533).
+/// Every horizontal strip tab (active and inactive alike) keeps a visible, clickable close button
+/// inside its bounds without shifting title widths on hover.
 #[gpui::test]
-fn an_inactive_tab_keeps_the_close_buttons_room(cx: &mut TestAppContext) {
+fn horizontal_tabs_always_keep_visible_close_buttons(cx: &mut TestAppContext) {
     let (_ws, cx) = strip_with_tabs(cx, 3, 3, 1200.);
     let active = bounds(cx, "tab-title-0").size.width;
     let inactive = bounds(cx, "tab-title-1").size.width;
-    let tab_active = bounds(cx, "tab-0").size.width;
-    let tab_inactive = bounds(cx, "tab-1").size.width;
+    let tab_active = bounds(cx, "tab-0");
+    let tab_inactive = bounds(cx, "tab-1");
     assert!(
-        (tab_active - tab_inactive).abs() < px(0.5),
+        (tab_active.size.width - tab_inactive.size.width).abs() < px(0.5),
         "the tabs are as wide: {tab_active:?} and {tab_inactive:?}"
     );
     assert!(
-        inactive >= active + theme::s_20(),
-        "the inactive title ({inactive:?}) has the close button's room the active one ({active:?}) gives up"
+        (active - inactive).abs() < px(0.5),
+        "active ({active:?}) and inactive ({inactive:?}) tabs share consistent title room"
     );
-
-    // The pointer on the inactive tab: its close button shows and the title gives way.
-    let tab = bounds(cx, "tab-1");
-    let at = Point::new(tab.left() + px(20.), tab.center().y);
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    settle(cx);
-    let hovered = bounds(cx, "tab-title-1").size.width;
-    assert!(
-        (hovered - active).abs() < px(0.5),
-        "under the pointer the title is as wide as the active one's: {hovered:?}, {active:?}"
-    );
-
-    // And back once the pointer leaves the strip.
-    cx.simulate_mouse_move(Point::new(px(600.), px(500.)), None, Modifiers::none());
-    settle(cx);
-    let left = bounds(cx, "tab-title-1").size.width;
-    assert!(
-        (left - inactive).abs() < px(0.5),
-        "the room comes back: {left:?}, {inactive:?}"
-    );
+    for ix in 0..3 {
+        let tab_b = bounds(cx, tab_part("tab", ix));
+        let close_b = bounds(cx, tab_part("tab-close", ix));
+        assert!(
+            close_b.size.width > px(0.)
+                && close_b.left() >= tab_b.left()
+                && close_b.right() <= tab_b.right() + px(1.),
+            "tab {ix}'s close button ({close_b:?}) sits cleanly inside tab bounds ({tab_b:?})"
+        );
+    }
 }
 
 /// Whether the strip can scroll back and forward, as its buttons show it.

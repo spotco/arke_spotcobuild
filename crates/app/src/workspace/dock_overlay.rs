@@ -716,6 +716,9 @@ impl Workspace {
 
     /// Whether `pos` lies inside the floating horizontal pin-drop zone above the pane area.
     fn in_floating_pin_zone(&self, pos: Point<Pixels>, cx: &App) -> bool {
+        if self.dock.is_some() {
+            return false;
+        }
         let Some(from) = self.tab_drag.tab else {
             return false;
         };

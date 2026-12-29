@@ -31,7 +31,7 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use super::sides::Spot;
-use super::{DraggedTab, Tab, Workspace, sidebar};
+use super::{DraggedTab, Tab, TooltipBelowExt as _, Workspace, sidebar};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
@@ -1932,6 +1932,13 @@ impl Workspace {
         (!indices.is_empty()).then_some(indices)
     }
 
+    /// Vertical breathing room above the top-most docked strip and below each docked strip,
+    /// matching the single-pane horizontal strip's vertical centering (`(h_bar() - h_row()) / 2`,
+    /// 8 px at 100%) so splitting or un-splitting causes zero vertical shift.
+    fn dock_strip_margin() -> Pixels {
+        ((theme::h_bar() - theme::h_row()) / 2.).max(theme::s_4())
+    }
+
     /// Renders the entire recursive dock layout tree with per-pane tab strips and splitters.
     pub(super) fn render_dock_area(
         &self,
@@ -1951,6 +1958,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .w_full()
+            .pt(Self::dock_strip_margin())
             .child(record_dock_bounds(&self.dock_bounds, |cache, bounds| {
                 cache.area = Some(bounds);
             }))
@@ -2215,10 +2223,12 @@ impl Workspace {
             Icon::Plus,
             t!("sidebar.new_tab").into_owned(),
         )
-        .size(IconButtonSize::Small)
-        .icon_color(theme::text_subtle())
+        .size(IconButtonSize::Large)
+        .icon_color(theme::text_muted())
         .into_div()
+        .flex_none()
         .debug_selector(move || format!("dock-leaf-new-tab-{}", leaf_id.0))
+        .tooltip_below(t!("sidebar.new_tab").into_owned())
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.new_tab_in_leaf(leaf_id, window, cx);
         }));
@@ -2242,22 +2252,12 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(theme::s_4())
-            .h(theme::h_ctl_md())
+            .h(theme::h_row())
             .mr(theme::paper_gap())
-            .mb(theme::s_4())
-            .px(theme::s_4())
+            .mb(Self::dock_strip_margin())
+            .pl(theme::s_8())
+            .pr(theme::s_4())
             .rounded(theme::r_8())
-            .bg(if is_active_leaf {
-                theme::wash()
-            } else {
-                theme::clear()
-            })
-            .border_1()
-            .border_color(if is_active_leaf {
-                theme::line()
-            } else {
-                theme::clear()
-            })
             .child(record_dock_bounds(
                 &self.dock_bounds,
                 move |cache, bounds| {
@@ -2270,10 +2270,7 @@ impl Workspace {
                     this.activate_dock_leaf(leaf_id, window, cx);
                 }),
             )
-            .drag_over::<DraggedTab>(|s, _, _, _| {
-                s.border_color(theme::signal_line())
-                    .bg(theme::signal_wash())
-            })
+            .drag_over::<DraggedTab>(|s, _, _, _| s.bg(theme::signal_wash()))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
                 this.tab_drag.clear_dock();
                 let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
@@ -2411,6 +2408,32 @@ impl Workspace {
         (title, page_icon, root)
     }
 
+    fn dock_tab_pin_el(id: u64, cx: &mut Context<Self>) -> AnyElement {
+        IconButton::new(
+            ("dock-tab-pin", id as usize),
+            Icon::Pin,
+            t!("sidebar.unpin_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .tooltip(crate::workspace::tooltip(
+            t!("sidebar.unpin_tab").to_string(),
+        ))
+        .into_div()
+        .flex_none()
+        .debug_selector(move || format!("dock-tab-pin-{id}"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            if let Some(ix) = this.tabs.iter().position(|t| t.id == id) {
+                this.toggle_pin(ix, cx);
+            }
+        }))
+        .into_any_element()
+    }
+
     fn dock_tab_close_el(id: u64, cx: &mut Context<Self>) -> AnyElement {
         IconButton::new(
             ("dock-tab-close", id as usize),
@@ -2419,7 +2442,11 @@ impl Workspace {
         )
         .size(IconButtonSize::Small)
         .icon_color(theme::text_subtle())
+        .tooltip(crate::workspace::tooltip(
+            t!("sidebar.close_tab").to_string(),
+        ))
         .into_div()
+        .flex_none()
         .debug_selector(move || format!("dock-tab-close-{id}"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
@@ -2429,6 +2456,61 @@ impl Workspace {
             this.close_tab_by_id(id, window, cx);
         }))
         .into_any_element()
+    }
+
+    fn attach_dock_tab_interactions(
+        el: gpui::Stateful<gpui::Div>,
+        leaf_id: DockLeafId,
+        index: usize,
+        id: u64,
+        dragged: DraggedTab,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let ws = cx.entity().downgrade();
+        el.on_drag_move(
+            cx.listener(move |this, e: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                this.on_dock_tab_drag_move(leaf_id, id, e, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.activate_dock_tab(leaf_id, id, window, cx);
+            }),
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.activate_dock_tab(leaf_id, id, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.close_tab_by_id(id, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if let Some(ix) = this.tabs.iter().position(|t| t.id == id) {
+                    let items = this.tab_menu(ix, cx);
+                    this.open_sidebar_menu(e.position, items, cx);
+                }
+            }),
+        )
+        .on_drag(dragged, move |dragged, grab, _, cx| {
+            let _ = ws.update(cx, |ws, cx| {
+                ws.note_tabs_origin();
+                ws.tab_drag.tab = Some(index);
+                if let Some(tab) = ws.tabs.get(index) {
+                    ws.tab_drag.tabs.lift(tab.id, grab);
+                }
+                cx.notify();
+            });
+            cx.new(|_| dragged.clone())
+        })
     }
 
     fn render_dock_tab_item(
@@ -2442,43 +2524,54 @@ impl Workspace {
     ) -> AnyElement {
         let pinned = self.tabs[index].pinned;
         let (title, page_icon, root) = self.dock_tab_meta(index, cx);
+        let tip = self.tab_hover_text(index, cx);
         let icon = sidebar::page_or_root(page_icon, root.as_ref());
-        let close = (!pinned).then(|| Self::dock_tab_close_el(id, cx));
-        let ws = cx.entity().downgrade();
-        div()
+        let pin = pinned.then(|| Self::dock_tab_pin_el(id, cx));
+        let close = Self::dock_tab_close_el(id, cx);
+        let dragged = DraggedTab {
+            ix: index,
+            title: title.clone(),
+            page: page_icon,
+            root,
+        };
+        let tab = div()
             .id(("dock-tab", id as usize))
             .debug_selector(move || format!("dock-tab-{id}"))
             .a11y(gpui::Role::Tab, title.clone())
             .aria_selected(is_leaf_active)
+            .when_some(
+                tip.clone(),
+                gpui::StatefulInteractiveElement::aria_description,
+            )
+            .when_some(tip, |d, tip| d.tooltip(crate::workspace::tooltip(tip)))
             .relative()
             .flex()
             .items_center()
             .gap(theme::s_4())
-            .h(theme::h_ctl_xs())
-            .px(theme::s_6())
-            .max_w(theme::scaled_px(180.))
+            .h(theme::h_row())
+            .pl(theme::s_8())
+            .pr(theme::s_6())
+            .w(theme::scaled_px(200.))
             .min_w_0()
             .flex_shrink(1.)
-            .rounded(theme::r_4())
+            .rounded(theme::r_8())
             .cursor_pointer()
-            .text_size(theme::fs_12())
+            .text_size(if pinned {
+                theme::fs_13()
+            } else {
+                theme::fs_14()
+            })
             .child(record_dock_bounds(
                 &self.dock_bounds,
                 move |cache, bounds| {
                     cache.strip_tabs.insert(id, bounds);
                 },
             ))
-            .on_drag_move(
-                cx.listener(move |this, e: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
-                    this.on_dock_tab_drag_move(leaf_id, id, e, cx);
-                }),
-            )
             .when(is_leaf_active && is_active_leaf, |d| {
-                d.bg(theme::paper())
+                d.bg(theme::here_fill())
                     .border_1()
-                    .border_color(theme::signal_line())
+                    .border_color(theme::here_line())
                     .text_color(theme::text())
-                    .font_weight(theme::FW_STRONG)
             })
             .when(is_leaf_active && !is_active_leaf, |d| {
                 d.bg(theme::wash_strong()).text_color(theme::text())
@@ -2486,59 +2579,20 @@ impl Workspace {
             .when(!is_leaf_active, |d| {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.activate_dock_tab(leaf_id, id, window, cx);
-                }),
+            });
+        Self::attach_dock_tab_interactions(tab, leaf_id, index, id, dragged, cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .child(div().flex_none().child(icon))
+                    .child(div().flex_1().min_w_0().truncate().child(title)),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.activate_dock_tab(leaf_id, id, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    if !this.tabs.iter().any(|t| t.id == id && t.pinned) {
-                        this.close_tab_by_id(id, window, cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(ix) = this.tabs.iter().position(|t| t.id == id) {
-                        let items = this.tab_menu(ix, cx);
-                        this.open_sidebar_menu(e.position, items, cx);
-                    }
-                }),
-            )
-            .on_drag(
-                DraggedTab {
-                    ix: index,
-                    title: title.clone(),
-                    page: page_icon,
-                    root,
-                },
-                move |dragged, grab, _, cx| {
-                    let _ = ws.update(cx, |ws, cx| {
-                        ws.note_tabs_origin();
-                        ws.tab_drag.tab = Some(dragged.ix);
-                        if let Some(tab) = ws.tabs.get(dragged.ix) {
-                            ws.tab_drag.tabs.lift(tab.id, grab);
-                        }
-                        cx.notify();
-                    });
-                    cx.new(|_| dragged.clone())
-                },
-            )
-            .child(icon)
-            .child(div().flex_1().min_w_0().truncate().child(title))
-            .children(close)
+            .children(pin)
+            .child(close)
             .into_any_element()
     }
 }

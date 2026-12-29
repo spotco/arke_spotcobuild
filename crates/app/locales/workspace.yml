@@ -1018,6 +1018,24 @@ sidebar.duplicate_tab:
   uk: Дублювати вкладку
   sk: Duplikovať kartu
   cs: Duplikovat kartu
+sidebar.copy_full_path:
+  en: Copy full path
+  zh-TW: 複製完整路徑
+  zh-CN: 复制完整路径
+  de: Vollständigen Pfad kopieren
+  es: Copiar ruta completa
+  pt-BR: Copiar caminho completo
+  ja: フルパスをコピー
+  ru: "Копировать полный путь"
+  fr: "Copier le chemin complet"
+  ko: "전체 경로 복사"
+  th: "คัดลอกพาธแบบเต็ม"
+  vi: Sao chép đường dẫn đầy đủ
+  it: Copia percorso completo
+  pl: Kopiuj pełną ścieżkę
+  uk: Копіювати повний шлях
+  sk: Kopírovať celú cestu
+  cs: Kopírovat celou cestu
 sidebar.close_other_tabs:
   en: Close other tabs
   zh-TW: 關閉其他分頁

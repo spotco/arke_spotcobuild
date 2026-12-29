@@ -124,6 +124,8 @@ pub(super) enum SidebarAction {
     },
     CloseTab(usize),
     DuplicateTab(usize),
+    /// Copies the tab's folder path to the clipboard from its context menu.
+    CopyTabPath(PathBuf),
     CloseOtherTabs(usize),
     CloseAllTabs,
     /// Closes the unpinned tabs after this one (to its right, or below it in the vertical list).
@@ -477,6 +479,8 @@ pub(super) struct TabsSnapshot {
     pub(super) beside: Option<usize>,
     /// The tab being dragged (`TabDrag::tab`).
     pub(super) dragged: Option<usize>,
+    /// The window is currently in recursive docked multi-pane mode (`Workspace::dock`).
+    pub(super) docked: bool,
     /// The tabs' slides (`TabDrag::tabs`).
     pub(super) reorder: Rc<crate::reorder::Reorder<u64>>,
     /// Where the tabs are drawn (`Workspace::tab_layout`).
@@ -489,6 +493,7 @@ impl PartialEq for TabsSnapshot {
             && self.active == other.active
             && self.beside == other.beside
             && self.dragged == other.dragged
+            && self.docked == other.docked
             && Rc::ptr_eq(&self.reorder, &other.reorder)
             && Rc::ptr_eq(&self.layout, &other.layout)
     }
@@ -1159,6 +1164,32 @@ impl Workspace {
         Self::tip_of(tab, &self.pane_pages(tab), cx)
     }
 
+    /// Tooltip text shown when hovering tab `ix`: full folder path (or page title for special
+    /// pages), prefixed with the tab's custom title when pinned and renamed.
+    pub(super) fn tab_hover_text(&self, ix: usize, cx: &App) -> Option<String> {
+        let tab = self.tabs.get(ix)?;
+        let pages = self.pane_pages(tab);
+        let tip = Self::tip_of(tab, &pages, cx);
+        if !tab.pinned {
+            return tip;
+        }
+        let title = Self::own_name(tab)
+            .filter(|_| pages.first().is_some_and(Option::is_none))
+            .map_or_else(
+                || {
+                    pages
+                        .first()
+                        .and_then(|p| p.as_ref().map(|(t, _)| t.clone()))
+                        .unwrap_or_else(|| tab.view().read(cx).tab_title().to_string())
+                },
+                str::to_owned,
+            );
+        Some(match tip {
+            Some(tip) if tip != title => format!("{title}\n{tip}"),
+            _ => title,
+        })
+    }
+
     /// The page over each of `tab`'s panes, as [`Self::page_title`] gives it. A tab's row asks
     /// for them once, for its titles, its tooltip and its icon.
     fn pane_pages(&self, tab: &Tab) -> Vec<Option<(String, Icon)>> {
@@ -1271,6 +1302,7 @@ impl Workspace {
             active: self.active,
             beside: self.beside_tab().filter(|_| self.two_strips()),
             dragged: self.tab_drag.tab,
+            docked: self.dock.is_some(),
             reorder: Rc::clone(&self.tab_drag.tabs),
             layout: Rc::clone(&self.tab_layout),
         };

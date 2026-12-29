@@ -162,6 +162,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseSide(_)
         | A::DeleteGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
+        A::CopyTabPath(_) => Icon::CopyPath,
         A::NewTab | A::SaveWorkspace | A::NewGroup(_) => Icon::Plus,
         A::WorkspaceWindow(_) => Icon::External,
         A::UpdateWorkspace(_) => Icon::Refresh,
@@ -277,6 +278,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::RevealFile(_) => "file_location",
         A::TogglePinTab(_) => "pin_tab",
         A::DuplicateTab(_) => "dup_tab",
+        A::CopyTabPath(_) => "copy_tab_path",
         A::CloseTab(_) => "close_tab",
         A::CloseOtherTabs(_) => "close_others",
         A::CloseAllTabs => "close_all",
@@ -419,7 +421,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::CopyPath(_)
         | A::Properties(..)
         | A::MoreOptions(_) => 3,
-        A::TogglePinTab(_) | A::RenameTab(_) | A::DuplicateTab(_) => 4,
+        A::TogglePinTab(_) | A::RenameTab(_) | A::DuplicateTab(_) | A::CopyTabPath(_) => 4,
         A::CloseTab(_)
         | A::CloseOtherTabs(_)
         | A::CloseTabsAfter(_)
@@ -1936,29 +1938,30 @@ impl Workspace {
     ) -> Vec<(SharedString, SidebarAction)> {
         let pinned = self.tabs.get(ix).is_some_and(|t| t.pinned);
         let split = self.tabs.get(ix).is_some_and(Tab::is_split);
-        // The tab's folder can go in the sidebar's favorites (the same as a folder's own menu:
-        // the tiles, then the list below once they are full).
-        let folder = self
+        // The tab's folder path when showing a folder (not a special page like Home/Settings).
+        let tab_folder = self
             .tabs
             .get(ix)
             .map(Tab::view)
             .filter(|view| self.page_title(view.entity_id()).is_none())
-            .and_then(|view| view.read(cx).display_path().map(Path::to_path_buf))
-            .map(|path| {
-                let places = &self.active_view().read(cx).places;
-                let favorite = SettingsStore::try_global(cx)
-                    .is_some_and(|s| s.read(cx).settings.is_pinned(&path, places));
-                (
-                    if favorite {
-                        t!("sidebar.remove_favorite")
-                    } else {
-                        t!("sidebar.add_favorite")
-                    }
-                    .to_string()
-                    .into(),
-                    SidebarAction::TogglePin(path),
-                )
-            });
+            .and_then(|view| view.read(cx).display_path().map(Path::to_path_buf));
+        // The tab's folder can go in the sidebar's favorites (the same as a folder's own menu:
+        // the tiles, then the list below once they are full).
+        let folder = tab_folder.clone().map(|path| {
+            let places = &self.active_view().read(cx).places;
+            let favorite = SettingsStore::try_global(cx)
+                .is_some_and(|s| s.read(cx).settings.is_pinned(&path, places));
+            (
+                if favorite {
+                    t!("sidebar.remove_favorite")
+                } else {
+                    t!("sidebar.add_favorite")
+                }
+                .to_string()
+                .into(),
+                SidebarAction::TogglePin(path),
+            )
+        });
         let mut items = vec![(
             if pinned {
                 t!("sidebar.unpin_tab")
@@ -1983,6 +1986,12 @@ impl Workspace {
             t!("sidebar.duplicate_tab").to_string().into(),
             SidebarAction::DuplicateTab(ix),
         ));
+        if let Some(path) = tab_folder {
+            items.push(row(
+                t!("sidebar.copy_full_path"),
+                SidebarAction::CopyTabPath(path),
+            ));
+        }
         items.extend(folder);
         // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
         items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));

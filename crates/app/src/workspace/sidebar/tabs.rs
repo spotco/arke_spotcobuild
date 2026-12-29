@@ -145,7 +145,7 @@ impl Sidebar {
                         .border_color(theme::line_strong()),
                 )
             })
-            .child(self.render_tab(shown, false, cx));
+            .child(self.render_tab(shown, cx));
         let card = if turn > 0 && crate::motion::enabled() {
             let dy = if from_below { 10. } else { -10. };
             gpui::AnimationExt::with_animation(
@@ -489,7 +489,7 @@ impl Sidebar {
             .collect()
     }
 
-    fn tab_pin_button(&self, ix: usize) -> IconButton {
+    fn tab_pin_button(&self, ix: usize) -> Stateful<Div> {
         IconButton::new(
             ("tab-pin", ix),
             Icon::Pin,
@@ -504,9 +504,12 @@ impl Sidebar {
             cx.stop_propagation();
             this.toggle_pin(ix, cx);
         }))
+        .into_div()
+        .flex_none()
+        .debug_selector(move || format!("tab-pin-{ix}"))
     }
 
-    fn tab_close_button(&self, ix: usize) -> IconButton {
+    fn tab_close_button(&self, ix: usize) -> Stateful<Div> {
         IconButton::new(("tab-close", ix), Icon::Close, t!("sidebar.close_tab").into_owned())
             .size(IconButtonSize::Small)
             .icon_color(theme::text_subtle())
@@ -521,6 +524,9 @@ impl Sidebar {
                 this.tab_drag.clicked = None;
                 this.close_tab_with_mouse(ix, window, cx);
             }))
+            .into_div()
+            .flex_none()
+            .debug_selector(move || format!("tab-close-{ix}"))
     }
 
     /// What a press on tab `ix` does, wherever on it: go to it, close it (middle button) or open
@@ -532,10 +538,7 @@ impl Sidebar {
         .on_mouse_down(
             MouseButton::Middle,
             self.on_window(move |this, _: &MouseDownEvent, window, cx| {
-                // Pinned tabs don't close by accident; unpin first.
-                if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
-                    this.close_tab_with_mouse(ix, window, cx);
-                }
+                this.close_tab_with_mouse(ix, window, cx);
             }),
         )
         .on_mouse_down(
@@ -576,18 +579,14 @@ impl Sidebar {
     }
 
     /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
-    /// wider, joined to the paper at the bottom). `strip_close` says the strip shows its close
-    /// button (it is the active tab, or under the pointer).
+    /// wider, matching docked per-pane tab sizing). Every tab on the horizontal strip always renders
+    /// a visible, clickable close button (even when pinned or inactive) so tabs can never become
+    /// unclosable.
     #[expect(
         clippy::too_many_lines,
         reason = "one tab's look, drag and menu together"
     )]
-    pub(in crate::workspace) fn render_tab(
-        &self,
-        ix: usize,
-        strip_close: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(in crate::workspace) fn render_tab(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let tabs = &self.props.tabs;
         let Some(tab) = tabs.rows.get(ix) else {
             return div().into_any_element();
@@ -598,21 +597,16 @@ impl Sidebar {
         let group = SharedString::from(format!("tab-{ix}"));
         let close_button = self.tab_close_button(ix);
         let horizontal = Workspace::horizontal_tabs(cx);
-        // Tabs on top: the close button sits over the end of the tab and takes its room from the
-        // title only where it shows (the active tab, the one under the pointer), so the other
-        // titles keep it (#533). The title doesn't move, its end is cut sooner.
-        let floating_close = horizontal && !tab.pinned;
-        let close_shown = floating_close && strip_close;
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
-        // tabs fill its bar and keep their height.
+        // tabs keep `h_row()` uniformly (matching docked per-pane tabs).
         let row_h = if horizontal {
             theme::h_row()
         } else {
             theme::h_row_side()
         };
-        // Pinned tabs are a tighter group at the top (compact rows are already as tight). A split
-        // tab is as tall as the others, so splitting moves no tab below it (#2394).
-        let row_h = if tab.pinned {
+        // In the vertical sidebar, pinned tabs are a tighter group at the top. On the horizontal
+        // strip, pinned tabs keep `h_row()` so every tab sits on the same baseline.
+        let row_h = if tab.pinned && !horizontal {
             theme::h_row_tight().min(row_h)
         } else {
             row_h
@@ -632,11 +626,7 @@ impl Sidebar {
             .items_center()
             .gap(theme::s_4())
             .pl(if split { theme::s_4() } else { theme::s_8() })
-            .pr(if close_shown {
-                theme::s_6() + super::super::tabstrip::close_room()
-            } else {
-                theme::s_6()
-            })
+            .pr(theme::s_6())
             .rounded(theme::r_8())
             .cursor_pointer()
             // Slides from the old position after a reorder (the offset is relative).
@@ -754,30 +744,28 @@ impl Sidebar {
                     .child(title)
                     .into_any_element(),
             };
-            row.gap(theme::s_8()).child(icon).child(title)
-        };
-        let row = if tab.pinned {
-            // Pinned: a pin instead of the close button, always shown; clicking it unpins.
-            row.child(self.tab_pin_button(ix))
-        } else if floating_close {
             row.child(
                 div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(theme::s_6())
                     .flex()
+                    .flex_1()
+                    .min_w_0()
                     .items_center()
-                    // Shown at once where hover styles see the pointer; the title gives way from
-                    // the next frame, once the strip saw the pointer there too (`strip_watch`).
-                    .when(!close_shown, |d| {
-                        d.invisible().group_hover(group, gpui::Styled::visible)
-                    })
-                    .child(close_button),
+                    .gap(theme::s_8())
+                    .child(div().flex_none().child(icon))
+                    .child(title),
             )
+        };
+        let row = if horizontal {
+            // Horizontal strip tabs always keep a visible, clickable close button (even when
+            // pinned or inactive), with a pin indicator alongside it for pinned tabs.
+            row.when(tab.pinned, |d| d.child(self.tab_pin_button(ix)))
+                .child(close_button)
+        } else if tab.pinned {
+            // Pinned sidebar tab: pin button (unpins) alongside a clickable close button.
+            row.child(self.tab_pin_button(ix)).child(close_button)
         } else {
             row.child(
-                // Close button only on the active tab or on hover.
+                // Close button on the active tab or on hover in the vertical sidebar.
                 div()
                     .flex_none()
                     .when(!active, |d| {

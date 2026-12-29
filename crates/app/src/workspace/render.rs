@@ -365,9 +365,10 @@ impl Render for Workspace {
             .child(body)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_dock_overlay(cx))
-            // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
-            // tabs are, without moving the tabs.
-            .when(horizontal, |d| {
+            // Horizontal tabs (outside dock mode): the pin zone floats under the start of the
+            // strip, where the pinned tabs are, without moving the tabs. Omitted in dock mode so
+            // dragging tabs to dock or reorder never accidentally pins them.
+            .when(horizontal && self.dock.is_none(), |d| {
                 d.children(self.pin_drop_zone(cx).map(|zone| {
                     // An opaque card under the accent wash, since it covers the panes (and keeps
                     // the drop from reaching what is under it). The strip is under the title row
@@ -748,11 +749,7 @@ impl Workspace {
                             .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
                             .flex_shrink(1.)
                     })
-                    .child({
-                        let strip_close = self.strip_close_shown(ix);
-                        self.sidebar
-                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
-                    })
+                    .child(self.sidebar.update(cx, |s, cx| s.render_tab(ix, cx)))
                     .into_any_element()
             })
             .collect();

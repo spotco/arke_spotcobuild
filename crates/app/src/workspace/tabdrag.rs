@@ -533,10 +533,14 @@ impl Workspace {
     }
 
     /// While an unpinned tab is being dragged: the drop zone that pins it. The caller places it.
+    /// Suppressed in dock mode so dragging tabs to dock/reorder cannot accidentally pin them.
     pub(super) fn pin_drop_zone(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
+        if self.dock.is_some() {
+            return None;
+        }
         let from = self.tab_drag.tab?;
         if self.tabs.get(from).is_none_or(|t| t.pinned) {
             return None;
@@ -620,9 +624,12 @@ impl Sidebar {
     }
 
     /// While an unpinned tab is being dragged: the drop zone that pins it, in place of the Tabs
-    /// heading.
+    /// heading. Suppressed in dock mode so dragging tabs to dock/reorder cannot accidentally pin them.
     pub(super) fn pin_drop_zone(&self) -> Option<gpui::Stateful<gpui::Div>> {
         let tabs = &self.props.tabs;
+        if tabs.docked {
+            return None;
+        }
         let from = tabs.dragged?;
         if tabs.rows.get(from).is_none_or(|t| t.pinned) {
             return None;
