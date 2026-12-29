@@ -671,19 +671,26 @@ impl Workspace {
                 matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric());
             let own_key =
                 (MENU_KEYS.contains(&key) || letter) && !event.keystroke.modifiers.modified();
+            let mut handled = false;
             let _ = weak.update(cx, |this, cx| {
                 // The layout editor takes the keys while it is open (`edit_layout.rs`).
                 if this.layout_editor_key(&event.keystroke, window, cx) {
-                    cx.stop_propagation();
+                    handled = true;
                     return;
                 }
                 if own_key && this.menu_has_keys(window, cx) {
                     return;
                 }
-                if this.menu.take().is_some() {
+                let had_menu = this.menu.take().is_some();
+                if had_menu {
                     cx.notify();
+                } else if this.dismiss_ops_on_escape(&event.keystroke, cx) {
+                    handled = true;
                 }
             });
+            if handled {
+                cx.stop_propagation();
+            }
         });
         // The control with the keyboard went away (replaced, closed, collapsed) and left nothing
         // focused: Tab and the shortcuts would have nowhere to start, and a screen reader says

@@ -1118,6 +1118,42 @@ impl Workspace {
         self.activate(ix, window, cx);
     }
 
+    /// Higher-priority window overlays that must handle `Escape` before the File Operations
+    /// flyout or its row context menu.
+    fn has_higher_escape_overlay(&self, cx: &App) -> bool {
+        self.palette.open.is_some()
+            || self.dialogs.is_open()
+            || self.saved.open_card().is_some()
+            || self.pages.recycle_ask.is_some()
+            || self.menu.is_some()
+            || self.sub_menu.is_some()
+            || self.place_menu.is_some()
+            || self.edit.is_some()
+            || self.active_view().read(cx).has_open_modal()
+    }
+
+    /// Dismisses an open File Operations context menu first and the flyout second on plain
+    /// `Escape`, unless a higher-priority overlay (palette, modal dialog, workspace context menu,
+    /// layout editor) is open. Invoked from `Workspace`'s keystroke interceptor before focused
+    /// pages or inputs (Recycle Bin, Settings, PathBar, FilterBar) consume `Escape`.
+    pub(super) fn dismiss_ops_on_escape(
+        &mut self,
+        ks: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if ks.key != "escape"
+            || ks.modifiers.control
+            || ks.modifiers.alt
+            || ks.modifiers.shift
+            || ks.modifiers.platform
+            || self.has_higher_escape_overlay(cx)
+        {
+            return false;
+        }
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| e.close_ops_context_menu(cx) || e.close_ops(cx))
+    }
+
     /// Ctrl+1..8 switches to tab N of the strip (or docked leaf) in use, Ctrl+9 to its last tab,
     /// as in browsers.
     pub(super) fn on_key_down(
@@ -1127,14 +1163,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
-        if ks.key == "escape" && !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.shift {
-            let view = self.active_view().clone();
-            let closed = view.update(cx, |e, cx| e.close_ops_context_menu(cx) || e.close_ops(cx));
-            if closed {
-                cx.stop_propagation();
-                return;
-            }
-        }
         if !ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
             return;
         }

@@ -373,6 +373,11 @@ impl ConfirmDialog {
 }
 
 impl Explorer {
+    /// Whether a modal confirmation or conflict dialog is open on this pane.
+    pub(crate) const fn has_open_modal(&self) -> bool {
+        self.confirm_dialog.is_open()
+    }
+
     pub(super) fn ask(
         &mut self,
         title: String,

@@ -546,6 +546,13 @@ pub(crate) enum AppEvent {
         seq: u32,
         left: Vec<PathBuf>,
     },
+    /// Source and destination paths learned on a background thread once an operation starts
+    /// (e.g. paste after reading the clipboard).
+    OpPaths {
+        job: u64,
+        source_path: Option<PathBuf>,
+        dest_path: Option<PathBuf>,
+    },
     OpFinished {
         verb: &'static str,
         result: Result<crate::shell::OpOutcome, crate::shell::ShellError>,

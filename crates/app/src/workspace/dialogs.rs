@@ -40,6 +40,11 @@ pub(super) struct Dialogs {
 }
 
 impl Dialogs {
+    /// Whether a window-level modal dialog (network sign-in or archive password) is open.
+    pub(super) const fn is_open(&self) -> bool {
+        self.net.is_some() || self.archive_password.is_some()
+    }
+
     /// The network dialog to draw: the open one, or a cancelled one fading out.
     pub(super) fn net(&self) -> Option<Entity<NetDialog>> {
         self.net.as_ref().map_or_else(

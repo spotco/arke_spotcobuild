@@ -129,12 +129,12 @@ struct Row {
     pause: Option<bool>,
 }
 
-/// Right-click context menu opened on an operation row that has at least one path.
+/// Right-click context menu opened on an operation row, keyed by live `job_id` so paths never
+/// go stale and evicted/cleared jobs automatically close the menu.
 #[derive(Clone, Debug)]
 pub(crate) struct OpsContextMenu {
+    pub(crate) job_id: u64,
     pub(crate) position: Point<Pixels>,
-    pub(crate) source_path: Option<PathBuf>,
-    pub(crate) dest_path: Option<PathBuf>,
 }
 
 /// The progress center's dropdown: whether it is open and its fade out once dismissed. Only
@@ -212,14 +212,22 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Dismisses the operation row right-click context menu if open.
+    /// Dismisses the operation row right-click context menu if open. Returns `true` only when a
+    /// live (rendered) menu was dismissed; a stale menu whose job disappeared or lost its paths is
+    /// cleared silently so callers such as Escape can proceed to closing the flyout.
     pub(crate) fn close_ops_context_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.ops_list.context_menu.take().is_some() {
+        let Some(menu) = self.ops_list.context_menu.take() else {
+            return false;
+        };
+        let live = self.ops_list.is_open()
+            && OpCenter::jobs(cx)
+                .iter()
+                .find(|job| job.id == menu.job_id)
+                .is_some_and(|job| job.source_path.is_some() || job.dest_path.is_some());
+        if live {
             cx.notify();
-            true
-        } else {
-            false
         }
+        live
     }
 
     /// Dismisses the list (its button or a click outside): it fades out. Returns whether it was
@@ -337,6 +345,43 @@ impl Explorer {
             );
             return Self::op_center_with(style, button, None, panel, Vec::new());
         }
+        let context_overlays = match self.ops_list.context_menu.as_ref() {
+            Some(menu) => {
+                let live_paths = rows
+                    .iter()
+                    .find(|row| row.id == menu.job_id)
+                    .and_then(|row| {
+                        (row.source_path.is_some() || row.dest_path.is_some())
+                            .then(|| (row.source_path.clone(), row.dest_path.clone()))
+                    });
+                if let Some((source_path, dest_path)) = live_paths {
+                    render_context_menu_overlays(
+                        menu.position,
+                        source_path,
+                        dest_path,
+                        viewport,
+                        cx,
+                    )
+                } else {
+                    let stale_id = menu.job_id;
+                    let weak = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |this, _| {
+                            if this
+                                .ops_list
+                                .context_menu
+                                .as_ref()
+                                .is_some_and(|m| m.job_id == stale_id)
+                            {
+                                this.ops_list.context_menu = None;
+                            }
+                        });
+                    });
+                    Vec::new()
+                }
+            }
+            None => Vec::new(),
+        };
         let scrim = panel_scrim(viewport, cx);
         let panel = crate::motion::appear(
             panel(rows, width, max_h, cx),
@@ -344,11 +389,6 @@ impl Explorer {
             0.,
             -crate::motion::NUDGE,
         );
-        let context_overlays = self
-            .ops_list
-            .context_menu
-            .as_ref()
-            .map_or_default(|menu| render_context_menu_overlays(menu, viewport, cx));
         Self::op_center_with(style, button, Some(scrim), panel, context_overlays)
     }
 
@@ -769,8 +809,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     let failures = row.failures.take().filter(|_| failed);
     let source_path = row.source_path.take();
     let dest_path = row.dest_path.take();
-    let source_for_menu = source_path.clone();
-    let dest_for_menu = dest_path.clone();
+    let job_id = row.id;
     let job = usize::try_from(row.id).unwrap_or(0);
     div()
         .id(("op-center-job", job))
@@ -790,12 +829,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_ops_context_menu(
-                    event.position,
-                    source_for_menu.clone(),
-                    dest_for_menu.clone(),
-                    cx,
-                );
+                this.open_ops_context_menu(job_id, event.position, cx);
             }),
         )
         .child(
@@ -916,27 +950,24 @@ fn path_line(
 impl Explorer {
     fn open_ops_context_menu(
         &mut self,
+        job_id: u64,
         position: Point<Pixels>,
-        source_path: Option<PathBuf>,
-        dest_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if source_path.is_some() || dest_path.is_some() {
-            self.ops_list.context_menu = Some(OpsContextMenu {
-                position,
-                source_path,
-                dest_path,
-            });
-        } else {
-            self.ops_list.context_menu = None;
-        }
+        let has_paths = OpCenter::jobs(cx)
+            .iter()
+            .find(|job| job.id == job_id)
+            .is_some_and(|job| job.source_path.is_some() || job.dest_path.is_some());
+        self.ops_list.context_menu = has_paths.then_some(OpsContextMenu { job_id, position });
         cx.notify();
     }
 }
 
-/// Deferred scrim + floating menu for copying a job's source and/or destination path.
+/// Deferred scrim + floating menu for copying a job's live source and/or destination path.
 fn render_context_menu_overlays(
-    menu: &OpsContextMenu,
+    position: Point<Pixels>,
+    source_path: Option<PathBuf>,
+    dest_path: Option<PathBuf>,
     viewport: gpui::Size<Pixels>,
     cx: &mut Context<Explorer>,
 ) -> Vec<gpui::Deferred> {
@@ -965,14 +996,14 @@ fn render_context_menu_overlays(
     )
     .with_priority(3);
     let mut rows: Vec<AnyElement> = Vec::with_capacity(2);
-    if let Some(source) = menu.source_path.clone() {
+    if let Some(source) = source_path {
         rows.push(
             MenuRow::new(
                 "op-center-copy-source",
                 t!("ops.copy_source_path").into_owned(),
             )
             .selector("op-center-copy-source")
-            .icon(Icon::Copy)
+            .icon(Icon::CopyPath)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.copy_paths(&[(source.clone(), false)], cx);
@@ -981,11 +1012,11 @@ fn render_context_menu_overlays(
             .into_any_element(),
         );
     }
-    if let Some(dest) = menu.dest_path.clone() {
+    if let Some(dest) = dest_path {
         rows.push(
             MenuRow::new("op-center-copy-dest", t!("ops.copy_dest_path").into_owned())
                 .selector("op-center-copy-dest")
-                .icon(Icon::Copy)
+                .icon(Icon::CopyPath)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.copy_paths(&[(dest.clone(), false)], cx);
@@ -1013,7 +1044,7 @@ fn render_context_menu_overlays(
         .children(rows);
     let popup = deferred(
         anchored()
-            .position(menu.position)
+            .position(position)
             .anchor(gpui::Anchor::TopLeft)
             .snap_to_window_with_margin(theme::s_8())
             .child(panel),
@@ -1270,8 +1301,6 @@ fn admin_row(
     let job = usize::try_from(id).unwrap_or(0);
     let source_path = row.source_path;
     let dest_path = row.dest_path;
-    let source_for_menu = source_path.clone();
-    let dest_for_menu = dest_path.clone();
     let answers = admin_answers(ix, id, ask, cx);
     div()
         .id(("op-center-job", job))
@@ -1289,12 +1318,7 @@ fn admin_row(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_ops_context_menu(
-                    event.position,
-                    source_for_menu.clone(),
-                    dest_for_menu.clone(),
-                    cx,
-                );
+                this.open_ops_context_menu(id, event.position, cx);
             }),
         )
         .child(

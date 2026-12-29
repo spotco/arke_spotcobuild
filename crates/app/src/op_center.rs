@@ -10,7 +10,7 @@
 //! duration, failure reasons) for later. Memory only, gone when Arke quits.
 
 use std::collections::VecDeque;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -222,41 +222,77 @@ pub(crate) fn item_count(op: &crate::shell::FileOp) -> usize {
     }
 }
 
-/// Deepest common parent folder of `paths`, falling back to the first item's parent when paths
-/// share no common root (e.g. different drives).
+/// Immediate containing folder of `path`, preserving remote URLs (`sftp://`, `https://`,
+/// `ftp://`, `mtp://`) and `archive://` paths while stopping at drive roots, UNC share roots
+/// (`\\server\share`), bare Windows prefixes (`C:`), and empty paths.
+fn parent_folder(path: &Path) -> Option<PathBuf> {
+    let site = arke_core::site::site_of(path);
+    let parent = match &site {
+        arke_core::site::Site::Server(url) => url.parent().map(|u| u.to_path()),
+        arke_core::site::Site::Archive(place) => place.folder_above(),
+        arke_core::site::Site::Disk | arke_core::site::Site::Unknown => {
+            path.parent().map(Path::to_path_buf)
+        }
+    }?;
+    if parent.as_os_str().is_empty() {
+        return None;
+    }
+    if matches!(
+        site,
+        arke_core::site::Site::Disk | arke_core::site::Site::Unknown
+    ) {
+        let mut comps = parent.components();
+        if matches!(comps.next(), Some(Component::Prefix(_))) && comps.next().is_none() {
+            return None;
+        }
+    }
+    Some(parent)
+}
+
+/// Ancestor folders of `path` from outermost root down to its immediate parent folder, paired
+/// with each folder's canonical [`arke_core::path::key`].
+fn parent_chain(path: &Path) -> Vec<(PathBuf, String)> {
+    let mut chain = Vec::new();
+    let mut cursor = parent_folder(path);
+    while let Some(dir) = cursor {
+        let key = arke_core::path::key(&dir);
+        let next = parent_folder(&dir);
+        if next
+            .as_ref()
+            .is_some_and(|n| arke_core::path::key(n) == key)
+        {
+            chain.push((dir, key));
+            break;
+        }
+        chain.push((dir, key));
+        cursor = next;
+    }
+    chain.reverse();
+    chain
+}
+
+/// Deepest common parent folder of `paths`, or `None` when `paths` is empty, contains a root or
+/// bare relative path without a usable parent, or spans disjoint roots (e.g. different drives,
+/// UNC shares, or remote servers).
 pub(crate) fn common_parent(paths: &[PathBuf]) -> Option<PathBuf> {
-    let first_parent = paths.first()?.parent()?;
-    let mut common: Vec<Component<'_>> = first_parent.components().collect();
+    let first = paths.first()?;
+    let mut common = parent_chain(first);
+    if common.is_empty() {
+        return None;
+    }
     for path in paths.iter().skip(1) {
-        let Some(parent) = path.parent() else {
-            return Some(first_parent.to_path_buf());
-        };
+        let chain = parent_chain(path);
         let matched = common
             .iter()
-            .zip(parent.components())
-            .take_while(|(a, b)| {
-                a.as_os_str()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
-            })
+            .zip(chain.iter())
+            .take_while(|((_, a), (_, b))| a == b)
             .count();
         common.truncate(matched);
         if common.is_empty() {
-            return Some(first_parent.to_path_buf());
+            return None;
         }
     }
-    // On Windows a bare Prefix without RootDir is not a usable folder path; fall back to the
-    // first item's parent.
-    if common.len() == 1 && matches!(common[0], Component::Prefix(_)) {
-        return Some(first_parent.to_path_buf());
-    }
-    let mut out = PathBuf::new();
-    for part in common {
-        out.push(part.as_os_str());
-    }
-    (!out.as_os_str().is_empty())
-        .then_some(out)
-        .or_else(|| Some(first_parent.to_path_buf()))
+    common.pop().map(|(dir, _)| dir)
 }
 
 /// Source path summary for a slice of items: the single path when there is one, otherwise their
@@ -264,7 +300,7 @@ pub(crate) fn common_parent(paths: &[PathBuf]) -> Option<PathBuf> {
 pub(crate) fn source_for_paths(paths: &[PathBuf]) -> Option<PathBuf> {
     match paths {
         [] => None,
-        [single] => Some(single.clone()),
+        [single] => (!single.as_os_str().is_empty()).then(|| single.clone()),
         many => common_parent(many),
     }
 }
@@ -2341,13 +2377,13 @@ mod tests {
             }),
             (Some(p(r"C:\work")), Some(p(r"D:\archive")))
         );
-        // Multi-item across different drives: falls back to first item's parent.
+        // Multi-item across different drives: no common parent.
         assert_eq!(
             paths_for_op(&FileOp::Copy {
                 sources: vec![p(r"C:\alpha\a.txt"), p(r"E:\beta\b.txt")],
                 dest: p(r"D:\dst"),
             }),
-            (Some(p(r"C:\alpha")), Some(p(r"D:\dst")))
+            (None, Some(p(r"D:\dst")))
         );
 
         // Rename single item.
@@ -2406,6 +2442,103 @@ mod tests {
                 name: "notes.md".to_owned(),
             }),
             (None, Some(p(r"C:\proj\notes.md")))
+        );
+    }
+
+    #[test]
+    fn common_parent_handles_edge_cases_unc_remote_and_archives() {
+        let p = PathBuf::from;
+
+        // Empty slice, empty paths, bare relative names, and drive roots return None.
+        assert_eq!(common_parent(&[]), None);
+        assert_eq!(common_parent(&[p("")]), None);
+        assert_eq!(common_parent(&[p("a.txt"), p("b.txt")]), None);
+        assert_eq!(common_parent(&[p(r"C:\")]), None);
+        assert_eq!(common_parent(&[p(r"C:\"), p(r"C:\a.txt")]), None);
+
+        // Files directly under a drive root share the drive root; cross-drive returns None.
+        assert_eq!(
+            common_parent(&[p(r"C:\a.txt"), p(r"C:\b.txt")]),
+            Some(p(r"C:\"))
+        );
+        assert_eq!(common_parent(&[p(r"C:\a"), p(r"D:\b")]), None);
+
+        // UNC same-share preserves \\server\share; cross-share returns None.
+        assert_eq!(
+            common_parent(&[
+                p(r"\\server\share\dir\1.txt"),
+                p(r"\\server\share\dir\2.txt"),
+            ]),
+            Some(p(r"\\server\share\dir"))
+        );
+        assert_eq!(
+            common_parent(&[
+                p(r"\\SERVER\Share\alpha\1.txt"),
+                p(r"\\server\share\beta\2.txt"),
+            ]),
+            Some(p(r"\\SERVER\Share"))
+        );
+        assert_eq!(
+            common_parent(&[p(r"\\server\a\1"), p(r"\\server\b\2")]),
+            None
+        );
+
+        // Remote URLs keep their scheme and `/` separators intact; disjoint servers return None.
+        assert_eq!(
+            common_parent(&[
+                p("sftp://alice@nas/home/a/1.txt"),
+                p("sftp://alice@nas/home/b/2.txt"),
+            ]),
+            Some(p("sftp://alice@nas/home"))
+        );
+        assert_eq!(
+            common_parent(&[p("sftp://alice@nas/a.txt"), p("sftp://alice@nas/b.txt")]),
+            Some(p("sftp://alice@nas"))
+        );
+        assert_eq!(
+            common_parent(&[p("sftp://nas1/dir/a.txt"), p("sftp://nas2/dir/b.txt")]),
+            None
+        );
+        assert_eq!(
+            common_parent(&[
+                p("https://dav.example.com/files/a.txt"),
+                p("https://dav.example.com/files/b.txt"),
+            ]),
+            Some(p("https://dav.example.com/files"))
+        );
+        assert_eq!(
+            common_parent(&[p("ftp://nas/pub/a.txt"), p("ftp://nas/pub/sub/b.txt")]),
+            Some(p("ftp://nas/pub"))
+        );
+        assert_eq!(
+            common_parent(&[
+                p("mtp://pixel-7/Internal/DCIM/a.jpg"),
+                p("mtp://pixel-7/Internal/DCIM/b.jpg"),
+            ]),
+            Some(p("mtp://pixel-7/Internal/DCIM"))
+        );
+
+        // `archive://` paths preserve archive scheme & `!` delimiter and climb cleanly.
+        assert_eq!(
+            common_parent(&[
+                p("archive://C:/docs/pack.zip!/photos/a.jpg"),
+                p("archive://C:/docs/pack.zip!/photos/b.jpg"),
+            ]),
+            Some(p("archive://C:/docs/pack.zip!/photos"))
+        );
+        assert_eq!(
+            common_parent(&[
+                p("archive://C:/docs/pack.zip!/photos/a.jpg"),
+                p("archive://C:/docs/pack.zip!/videos/b.mp4"),
+            ]),
+            Some(p("archive://C:/docs/pack.zip!"))
+        );
+        assert_eq!(
+            common_parent(&[
+                p("archive://C:/docs/pack.zip!/a.jpg"),
+                p("archive://C:/docs/other.zip!/b.jpg"),
+            ]),
+            Some(p(r"C:\docs"))
         );
     }
 

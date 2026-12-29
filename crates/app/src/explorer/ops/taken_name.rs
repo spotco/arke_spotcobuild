@@ -286,6 +286,9 @@ impl Explorer {
         self.notice.text = None;
         let subject = Some((item_name(&path), 1));
         let (job, progress) = self.track_op("op.move", subject, true, cx);
+        if let Some(id) = job {
+            crate::op_center::OpCenter::set_paths(cx, id, Some(path.clone()), Some(into.clone()));
+        }
         spawn_thread("merge-folder", move || {
             let (op, result, undo, reruns) = match merge_op(&*env.fs, &path, &into) {
                 Ok(op) => {

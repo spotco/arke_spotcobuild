@@ -218,6 +218,14 @@ impl Explorer {
             AppEvent::CutLeft { from, seq, left } => {
                 super::ops::CutMarks::keep(from, seq, &left, cx);
             }
+            AppEvent::OpPaths {
+                job,
+                source_path,
+                dest_path,
+            } => {
+                crate::op_center::OpCenter::set_paths(cx, job, source_path, dest_path);
+                cx.notify();
+            }
             AppEvent::OpFinished {
                 verb,
                 result,

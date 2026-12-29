@@ -2499,6 +2499,22 @@ impl Explorer {
                     if !files.cut && files.paths.iter().any(|p| absent(&*env.fs, p)) =>
                 {
                     verb = "op.copy";
+                    if let Some(id) = job {
+                        let source_path = crate::op_center::source_for_paths(&files.paths);
+                        let dest_path = if files.paths.len() == 1 {
+                            files.paths[0]
+                                .file_name()
+                                .map(|name| dest.join(name))
+                                .or_else(|| Some(dest.clone()))
+                        } else {
+                            Some(dest.clone())
+                        };
+                        let _ = tx.send(AppEvent::OpPaths {
+                            job: id,
+                            source_path,
+                            dest_path,
+                        });
+                    }
                     let paste = if in_archive(&dest) {
                         paste_not_there_into_zip
                     } else {
@@ -2522,6 +2538,14 @@ impl Explorer {
                             dest,
                         }
                     };
+                    if let Some(id) = job {
+                        let (source_path, dest_path) = crate::op_center::paths_for_op(&op);
+                        let _ = tx.send(AppEvent::OpPaths {
+                            job: id,
+                            source_path,
+                            dest_path,
+                        });
+                    }
                     verb = op.verb();
                     let result = run_pasted(op, &env, &progress, &mut follow);
                     drop(late);
@@ -4729,15 +4753,21 @@ impl Explorer {
             if let Some(op) = follow.op.as_deref() {
                 let (src, mut dst) = crate::op_center::paths_for_op(op);
                 match op {
-                    FileOp::Copy { sources, .. } | FileOp::Move { sources, .. }
-                        if sources.len() == 1 =>
-                    {
+                    FileOp::Copy {
+                        sources,
+                        dest: op_dest,
+                    }
+                    | FileOp::Move {
+                        sources,
+                        dest: op_dest,
+                    } if sources.len() == 1 => {
                         if let Some((dir, names)) = &follow.arrive
                             && names.len() == 1
                         {
                             dst = Some(dir.join(names[0].as_ref()));
                         } else if let Some(dir) = &follow.dest
                             && follow.select.len() == 1
+                            && super::same_folder(dir, op_dest)
                         {
                             dst = Some(dir.join(follow.select[0].as_ref()));
                         } else if let Some(made) = created_item(follow.undo.as_ref()) {

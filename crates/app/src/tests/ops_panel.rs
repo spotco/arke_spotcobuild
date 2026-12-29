@@ -709,3 +709,266 @@ fn real_file_and_archive_ops_record_source_and_dest_paths(cx: &mut TestAppContex
         );
     });
 }
+
+/// Right-clicking a job row near the right/bottom edge of a short, narrow window clamps the
+/// context menu completely inside the viewport.
+#[gpui::test]
+fn ops_context_menu_clamps_inside_short_narrow_window(cx: &mut TestAppContext) {
+    let (view, cx) = pane(cx, 420., 280.);
+    cx.update(|_, cx| {
+        for i in 0..4 {
+            let (id, _) = OpCenter::begin(cx, "op.copy", Some((format!("file-{i}.txt"), 1)));
+            OpCenter::set_paths(
+                cx,
+                id,
+                Some(PathBuf::from(format!(r"C:\src\file-{i}.txt"))),
+                Some(PathBuf::from(format!(r"D:\dst\file-{i}.txt"))),
+            );
+            OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+        }
+    });
+    open_list(cx, &view);
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let panel = bounds(cx, "op-center-panel");
+    // Pick the lowest visible row inside the clipped panel and right-click near its bottom-right
+    // corner.
+    let target = (0..4)
+        .filter_map(|ix| cx.debug_bounds(format!("op-center-row-{ix}").leak()))
+        .filter(|rect| rect.top() < panel.bottom())
+        .max_by(|a, b| f32::from(a.bottom()).total_cmp(&f32::from(b.bottom())))
+        .expect("at least one visible row");
+    let click_at = gpui::point(
+        target.right().min(panel.right()) - px(4.),
+        target.bottom().min(panel.bottom()) - px(4.),
+    );
+    cx.simulate_mouse_down(click_at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(click_at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    let menu = bounds(cx, "op-center-context-menu");
+    assert!(
+        menu.left() >= px(0.)
+            && menu.right() <= viewport.width
+            && menu.top() >= px(0.)
+            && menu.bottom() <= viewport.height,
+        "context menu must stay inside viewport ({viewport:?}): {menu:?}"
+    );
+}
+
+/// `OpsContextMenu` tracks live `job_id`: it updates when a running job learns its paths, and
+/// disappears automatically (clearing stale state) when its job is forgotten, cleared, evicted,
+/// or loses its paths while the menu is open.
+#[gpui::test]
+fn ops_context_menu_disappears_when_job_is_evicted_cleared_or_forgotten(cx: &mut TestAppContext) {
+    let (view, cx) = pane(cx, 1200., 800.);
+
+    // 1. Live path update + clearing both paths while menu is open.
+    let (running_id, _progress) = cx.update(|_, cx| {
+        let (id, progress) = OpCenter::begin(cx, "op.paste", Some(("big.bin".to_owned(), 1)));
+        OpCenter::set_paths(cx, id, None, Some(PathBuf::from(r"D:\dst")));
+        (id, progress)
+    });
+    open_list(cx, &view);
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+    assert!(!drawn(cx, "op-center-copy-source") && drawn(cx, "op-center-copy-dest"));
+
+    cx.update(|_, cx| {
+        OpCenter::set_paths(
+            cx,
+            running_id,
+            Some(PathBuf::from(r"C:\src\big.bin")),
+            Some(PathBuf::from(r"D:\dst\big.bin")),
+        );
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        drawn(cx, "op-center-copy-source") && drawn(cx, "op-center-copy-dest"),
+        "open menu reflects live source path once learned"
+    );
+
+    cx.update(|_, cx| OpCenter::set_paths(cx, running_id, None, None));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(view.read_with(cx, |v, _| v.ops_list.context_menu.is_none()));
+
+    // 2. Forgetting the job while its menu is open hides and clears the menu.
+    cx.update(|_, cx| {
+        OpCenter::set_paths(cx, running_id, Some(PathBuf::from(r"C:\src\big.bin")), None);
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+    cx.update(|_, cx| OpCenter::forget(cx, running_id));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(view.read_with(cx, |v, _| v.ops_list.context_menu.is_none()));
+
+    // 3. Clearing finished jobs while a finished job's menu is open hides and clears the menu.
+    cx.update(|_, cx| {
+        let (id, _) = OpCenter::begin(cx, "op.copy", Some(("done.txt".to_owned(), 1)));
+        OpCenter::set_paths(
+            cx,
+            id,
+            Some(PathBuf::from(r"C:\src\done.txt")),
+            Some(PathBuf::from(r"D:\dst\done.txt")),
+        );
+        OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+    cx.update(|_, cx| OpCenter::clear_finished(cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(view.read_with(cx, |v, _| v.ops_list.context_menu.is_none()));
+
+    // 4. Evicting the job past history cap while its menu is open hides and clears the menu.
+    cx.update(|_, cx| {
+        let (id, _) = OpCenter::begin(cx, "op.copy", Some(("oldest.txt".to_owned(), 1)));
+        OpCenter::set_paths(
+            cx,
+            id,
+            Some(PathBuf::from(r"C:\src\oldest.txt")),
+            Some(PathBuf::from(r"D:\dst\oldest.txt")),
+        );
+        OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+    cx.update(|_, cx| {
+        for i in 0..25 {
+            let (id, _) = OpCenter::begin(cx, "op.copy", Some((format!("newer-{i}.txt"), 1)));
+            OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+        }
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(view.read_with(cx, |v, _| v.ops_list.context_menu.is_none()));
+}
+
+/// Pressing `Escape` dismisses the File Operations context menu first and then the flyout even
+/// while Recycle Bin or Settings holds focus, while higher-priority overlays like
+/// `LocationPalette` still receive `Escape` first.
+#[gpui::test]
+fn escape_dismisses_ops_menu_then_flyout_while_recycle_bin_or_settings_focused(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.update(|_, cx| {
+        let (id, _) = OpCenter::begin(cx, "op.copy", Some(("report.pdf".to_owned(), 1)));
+        OpCenter::set_paths(
+            cx,
+            id,
+            Some(PathBuf::from(r"C:\src\report.pdf")),
+            Some(PathBuf::from(r"D:\dst\report.pdf")),
+        );
+        OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+    });
+    cx.run_until_parked();
+
+    // 1. Recycle Bin focused: Esc closes ops context menu first, then ops flyout, leaving Recycle
+    // Bin open.
+    open_recycle(cx);
+    cx.run_until_parked();
+    assert!(drawn(cx, "recycle-views"), "Recycle Bin is shown");
+    let button = bounds(cx, "op-center");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(drawn(cx, "op-center-panel"));
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, "op-center-context-menu"),
+        "first Esc dismisses ops context menu"
+    );
+    assert!(
+        drawn(cx, "op-center-panel"),
+        "first Esc leaves ops flyout open"
+    );
+    assert!(
+        drawn(cx, "recycle-views"),
+        "first Esc does not close Recycle Bin"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, "op-center-panel"),
+        "second Esc dismisses ops flyout"
+    );
+    assert!(
+        drawn(cx, "recycle-views"),
+        "second Esc keeps Recycle Bin open"
+    );
+
+    // 2. Settings focused: Esc closes ops context menu first, then ops flyout, leaving Settings
+    // open.
+    click_drawn(cx, "open-settings");
+    cx.run_until_parked();
+    assert!(drawn(cx, "settings-page-title"), "Settings is shown");
+    let button = bounds(cx, "op-center");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(drawn(cx, "op-center-panel"));
+    right_click(cx, "op-center-row-0");
+    assert!(drawn(cx, "op-center-context-menu"));
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-context-menu"));
+    assert!(drawn(cx, "op-center-panel"));
+    assert!(drawn(cx, "settings-page-title"));
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drawn(cx, "op-center-panel"));
+    assert!(drawn(cx, "settings-page-title"));
+
+    // 3. Higher-priority overlay guard: when LocationPalette is open over the ops flyout, Esc
+    // dismisses the palette first and leaves the ops flyout open until the next Esc.
+    let button = bounds(cx, "op-center");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(drawn(cx, "op-center-panel"));
+    cx.dispatch_action(crate::workspace::OpenPalette);
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.palette.open.is_some()),
+        "LocationPalette opened"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.palette.open.is_none()),
+        "first Esc dismisses LocationPalette"
+    );
+    assert!(
+        drawn(cx, "op-center-panel"),
+        "ops flyout stays open until palette is dismissed"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, "op-center-panel"),
+        "next Esc dismisses ops flyout"
+    );
+}
