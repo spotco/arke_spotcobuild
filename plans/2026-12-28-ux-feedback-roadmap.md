@@ -2,7 +2,7 @@
 
 - **Branch:** `dev` (all implementation remains on `dev` until approved to merge into `master`)
 - **Review policy:** Every milestone receives an independent read-only review on `Gemini Neon (High)`.
-- **Build/lint policy ([AGENTS.md](../AGENTS.md)):** Full `cargo fmt --all -- --check` and `cargo lint` are reserved strictly as a **pre-merge-to-`master` gate** (not run per milestone). During iteration, rely on focused `cargo test-fast <filter>` and `cargo xtask i18n check` when locales change.
+- **Build/test/lint policy ([AGENTS.md](../AGENTS.md)):** Full test suites (`cargo test-fast` unfiltered / `cargo test-all`), full `cargo fmt --all -- --check`, and full `cargo lint` are reserved strictly as a **pre-merge-to-`master` gate** (not run per milestone). During iteration, run **only the minimal parity / targeted tests** for the touched area and `cargo xtask i18n check` when locales change.
 
 ---
 

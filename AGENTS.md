@@ -34,7 +34,7 @@ cargo lint
 
 ### Build & Test Performance Rules
 
-- **Formatting & full lint policy:** Do **not** run full `cargo lint` or `cargo fmt --all -- --check` after every milestone during feature iteration. Reserve full `cargo fmt --all -- --check` and `cargo lint` strictly as a **gate before merging to `master`**. During milestone iteration, rely on focused `cargo test-fast <filter>` runs.
+- **Minimal parity testing & pre-merge gate policy:** During feature and milestone iteration, run **only the minimal parity / targeted tests** covering the touched area (e.g., `cargo test-fast <filter>` on Windows with `cargo-nextest`, or `cargo test -p arke-app --lib -- --test-threads=1 <filter>` when `cargo-nextest` is unavailable). Do **not** run the full test suite (`cargo test-fast` unfiltered / `cargo test-all`), full `cargo lint`, or `cargo fmt --all -- --check` after every milestone. Reserve the **full test suite**, full `cargo fmt --all -- --check`, and full `cargo lint` strictly as a **gate before merging to `master`**.
 - **Always run `arke-app` tests with `cargo test-fast` / `cargo nextest run`**, never plain `cargo test -p arke-app`:
   - Plain `cargo test` runs tests in one shared process, causing GPUI/UI-thread global collisions and flaky failures unless serialized with `--test-threads=1` (which is 5–10× slower).
   - `cargo-nextest` isolates every test in its own process across all CPU threads and automatically applies [.config/nextest.toml](.config/nextest.toml) timeouts and `heavy` concurrency limits.
