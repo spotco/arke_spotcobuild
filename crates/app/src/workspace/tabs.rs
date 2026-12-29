@@ -391,7 +391,13 @@ impl Workspace {
             let id = tab.id;
             self.active = tab_ix;
             self.dock.activate_tab(id);
-            self.focus_active(window, cx);
+            if self.page_focus(cx).is_none()
+                && self.active_view().read(cx).has_menu_or_flyout_focus(window)
+            {
+                self.note_active(cx);
+            } else {
+                self.focus_active(window, cx);
+            }
             cx.notify();
         }
     }

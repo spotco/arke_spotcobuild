@@ -263,10 +263,20 @@ impl Sidebar {
                     ))),
             )
             .tooltip_below(t!("tabs.all").into_owned())
+            .on_mouse_down(
+                MouseButton::Left,
+                self.on_window(|this, _: &MouseDownEvent, _, cx| {
+                    this.sidebar_menu_button_down(super::SidebarMenuTrigger::AllTabs, cx);
+                }),
+            )
             .on_click(self.on_window(|this, e: &ClickEvent, _, cx| {
+                if this.consume_suppressed_menu_click(super::SidebarMenuTrigger::AllTabs) {
+                    return;
+                }
                 let fold = crate::workspace::tabstrip::TitleFold::KEPT;
                 let items = this.all_tabs_menu(0..this.tabs.len(), fold, cx);
                 this.open_sidebar_menu(e.position(), items, cx);
+                this.tag_sidebar_menu_trigger(super::SidebarMenuTrigger::AllTabs);
             }));
         div()
             .id("tab-stack")

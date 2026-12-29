@@ -2252,3 +2252,236 @@ fn the_arrow_keys_reach_the_icon_row_below_the_last_row_when_the_menu_opens_up(
     assert_eq!(after_keys(cx, "up"), last, "Up from the icon row");
     assert_eq!(after_keys(cx, "down down"), first, "Down from the icon row");
 }
+
+/// Regression (M8): transient `InFront::None` (`GetForegroundWindow() == NULL` during Windows
+/// focus transitions) and deactivation callbacks arriving before an opening window has been seen
+/// active wait the `FLASH` grace period instead of instantly dismissing the menu.
+#[gpui::test]
+fn transient_null_foreground_or_inactive_open_does_not_instantly_dismiss_menu(
+    cx: &mut TestAppContext,
+) {
+    use crate::popup::InFront;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+
+    // 1. Active window gets a transient `InFront::None` (NULL foreground) deactivation, then
+    //    `InFront::This` returns within `FLASH` -> menu must stay open.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    open_menu_at(&view, cx, point(px(300.), px(200.)));
+    crate::popup::set_test_in_front(InFront::None);
+    cx.deactivate_window();
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "NULL foreground must not instantly dismiss before FLASH"
+    );
+    crate::popup::set_test_in_front(InFront::This);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "menu stays open once Arke is foreground again"
+    );
+
+    // If `InFront::None` persists past `FLASH`, the menu closes cleanly.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    crate::popup::set_test_in_front(InFront::None);
+    cx.deactivate_window();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_none()),
+        "persistent NULL foreground closes after FLASH"
+    );
+
+    // 2. Menu opened while window is inactive (`!seen_active`): activating the window keeps the
+    //    menu open and sets `seen_active = true`, so a later deactivation to `InFront::Other`
+    //    closes it immediately (before `FLASH`).
+    cx.deactivate_window();
+    cx.run_until_parked();
+    open_menu_at(&view, cx, point(px(300.), px(200.)));
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "menu opens cleanly while window is not yet marked active"
+    );
+    crate::popup::set_test_in_front(InFront::This);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_some()),
+        "menu stays open once activating click brings Arke to foreground"
+    );
+    crate::popup::set_test_in_front(InFront::Other);
+    cx.deactivate_window();
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_none()),
+        "after activation was observed, switching to another app closes immediately"
+    );
+
+    // Restore default thread-local test state so subsequent tests on this thread are unaffected.
+    crate::popup::set_test_in_front(InFront::Other);
+}
+
+/// Regression (M8): clicking toggleable button-opened menus (`arke-menu-button`, `pane-menu`)
+/// opens on first click, closes cleanly on second click (without flashing closed and re-opening),
+/// re-opens on third click, and suppresses window tooltips while open.
+#[gpui::test]
+fn button_context_menus_toggle_cleanly_and_suppress_tooltips(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\m");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    cx.run_until_parked();
+
+    // 1. Arke window menu button: Click 1 opens, Click 2 closes (does NOT re-open), Click 3 opens.
+    let arke_btn = cx
+        .debug_bounds("arke-menu-button")
+        .expect("arke-menu-button drawn")
+        .center();
+    cx.simulate_click(arke_btn, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |ws, _| ws.arke_menu_open()),
+        "first click opens Arke window menu"
+    );
+    assert!(cx.update(|window, _| crate::workspace::tooltips_hidden(window)));
+
+    cx.simulate_click(arke_btn, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |ws, _| ws.arke_menu_open()),
+        "second click on arke-menu-button must toggle closed, not re-open"
+    );
+
+    cx.simulate_click(arke_btn, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |ws, _| ws.arke_menu_open()),
+        "third click re-opens Arke window menu"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |ws, _| ws.arke_menu_open()));
+
+    // Right-click on `arke-menu-button` also toggles cleanly (open -> close).
+    cx.simulate_mouse_down(arke_btn, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(arke_btn, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |ws, _| ws.arke_menu_open()),
+        "right-click opens Arke window menu"
+    );
+    cx.simulate_mouse_down(arke_btn, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(arke_btn, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |ws, _| ws.arke_menu_open()),
+        "second right-click toggles Arke window menu closed"
+    );
+
+    // 2. Pane hamburger button: suppresses tooltips while open and toggles cleanly.
+    let pane_btn = cx
+        .debug_bounds("pane-menu")
+        .expect("pane-menu drawn")
+        .center();
+    cx.simulate_click(pane_btn, Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.context_menu.open.is_some()));
+    assert!(
+        cx.update(|window, _| crate::workspace::tooltips_hidden(window)),
+        "tooltips must be suppressed while pane-menu is open"
+    );
+    cx.simulate_click(pane_btn, Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.context_menu.open.is_none()));
+    assert!(
+        !cx.update(|window, _| crate::workspace::tooltips_hidden(window)),
+        "tooltips resume once pane-menu closes"
+    );
+}
+
+/// Regression (M8): in multi-pane mode, clicking `pane-menu` on an unfocused pane opens the menu
+/// on the very first click and keeps keyboard focus on it so `Escape` dismisses it immediately.
+#[gpui::test]
+fn unfocused_pane_button_menu_opens_and_keeps_focus_on_first_click(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\left", vec![file("a.txt", 1)]);
+    fs.insert_dir(r"C:\right", vec![file("b.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\left");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load left", loaded(r"C:\left"));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split_pane_in_direction(
+            crate::workspace::DockAxis::Horizontal,
+            Some(PathBuf::from(r"C:\right")),
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &right, "load right", loaded(r"C:\right"));
+
+    // Right pane is currently active; left pane is unfocused. Click the left pane's hamburger
+    // button directly using its measured bounds.
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.active_view().entity_id()),
+        right.entity_id()
+    );
+    let left_menu = left
+        .read_with(cx, |v, _| v.context_menu.pane_menu_bounds.get())
+        .expect("left pane-menu drawn")
+        .center();
+    cx.simulate_click(left_menu, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.active_view().entity_id()),
+        left.entity_id(),
+        "clicking unfocused pane's menu button activates that pane"
+    );
+    assert!(
+        left.read_with(cx, |v, _| v.context_menu.open.is_some()),
+        "pane menu opens on first click in unfocused pane"
+    );
+    // Menu keeps keyboard focus: Escape closes it on the first press.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        left.read_with(cx, |v, _| v.context_menu.open.is_none()),
+        "Escape dismisses menu opened on unfocused pane"
+    );
+
+    // Switching away via Alt+Right closes a toolbar flyout on the pane losing focus and moves
+    // keyboard focus to the newly active pane; switching back via Alt+Left never strands focus.
+    left.update(cx, |v, cx| v.toggle_view_options(cx));
+    cx.run_until_parked();
+    assert!(left.read_with(cx, |v, _| v.view_options.is_open()));
+    cx.simulate_keystrokes("alt-right");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.active_view().entity_id()),
+        right.entity_id()
+    );
+    assert!(
+        !left.read_with(cx, |v, _| v.view_options.is_open()),
+        "losing active pane closes open view-options flyout"
+    );
+    cx.simulate_keystrokes("alt-left");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.active_view().entity_id()),
+        left.entity_id()
+    );
+    let left_focus = left.read_with(cx, gpui::Focusable::focus_handle);
+    assert!(
+        cx.update(|window, _| left_focus.is_focused(window)),
+        "returning to left pane focuses left pane cleanly without stranding focus"
+    );
+}

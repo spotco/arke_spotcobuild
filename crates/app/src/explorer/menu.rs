@@ -1048,7 +1048,9 @@ pub(crate) struct ContextMenu {
     back: Option<FocusHandle>,
     /// Whether this menu is the trailing pane hamburger menu (toggled by clicking its button and
     /// anchored right-aligned below the button).
-    pane_menu: bool,
+    pub(in crate::explorer) pane_menu: bool,
+    /// Whether this menu was opened from a pane-bar "⋯" (`more_button`) trigger.
+    pub(in crate::explorer) more_menu: bool,
     /// Screen rectangle of the control that opened the menu (used with `Anchor::Below` so the
     /// hamburger menu opens cleanly below the button instead of overlapping the click point).
     control_rect: Option<crate::popup::ScreenRect>,
@@ -1071,9 +1073,36 @@ pub(crate) struct Menus {
     /// Set on `MouseDown` when pressing the hamburger button dismissed an open hamburger menu, so
     /// the matching `ClickEvent` on release stays closed instead of re-opening it.
     pub(crate) pane_menu_suppress_click: bool,
+    /// Serial of a pane-bar "⋯" (`more_button`) menu just dismissed during this click cycle.
+    pub(crate) more_menu_closed_serial: Option<u64>,
+    /// Set on `MouseDown` when pressing "⋯" dismissed its open menu, suppressing the matching
+    /// `ClickEvent` on release.
+    pub(crate) more_menu_suppress_click: bool,
     /// Last drawn window bounds of the pane's hamburger button, for anchoring the popup cleanly
     /// below it.
     pub(crate) pane_menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl super::Explorer {
+    /// Whether this pane's currently open context menu, path popup, or toolbar/footer flyout
+    /// already holds window keyboard focus (so activating this pane on the opening click should
+    /// not overwrite focus back to the file list).
+    pub(crate) fn has_menu_or_flyout_focus(&self, window: &gpui::Window) -> bool {
+        self.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.focus.is_focused(window))
+            || self.path_bar.popup_focused(window)
+            || (self.footer.view_menu_open && self.footer.view_menu_focus.is_focused(window))
+            || ((self.view_options.is_open() || self.sort_options.is_open())
+                && self.flyout.held(window))
+    }
+
+    /// Whether this pane currently has a popup menu open (context menu or path bar popup), used to
+    /// suppress main-window tooltips under the popup.
+    pub(crate) const fn has_popup_menu_open(&self) -> bool {
+        self.context_menu.open.is_some() || self.path_bar.popup_open()
+    }
 }
 
 /// A menu made on a right press, before it shows on release: what comes back for it meanwhile
@@ -1226,6 +1255,7 @@ impl ContextMenu {
             by_window: false,
             back: None,
             pane_menu: false,
+            more_menu: false,
             control_rect: None,
         }
     }

@@ -63,7 +63,7 @@ mod tree;
 pub(super) use favorites::{home_favorites, recycle_menu};
 pub(super) use foot::{Place as DrawnAt, noting};
 pub(super) use layout::SectionRuns;
-pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, file_menu};
+pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, SidebarMenuTrigger, file_menu};
 pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
 pub(super) use tiles::TILE_LIFT;

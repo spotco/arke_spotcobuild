@@ -377,8 +377,27 @@ impl Workspace {
             .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
             .child(crate::brand::sidebar_mark())
             .when(!open, |d| d.tooltip_below(tip))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                {
+                    let ws_down = ws_left.clone();
+                    move |_: &gpui::MouseDownEvent, _, cx| {
+                        let _ = ws_down.update(cx, |this, cx| {
+                            this.sidebar_menu_button_down(
+                                super::sidebar::SidebarMenuTrigger::ArkeWindow,
+                                cx,
+                            );
+                        });
+                    }
+                },
+            )
             .on_click(move |e: &ClickEvent, window, cx| {
                 let _ = ws_left.update(cx, |this, cx| {
+                    if this.consume_suppressed_menu_click(
+                        super::sidebar::SidebarMenuTrigger::ArkeWindow,
+                    ) {
+                        return;
+                    }
                     this.open_arke_window_menu(None, e.position(), window, cx);
                 });
             })
@@ -387,6 +406,11 @@ impl Workspace {
                 move |e: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let _ = ws_right.update(cx, |this, cx| {
+                        if this.menu_closed_trigger.take_if(|(t, _)| {
+                            *t == super::sidebar::SidebarMenuTrigger::ArkeWindow
+                        }).is_some() {
+                            return;
+                        }
                         this.open_arke_window_menu(None, e.position, window, cx);
                     });
                 },
@@ -451,7 +475,16 @@ impl Workspace {
             .turn(std::f32::consts::FRAC_PI_2)
             .into_div()
             .tooltip_below(t!("tabs.all").into_owned())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                    this.sidebar_menu_button_down(super::sidebar::SidebarMenuTrigger::AllTabs, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                if this.consume_suppressed_menu_click(super::sidebar::SidebarMenuTrigger::AllTabs) {
+                    return;
+                }
                 let tabs = if two {
                     this.side_range(right)
                 } else {
@@ -459,6 +492,7 @@ impl Workspace {
                 };
                 let items = this.all_tabs_menu(tabs, fold, cx);
                 this.open_sidebar_menu(e.position(), items, cx);
+                this.tag_sidebar_menu_trigger(super::sidebar::SidebarMenuTrigger::AllTabs);
             }))
             .into_any_element()
     }

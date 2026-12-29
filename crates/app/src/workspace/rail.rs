@@ -380,7 +380,20 @@ impl Sidebar {
             .when(!peek, |d| d.child(self.brand_at.noted()))
             .child(crate::brand::sidebar_mark())
             .when(!open, |d| d.tooltip_below(tip))
+            .on_mouse_down(
+                MouseButton::Left,
+                self.on_window(|this, _: &MouseDownEvent, _, cx| {
+                    this.sidebar_menu_button_down(
+                        super::sidebar::SidebarMenuTrigger::ArkeWindow,
+                        cx,
+                    );
+                }),
+            )
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                if this.consume_suppressed_menu_click(super::sidebar::SidebarMenuTrigger::ArkeWindow)
+                {
+                    return;
+                }
                 let from = (!peek)
                     .then(|| brand_at.get())
                     .flatten()
@@ -391,6 +404,11 @@ impl Sidebar {
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    if this.menu_closed_trigger.take_if(|(t, _)| {
+                        *t == super::sidebar::SidebarMenuTrigger::ArkeWindow
+                    }).is_some() {
+                        return;
+                    }
                     let from = (!peek)
                         .then(|| brand_at_right.get())
                         .flatten()

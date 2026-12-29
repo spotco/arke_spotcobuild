@@ -97,8 +97,11 @@ pub(crate) fn whose_in_front(hwnd: isize) -> crate::popup::InFront {
     if front == this {
         return InFront::This;
     }
+    if front.is_invalid() {
+        return InFront::None;
+    }
     // SAFETY: plain call; a window gone meanwhile has no owner.
-    if !front.is_invalid() && unsafe { GetAncestor(front, GA_ROOTOWNER) } == this {
+    if unsafe { GetAncestor(front, GA_ROOTOWNER) } == this {
         return InFront::Belongs;
     }
     InFront::Other

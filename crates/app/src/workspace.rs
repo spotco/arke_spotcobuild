@@ -502,6 +502,12 @@ pub(crate) struct Workspace {
     /// Where the keyboard was when that menu took it, given back once it closes (#795), and the
     /// menu's own focus, which the keyboard may still be on then.
     menu_return: Option<(gpui::FocusHandle, gpui::FocusHandle)>,
+    /// Trigger button of a `Workspace::menu` just dismissed during this click cycle, so clicking
+    /// the same button while its menu is open closes it instead of immediately re-opening it.
+    menu_closed_trigger: Option<(sidebar::SidebarMenuTrigger, u64)>,
+    /// Set on `MouseDown` when pressing a menu trigger button dismissed its own open menu,
+    /// suppressing the matching `ClickEvent` on release.
+    menu_suppress_click: Option<sidebar::SidebarMenuTrigger>,
     /// A tab was just split: the new right pane (its view) slides in from the right as it fades in.
     split_cue: (Option<gpui::EntityId>, crate::motion::Cue),
     /// The window a settings dropdown's list was drawn in last frame, drawn again after this one.
@@ -803,6 +809,8 @@ impl Workspace {
             sub_menu: None,
             place_menu: None,
             menu_return: None,
+            menu_closed_trigger: None,
+            menu_suppress_click: None,
             split_cue: (None, crate::motion::Cue::default()),
             dropdown_window: Rc::default(),
             tab_flash: None,

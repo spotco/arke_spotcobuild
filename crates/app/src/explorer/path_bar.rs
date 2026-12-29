@@ -302,6 +302,18 @@ pub(super) struct PathBar {
 }
 
 impl PathBar {
+    /// Whether a path bar folder/recent popup menu is currently open.
+    pub(in crate::explorer) const fn popup_open(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Whether an open path bar popup menu currently holds window keyboard focus.
+    pub(in crate::explorer) fn popup_focused(&self, window: &Window) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|p| p.focus.is_focused(window))
+    }
+
     /// The room the breadcrumbs fit in: the slot's width this frame when the row's layout says
     /// it, else the one measured on the frame before. The measured width is a frame late
     /// when the row's info changes with the folder (going up selects the folder left, which

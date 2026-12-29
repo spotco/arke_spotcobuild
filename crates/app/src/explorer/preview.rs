@@ -958,6 +958,8 @@ impl Explorer {
         if lost_active {
             self.close_search_popup(cx);
             self.close_footer_view_menu(None, cx);
+            self.close_view_options(cx);
+            self.close_sort_options(cx);
         }
         if lost_host && !self.quick_look.open && !self.preview_shown() {
             self.preview.update(cx, PreviewPane::forget);

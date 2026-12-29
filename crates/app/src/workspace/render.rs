@@ -49,7 +49,11 @@ impl Render for Workspace {
         let place_menu = self.render_place_menu(cx);
         // Tooltips stay hidden under a menu and while the layout editor is open (its layer
         // takes the pointer, so a tooltip shown as it opened would never go).
-        let menu_open = self.menu.is_some() || place_menu.is_some();
+        let pane_menu_open = self
+            .drawn()
+            .spots()
+            .any(|spot| self.view_at(spot).read(cx).has_popup_menu_open());
+        let menu_open = self.menu.is_some() || place_menu.is_some() || pane_menu_open;
         note_menu_open(window, menu_open || self.edit.is_some());
         let sidebar_menu = self.render_sidebar_menu(window, cx);
         // After the menu: one that just closed gives the keyboard back to the sidebar this frame,

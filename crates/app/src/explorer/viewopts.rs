@@ -124,7 +124,7 @@ impl Explorer {
     }
 
     /// Opens or closes the flyout.
-    pub(super) fn toggle_view_options(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_view_options(&mut self, cx: &mut Context<Self>) {
         if !self.close_view_options(cx) {
             // One flyout at a time.
             self.close_sort_options(cx);

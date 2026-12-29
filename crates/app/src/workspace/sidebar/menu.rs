@@ -670,11 +670,23 @@ pub(in crate::workspace) fn file_menu(
     items
 }
 
+/// Which toggleable trigger button opened a [`SidebarMenu`], so clicking the same button while
+/// its menu is open closes it cleanly instead of flashing closed on `MouseDown` and immediately
+/// re-opening on `Click`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::workspace) enum SidebarMenuTrigger {
+    ArkeWindow,
+    AllTabs,
+    Workspaces,
+}
+
 pub(in crate::workspace) struct SidebarMenu {
     /// Where it was opened.
     pub(super) position: Point<Pixels>,
     /// The control it belongs to, if it isn't a right click's.
     from: Option<MenuAt>,
+    /// Trigger button that opened this menu (if toggled by left-clicking a button).
+    trigger: Option<SidebarMenuTrigger>,
     pub(super) items: Vec<(SharedString, SidebarAction)>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
@@ -1022,9 +1034,12 @@ impl Workspace {
         if crate::platform::sys::keyboard_cues_always() {
             cues.pressed();
         }
+        self.menu_closed_trigger = None;
+        self.menu_suppress_click = None;
         self.menu = Some(SidebarMenu {
             position,
             from: None,
+            trigger: None,
             access: menu_access(&items),
             cues,
             items,
@@ -1054,6 +1069,68 @@ impl Workspace {
         if let Some(menu) = self.menu.as_mut() {
             menu.from = Some(from);
         }
+    }
+
+    /// Marks the currently open `Workspace::menu` as opened by toggleable button `trigger`.
+    pub(in crate::workspace) fn tag_sidebar_menu_trigger(&mut self, trigger: SidebarMenuTrigger) {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.trigger = Some(trigger);
+        }
+    }
+
+    /// Dismisses `self.menu` and records its `trigger` (if any) across a double-defer so a
+    /// `MouseDown` on that same trigger button can suppress its matching `ClickEvent`.
+    pub(in crate::workspace) fn dismiss_sidebar_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu.take() {
+            if let Some(trigger) = menu.trigger {
+                let serial = menu.popup.serial();
+                self.menu_closed_trigger = Some((trigger, serial));
+                let weak = cx.weak_entity();
+                gpui::App::defer(cx, move |cx| {
+                    gpui::App::defer(cx, move |cx| {
+                        let _ = weak.update(cx, |this, _| {
+                            if this.menu_closed_trigger == Some((trigger, serial)) {
+                                this.menu_closed_trigger = None;
+                            }
+                        });
+                    });
+                });
+            }
+            cx.notify();
+        }
+    }
+
+    /// Left `MouseDown` on a button that toggles a `Workspace::menu`: if that menu is open (or
+    /// was just dismissed on this press via `on_mouse_down_out`), close it and suppress the
+    /// upcoming `ClickEvent`.
+    pub(in crate::workspace) fn sidebar_menu_button_down(
+        &mut self,
+        trigger: SidebarMenuTrigger,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.as_ref().is_some_and(|m| m.trigger == Some(trigger)) {
+            self.menu = None;
+            self.menu_closed_trigger = None;
+            self.menu_suppress_click = Some(trigger);
+            cx.notify();
+            return;
+        }
+        let just_closed = self
+            .menu_closed_trigger
+            .take_if(|(t, _)| *t == trigger)
+            .is_some();
+        self.menu_suppress_click = just_closed.then_some(trigger);
+    }
+
+    /// Consumes a suppressed click recorded by [`Self::sidebar_menu_button_down`]; returns `true`
+    /// when the click should stay closed instead of re-opening the menu.
+    pub(in crate::workspace) fn consume_suppressed_menu_click(
+        &mut self,
+        trigger: SidebarMenuTrigger,
+    ) -> bool {
+        self.menu_suppress_click
+            .take_if(|t| *t == trigger)
+            .is_some()
     }
 
     /// The pointer moved over row `ix` of the open menu: its submenu opens after a short wait
@@ -1357,8 +1434,7 @@ impl Workspace {
             |this: &mut Self| this.menu.as_mut().map(|m| &mut m.popup),
             Self::sidebar_menu_panel,
             |this, _, cx| {
-                this.menu = None;
-                cx.notify();
+                this.dismiss_sidebar_menu(cx);
             },
             window,
             cx,
@@ -1410,13 +1486,11 @@ impl Workspace {
                     this.sidebar_menu_confirm(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &MenuDismiss, _, cx| {
-                    this.menu = None;
-                    cx.notify();
+                    this.dismiss_sidebar_menu(cx);
                 }))
                 .on_key_down(cx.listener(Self::sidebar_menu_key))
                 .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.menu = None;
-                    cx.notify();
+                    this.dismiss_sidebar_menu(cx);
                 })),
                 )
                 .into_any_element(),
@@ -1726,6 +1800,8 @@ impl Workspace {
     ) {
         if self.arke_menu_open() {
             self.menu = None;
+            self.menu_closed_trigger = None;
+            self.menu_suppress_click = None;
             cx.notify();
             return;
         }
@@ -1734,6 +1810,7 @@ impl Workspace {
             Some(at) => self.open_sidebar_menu_at(at, items, cx),
             None => self.open_sidebar_menu(fallback, items, cx),
         }
+        self.tag_sidebar_menu_trigger(SidebarMenuTrigger::ArkeWindow);
     }
 
     /// The rows of the Arke icon's window menu.

@@ -1001,8 +1001,26 @@ impl Workspace {
         .child(super::sidebar::noting(move |bounds, cx| {
             let _ = drawn_in.update(cx, |this, _| this.saved.title_button.set(bounds));
         }))
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let ws_down = ws.clone();
+            move |_: &gpui::MouseDownEvent, _, cx| {
+                let _ = ws_down.update(cx, |this, cx| {
+                    this.sidebar_menu_button_down(
+                        super::sidebar::SidebarMenuTrigger::Workspaces,
+                        cx,
+                    );
+                });
+            }
+        })
         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let _ = ws.update(cx, |this, cx| this.open_workspaces(window, cx));
+            let _ = ws.update(cx, |this, cx| {
+                if this.consume_suppressed_menu_click(
+                    super::sidebar::SidebarMenuTrigger::Workspaces,
+                ) {
+                    return;
+                }
+                this.open_workspaces(window, cx);
+            });
         })
         .tooltip_below(t!("workspaces.title").into_owned())
     }

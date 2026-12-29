@@ -1,0 +1,50 @@
+Ignore stale async WM_ACTIVATE notifications superseded by a newer activation.
+
+diff --git a/src/events.rs b/src/events.rs
+index 9c8f7690964480d755ad11a3b683bbaaced2179e..28288f7779df6f5c3664aca3c00e4cd3aa6c2eeb 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -1343,6 +1343,8 @@ impl WindowsWindowInner {
+ 
+         // zed#63821: the inactive top border follows activation.
+         self.state.active.set(activated);
++        let epoch = self.state.activation_epoch.get().wrapping_add(1);
++        self.state.activation_epoch.set(epoch);
+         self.update_top_border();
+ 
+         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
+@@ -1387,6 +1389,12 @@ impl WindowsWindowInner {
+ 
+         self.executor
+             .spawn(async move {
++                // Arke: drop stale activation notifications superseded by a newer `WM_ACTIVATE`
++                // (for example, a queued `WA_INACTIVE` that would otherwise run after a click
++                // already reactivated the window via `SetForegroundWindow` and opened a menu).
++                if this.state.activation_epoch.get() != epoch {
++                    return;
++                }
+                 if let Some(mut func) = this.state.callbacks.active_status_change.take() {
+                     func(activated);
+                     this.state.callbacks.active_status_change.set(Some(func));
+diff --git a/src/window.rs b/src/window.rs
+index 240e53874f1fb9b6f3a75aaa8ad0e3b9cc6a5bda..675679cf53e266afa29407f815b52b56c7c9df4c 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -54,6 +54,9 @@ pub struct WindowsWindowState {
+     /// whether the inactive top border is shown; see
+     /// [`WindowsWindowInner::update_top_border`].
+     pub active: Cell<bool>,
++    /// Arke: incremented on every `WM_ACTIVATE` so superseded async `active_status_change` tasks
++    /// never deliver a stale deactivation after a newer activation already occurred.
++    pub activation_epoch: Cell<u64>,
+     pub scale_factor: Cell<f32>,
+     pub restore_from_minimized: Cell<Option<Box<dyn FnMut(RequestFrameOptions)>>>,
+ 
+@@ -227,6 +230,7 @@ impl WindowsWindowState {
+             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
+             // zed#63821
+             active: Cell::new(false),
++            activation_epoch: Cell::new(0),
+             scale_factor: Cell::new(scale_factor),
+             restore_from_minimized: Cell::new(restore_from_minimized),
+             min_size: Cell::new(min_size),

@@ -1343,6 +1343,8 @@ impl WindowsWindowInner {
 
         // zed#63821: the inactive top border follows activation.
         self.state.active.set(activated);
+        let epoch = self.state.activation_epoch.get().wrapping_add(1);
+        self.state.activation_epoch.set(epoch);
         self.update_top_border();
 
         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
@@ -1387,6 +1389,12 @@ impl WindowsWindowInner {
 
         self.executor
             .spawn(async move {
+                // Arke: drop stale activation notifications superseded by a newer `WM_ACTIVATE`
+                // (for example, a queued `WA_INACTIVE` that would otherwise run after a click
+                // already reactivated the window via `SetForegroundWindow` and opened a menu).
+                if this.state.activation_epoch.get() != epoch {
+                    return;
+                }
                 if let Some(mut func) = this.state.callbacks.active_status_change.take() {
                     func(activated);
                     this.state.callbacks.active_status_change.set(Some(func));

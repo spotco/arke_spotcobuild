@@ -959,6 +959,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   before the app hears that it is no longer the active one, and asked for its bounds then,
   upstream answered with an empty rectangle, which Arke saved as the window's place (#1754).
   Test: `a_destroyed_window_keeps_its_last_placement`.
+- `src/window.rs` `WindowsWindowState::activation_epoch`, `src/events.rs` `handle_activate_msg`
+  (patch `0065-activation-epoch`): increments a monotonic epoch on every `WM_ACTIVATE` and drops
+  queued async `active_status_change` callbacks whose epoch has already been superseded, so a
+  delayed `WA_INACTIVE` task cannot run after a subsequent activation (such as clicking an
+  inactive window to open a menu) and dismiss a newly opened popup.
 
 ## accesskit_windows 0.34.0
 

@@ -1021,6 +1021,12 @@ impl Single {
 /// How long a window that belongs to a menu's may hold the activation before the menu closes.
 const FLASH: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// Whether a deactivation notification should close a popup immediately rather than waiting
+/// [`FLASH`] to see if the owner window stays in front.
+const fn should_close_immediately(seen_active: bool, front: InFront) -> bool {
+    seen_active && matches!(front, InFront::Other)
+}
+
 /// Runs `close` when `window` stops being the active window (a click in another program, on the
 /// taskbar, Alt+Tab) or moves or changes size, as a Windows menu closes then. Keep the
 /// subscriptions while the menu is open.
@@ -1037,13 +1043,20 @@ pub fn close_with_window<T: 'static>(
     let opened_at = window.bounds();
     // Dropped with the subscription: the menu is closed, and another may be open.
     let menu = Rc::new(());
+    // Track whether the owner window has been observed active since this menu opened. If a menu
+    // opens during an activating click (before the async activation callback delivers) or while
+    // `GetForegroundWindow()` is transiently `NULL` (`InFront::None`), wait the `FLASH` grace
+    // period instead of dismissing instantly on the opening tick.
+    let seen_active = Cell::new(window.is_window_active());
     vec![
         cx.observe_window_activation(window, move |this, window, cx| {
             if window.is_window_active() {
+                seen_active.set(true);
                 return;
             }
             let taken_by = crate::os_popup::in_front();
-            if whose_in_front(window) == InFront::Other {
+            let front = whose_in_front(window);
+            if should_close_immediately(seen_active.get(), front) {
                 log::info!("menu closes: in front of its window is {taken_by}");
                 close(this, window, cx);
                 return;
@@ -1115,7 +1128,7 @@ impl Render for PopupView {
         let main = self.main;
         let state = Rc::clone(&self.state);
         let dismiss = Rc::clone(&self.dismiss);
-        let down = move |e: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+        let down = move |e: &MouseDownEvent, window: &mut Window, cx: &mut App| {
             if state.on_panel(e.position) {
                 return;
             }
@@ -1129,6 +1142,9 @@ impl Render for PopupView {
                 state.monitor.get().scale,
                 state.monitor.get().work,
             );
+            // Let subsequent pointer messages (including the release) pass through immediately so
+            // the main window never drops a button release while the popup closes.
+            pass_mouse_through(window);
             let at = state.in_window(e.position, main, cx);
             dismiss(cx);
             let Some(at) = at else {
@@ -1294,7 +1310,9 @@ pub enum InFront {
     This,
     /// One that belongs to it, as the windows of context menu extensions do.
     Belongs,
-    /// Any other, or none.
+    /// No foreground window right now (transient during Windows focus transitions).
+    None,
+    /// Another program's window.
     Other,
 }
 
@@ -1727,5 +1745,26 @@ mod tests {
         assert_eq!(monitor_at(&monitors, x, y), right);
         let (x, y) = super::screen_point(kept, click, 1.);
         assert_eq!(monitor_at(&monitors, x, y), main, "how it went wrong");
+    }
+
+    #[test]
+    fn deactivation_immediate_close_requires_seen_active_and_other_foreground() {
+        use super::{InFront, should_close_immediately};
+
+        for front in [
+            InFront::This,
+            InFront::Belongs,
+            InFront::None,
+            InFront::Other,
+        ] {
+            assert!(
+                !should_close_immediately(false, front),
+                "before window has been observed active, {front:?} must wait FLASH"
+            );
+        }
+        assert!(!should_close_immediately(true, InFront::This));
+        assert!(!should_close_immediately(true, InFront::Belongs));
+        assert!(!should_close_immediately(true, InFront::None));
+        assert!(should_close_immediately(true, InFront::Other));
     }
 }

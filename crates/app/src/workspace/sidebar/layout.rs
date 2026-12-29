@@ -472,7 +472,20 @@ impl Sidebar {
             .when(lists, |d| {
                 d.hover(|s| s.bg(theme::wash()))
                     .child(self.heading_at.noted())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.on_window(|this, _: &MouseDownEvent, _, cx| {
+                            this.sidebar_menu_button_down(
+                                super::SidebarMenuTrigger::Workspaces,
+                                cx,
+                            );
+                        }),
+                    )
                     .on_click(self.on_window(|this, _: &ClickEvent, _, cx| {
+                        if this.consume_suppressed_menu_click(super::SidebarMenuTrigger::Workspaces)
+                        {
+                            return;
+                        }
                         this.open_workspace_list(super::foot::ListAt::Heading, cx);
                     }))
             })

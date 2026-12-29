@@ -241,7 +241,7 @@ impl Explorer {
         let switcher = fold.switcher() && !self.pane.split && bar.shows(Item::View);
         let mut tools: Vec<AnyElement> = Vec::new();
         if fold.tools_more() {
-            tools.push(more_button("row-more", cx).into_any_element());
+            tools.push(self.render_more_button("row-more", cx).into_any_element());
         }
         for item in &bar.tools {
             let shown = bar.shows(*item);
@@ -330,13 +330,14 @@ impl Explorer {
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let open = self.context_menu.open.as_ref().is_some_and(|m| m.pane_menu);
         let probe = Rc::clone(&self.context_menu.pane_menu_bounds);
         crate::components::IconButton::new("pane-menu", Icon::Hamburger, t!("sel.more"))
             .size(crate::components::IconButtonSize::Medium)
             .quiet()
             .into_div()
             .debug_selector(|| "pane-menu".to_owned())
-            .tooltip_below(t!("sel.more").to_string())
+            .when(!open, |d| d.tooltip_below(t!("sel.more").to_string()))
             .child(
                 gpui::canvas(
                     move |bounds, _, _| probe.set(Some(bounds)),
@@ -352,7 +353,6 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.activate_on_press(cx);
                     cx.stop_propagation();
                     this.pane_menu_mouse_down(window, cx);
                 }),
@@ -492,7 +492,9 @@ impl Explorer {
             Self::bar_space(
                 row
                     // The buttons that didn't fit, in the selection's menu.
-                    .when(layout.more(), |d| d.child(more_button("sel-more", cx))),
+                    .when(layout.more(), |d| {
+                        d.child(self.render_more_button("sel-more", cx))
+                    }),
                 cx,
             )
             .into_any_element(),
@@ -807,16 +809,21 @@ impl Explorer {
     /// The selection's "⋯" or the view tools' was pressed: the menu it opens has what the row
     /// folded into it. The selection's menu gets "Sort by" while Sort is folded (#474); the
     /// folder's background menu has it anyway.
-    pub(super) fn open_more_menu(
+    pub(in crate::explorer) fn open_more_menu(
         &mut self,
         position: gpui::Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.cancel_early_menu();
+        self.context_menu.more_menu_closed_serial = None;
+        self.context_menu.more_menu_suppress_click = false;
         self.row_fold.menu_from_more = true;
         self.open_context_menu(position, window, cx);
         self.row_fold.menu_from_more = false;
+        if let Some(menu) = self.context_menu.open.as_mut() {
+            menu.more_menu = true;
+        }
     }
 
     /// The selection in a narrow pane: "⋯" alone, which opens the selection's context menu under
@@ -829,7 +836,7 @@ impl Explorer {
             .flex()
             .flex_none()
             .items_center()
-            .child(more_button("sel-more", cx))
+            .child(self.render_more_button("sel-more", cx))
             .into_any_element()
     }
 
@@ -1131,30 +1138,42 @@ const fn hide_order(peer: bool, count: usize) -> &'static [Act] {
     }
 }
 
-/// "⋯", for what the pane row has no room for (`id`: the selection's, or the view tools' with
-/// nothing selected): it opens the selection's context menu under it, or the folder's, which
-/// have them all (see [`Explorer::open_more_menu`]).
-fn more_button(id: &'static str, cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
-    crate::components::IconButton::new(id, Icon::More, t!("sel.more"))
-        .size(crate::components::IconButtonSize::Medium)
-        .quiet()
-        .into_div()
-        .tooltip_below(t!("sel.more").to_string())
-        // A screen reader's Enter and the keyboard in the pane row: opens where Shift+F10 would
-        // (#322).
-        .a11y_on_click(open_selection_menu(cx.entity().downgrade()))
-        .toolbar_menu(id, open_selection_menu(cx.entity().downgrade()))
-        // Opens on press, like the other menus.
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.open_more_menu(event.position, window, cx);
-            }),
-        )
+impl Explorer {
+    /// "⋯", for what the pane row has no room for (`id`: the selection's, or the view tools' with
+    /// nothing selected): it opens the selection's context menu under it, or the folder's, which
+    /// have them all (see [`Explorer::open_more_menu`]).
+    fn render_more_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.context_menu.open.as_ref().is_some_and(|m| m.more_menu);
+        crate::components::IconButton::new(id, Icon::More, t!("sel.more"))
+            .size(crate::components::IconButtonSize::Medium)
+            .quiet()
+            .into_div()
+            .when(!open, |d| d.tooltip_below(t!("sel.more").to_string()))
+            // A screen reader's Enter and the keyboard in the pane row: opens where Shift+F10 would
+            // (#322).
+            .a11y_on_click(open_selection_menu(cx.entity().downgrade()))
+            .toolbar_menu(id, open_selection_menu(cx.entity().downgrade()))
+            // Toggle-close on press and open on click (release) so `first_mouse` activation and
+            // unfocused-pane activation complete before the popup opens.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.more_menu_mouse_down(window, cx);
+                }),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.more_menu_click(event.position(), window, cx);
+            }))
+    }
 }
 
-/// Opens "⋯"'s menu where Shift+F10 would: "⋯" pressed by a screen reader or from the keyboard.
+/// Opens or toggles "⋯"'s menu where Shift+F10 would: "⋯" pressed by a screen reader or from the
+/// keyboard.
 fn open_selection_menu(
     this: gpui::WeakEntity<Explorer>,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -1162,6 +1181,14 @@ fn open_selection_menu(
         let size = window.viewport_size();
         let at = gpui::point(size.width / 2., size.height / 3.);
         let _ = this.update(cx, |this, cx| {
+            if this.context_menu.open.as_ref().is_some_and(|m| m.more_menu) {
+                this.close_menu(window, cx);
+                this.context_menu.more_menu_closed_serial = None;
+                return;
+            }
+            if this.context_menu.more_menu_closed_serial.take().is_some() {
+                return;
+            }
             this.open_more_menu(at, window, cx);
         });
     }

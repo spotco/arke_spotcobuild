@@ -593,7 +593,19 @@ impl Sidebar {
             .when(now, |d| d.child(self.foot_here.noted()))
             .children(landing(&key, cx))
             .tooltip(crate::workspace::tooltip(name))
+            .when(now, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    self.on_window(|this, _: &MouseDownEvent, _, cx| {
+                        this.sidebar_menu_button_down(super::SidebarMenuTrigger::Workspaces, cx);
+                    }),
+                )
+            })
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                if now && this.consume_suppressed_menu_click(super::SidebarMenuTrigger::Workspaces)
+                {
+                    return;
+                }
                 click(this, window, cx);
             }))
             .on_mouse_down(
@@ -630,7 +642,19 @@ impl Sidebar {
             .aria_toggled(crate::a11y::toggled(now))
             .when(now, |d| d.child(self.foot_here.noted()))
             .tooltip(crate::workspace::tooltip(label.to_string()))
+            .when(now, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    self.on_window(|this, _: &MouseDownEvent, _, cx| {
+                        this.sidebar_menu_button_down(super::SidebarMenuTrigger::Workspaces, cx);
+                    }),
+                )
+            })
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                if now && this.consume_suppressed_menu_click(super::SidebarMenuTrigger::Workspaces)
+                {
+                    return;
+                }
                 click(this, window, cx);
             }))
             .on_mouse_down(
@@ -773,6 +797,7 @@ impl Workspace {
         let place = place.unwrap_or_else(|| MenuAt::Above(Self::foot_corner(window)));
         let items = self.workspace_list(cx);
         self.open_sidebar_menu_at(place, items, cx);
+        self.tag_sidebar_menu_trigger(super::SidebarMenuTrigger::Workspaces);
         if window.last_input_was_keyboard() {
             self.show_menu_cues();
         }
@@ -796,6 +821,7 @@ impl Workspace {
         };
         if let Some(place) = place {
             self.open_sidebar_menu_at(place, items, cx);
+            self.tag_sidebar_menu_trigger(super::SidebarMenuTrigger::Workspaces);
         }
     }
 

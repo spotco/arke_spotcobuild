@@ -205,6 +205,35 @@ impl Explorer {
         self.open_pane_menu(position, window, cx);
     }
 
+    /// Mouse press on a pane-bar "⋯" (`more_button`): if its menu is open (or was just dismissed
+    /// by this same mouse press via `on_mouse_down_out` / popup dismissal), close it and suppress
+    /// the upcoming `on_click` so the click toggles the menu closed.
+    pub(crate) fn more_menu_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.open.as_ref().is_some_and(|m| m.more_menu) {
+            self.close_menu(window, cx);
+            self.context_menu.more_menu_closed_serial = None;
+            self.context_menu.more_menu_suppress_click = true;
+            return;
+        }
+        self.context_menu.more_menu_suppress_click =
+            self.context_menu.more_menu_closed_serial.take().is_some();
+    }
+
+    /// Click (release) on a pane-bar "⋯" (`more_button`): opens the menu after the window has
+    /// activated on release (`first_mouse` safe) and after unfocused-pane activation has settled,
+    /// unless this click already closed it on press.
+    pub(crate) fn more_menu_click(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.context_menu.more_menu_suppress_click) {
+            return;
+        }
+        self.open_more_menu(position, window, cx);
+    }
+
     /// Toggles the pane bar's compact hamburger menu (keyboard / screen reader activation):
     /// closes it if already open, otherwise opens it at `position`.
     pub(crate) fn toggle_pane_menu(

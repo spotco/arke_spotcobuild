@@ -371,23 +371,34 @@ impl Explorer {
 
     /// Dismiss the menu (Escape, clicking outside): it fades out. Running a command closes it
     /// instantly instead (`run_menu_command`).
-    pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::explorer) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_shell_menu();
         // A drop whose menu closed without an answer is cancelled.
         self.pending_drop = None;
         if let Some(mut menu) = self.context_menu.open.take() {
-            if menu.pane_menu {
+            if menu.pane_menu || menu.more_menu {
                 let serial = menu.serial;
-                self.context_menu.pane_menu_closed_serial = Some(serial);
+                let is_pane = menu.pane_menu;
+                if is_pane {
+                    self.context_menu.pane_menu_closed_serial = Some(serial);
+                } else {
+                    self.context_menu.more_menu_closed_serial = Some(serial);
+                }
                 let weak = cx.weak_entity();
                 // Double-defer so both synchronous `on_mouse_down_out` and deferred
-                // `popup::pass_to` clicks on the hamburger button observe this dismissal before
+                // `popup::pass_to` clicks on the trigger button observe this dismissal before
                 // it resets.
                 gpui::App::defer(cx, move |cx| {
                     gpui::App::defer(cx, move |cx| {
                         let _ = weak.update(cx, |this, _| {
-                            if this.context_menu.pane_menu_closed_serial == Some(serial) {
+                            if is_pane
+                                && this.context_menu.pane_menu_closed_serial == Some(serial)
+                            {
                                 this.context_menu.pane_menu_closed_serial = None;
+                            } else if !is_pane
+                                && this.context_menu.more_menu_closed_serial == Some(serial)
+                            {
+                                this.context_menu.more_menu_closed_serial = None;
                             }
                         });
                     });
