@@ -35,8 +35,9 @@ use rust_i18n::t;
 
 use super::{
     ApplyPaneFilter, CycleFolderSortOrder, Explorer, FocusPaneFilter, FocusPaneSubfolders,
-    IconSize, ToggleSubfolders, ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge,
-    ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode, ViewPhotos, same_folder,
+    IconSize, ToggleShowFiles, ToggleShowFolders, ToggleSubfolders, ViewColumns, ViewDetails,
+    ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode,
+    ViewPhotos, same_folder,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -1325,6 +1326,26 @@ impl Explorer {
         let entries = self.source_entries()?;
         let folders = entries.iter().filter(|e| e.is_dir_like()).count();
         Some((folders, entries.len() - folders))
+    }
+
+    /// Action handler for `ToggleShowFiles` (`Ctrl+Shift+S`).
+    pub(super) fn toggle_show_files_action(
+        &mut self,
+        _: &ToggleShowFiles,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_show_files(cx);
+    }
+
+    /// Action handler for `ToggleShowFolders` (`Ctrl+Alt+Shift+S`).
+    pub(super) fn toggle_show_folders_action(
+        &mut self,
+        _: &ToggleShowFolders,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_show_folders(cx);
     }
 
     /// Toggles visibility of folder rows in this pane only.

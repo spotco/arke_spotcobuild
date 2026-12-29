@@ -3743,6 +3743,42 @@ cmd.toggle_subfolders:
   uk: Перемкнути вкладені папки
   sk: Prepnúť podpriečinky
   cs: Přepnout podsložky
+cmd.toggle_show_files:
+  en: Toggle show files
+  zh-TW: 切換顯示檔案
+  zh-CN: 切换显示文件
+  de: Dateien anzeigen umschalten
+  es: Alternar mostrar archivos
+  pt-BR: Alternar exibição de arquivos
+  ja: ファイルの表示を切り替え
+  ru: "Переключить показ файлов"
+  fr: "Afficher ou masquer les fichiers"
+  ko: "파일 표시 전환"
+  th: "สลับการแสดงไฟล์"
+  vi: Bật/tắt hiển thị tệp
+  it: Mostra o nascondi file
+  pl: Przełącz wyświetlanie plików
+  uk: Перемкнути показ файлів
+  sk: Prepnúť zobrazovanie súborov
+  cs: Přepnout zobrazování souborů
+cmd.toggle_show_folders:
+  en: Toggle show folders
+  zh-TW: 切換顯示資料夾
+  zh-CN: 切换显示文件夹
+  de: Ordner anzeigen umschalten
+  es: Alternar mostrar carpetas
+  pt-BR: Alternar exibição de pastas
+  ja: フォルダーの表示を切り替え
+  ru: "Переключить показ папок"
+  fr: "Afficher ou masquer les dossiers"
+  ko: "폴더 표시 전환"
+  th: "สลับการแสดงโฟลเดอร์"
+  vi: Bật/tắt hiển thị thư mục
+  it: Mostra o nascondi cartelle
+  pl: Przełącz wyświetlanie folderów
+  uk: Перемкнути показ папок
+  sk: Prepnúť zobrazovanie priečinkov
+  cs: Přepnout zobrazování složek
 cmd.cycle_folder_order:
   en: Cycle folders sort order
   zh-TW: 切換資料夾排序方式

@@ -277,6 +277,8 @@ actions!(
         FocusPaneSubfolders,
         ApplyPaneFilter,
         ToggleSubfolders,
+        ToggleShowFiles,
+        ToggleShowFolders,
         CycleFolderSortOrder,
         FocusSearch,
         /// Ctrl+K: the search box, searching the whole computer.
@@ -415,6 +417,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-f", FocusPaneSubfolders, root),
         KeyBinding::new("alt-shift-f", FocusFilter, root),
         KeyBinding::new("ctrl-e", ToggleSubfolders, root),
+        KeyBinding::new("ctrl-shift-s", ToggleShowFiles, root),
+        KeyBinding::new("ctrl-alt-shift-s", ToggleShowFolders, root),
         KeyBinding::new("ctrl-k", FocusComputerSearch, root),
         KeyBinding::new("alt-s", ToggleSearchMode, root),
         KeyBinding::new("ctrl-h", ToggleHidden, root),

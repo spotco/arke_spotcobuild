@@ -260,7 +260,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "toggle_sync_browsing",
         WORKSPACE,
-        ["ctrl-shift-s"],
+        [],
         crate::workspace::ToggleSyncBrowsing
     ),
     command!(
@@ -392,6 +392,18 @@ pub(crate) static COMMANDS: &[Command] = &[
         EXPLORER,
         ["ctrl-e"],
         crate::explorer::ToggleSubfolders
+    ),
+    command!(
+        "toggle_show_files",
+        EXPLORER,
+        ["ctrl-shift-s"],
+        crate::explorer::ToggleShowFiles
+    ),
+    command!(
+        "toggle_show_folders",
+        EXPLORER,
+        ["ctrl-alt-shift-s"],
+        crate::explorer::ToggleShowFolders
     ),
     command!(
         "cycle_folder_order",

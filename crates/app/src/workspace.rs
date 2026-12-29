@@ -155,7 +155,7 @@ actions!(
         SwapPanes,
         /// Dual pane: the other pane opens this one's folder (#2055).
         SameFolderInOtherPane,
-        /// Dual pane: browsing in one side repeats in the other (Ctrl+Shift+S).
+        /// Dual pane: browsing in one side repeats in the other (unbound by default; runnable via Command Palette).
         ToggleSyncBrowsing,
         /// Dual pane: mark what differs between the two folders (Ctrl+Shift+D).
         CompareFolders,
@@ -214,7 +214,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
         KeyBinding::new("ctrl-shift-tab", PrevTab, ctx),
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
-        KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),

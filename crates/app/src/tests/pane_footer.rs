@@ -1399,3 +1399,50 @@ fn toggling_category_on_zero_hit_search_does_not_lock_out_first_hit_highlight(
         "toggling category on 0 hits must not lock picked=true"
     );
 }
+
+/// `Ctrl+Shift+S` toggles files visibility and `Ctrl+Alt+Shift+S` toggles folders visibility in
+/// the active pane only.
+#[gpui::test]
+fn ctrl_shift_s_and_ctrl_alt_shift_s_toggle_files_and_folders(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![dir("alpha_dir"), file("alpha.txt", 10), file("beta.md", 20)],
+    );
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha_dir", "alpha.txt", "beta.md"]
+    );
+
+    // Ctrl+Shift+S hides files (leaving only folders).
+    cx.simulate_keystrokes("ctrl-shift-s");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha_dir"]);
+
+    // Ctrl+Shift+S again restores files.
+    cx.simulate_keystrokes("ctrl-shift-s");
+    settle(cx);
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha_dir", "alpha.txt", "beta.md"]
+    );
+
+    // Ctrl+Alt+Shift+S hides folders (leaving only files).
+    cx.simulate_keystrokes("ctrl-alt-shift-s");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha.txt", "beta.md"]);
+
+    // Ctrl+Alt+Shift+S again restores folders.
+    cx.simulate_keystrokes("ctrl-alt-shift-s");
+    settle(cx);
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha_dir", "alpha.txt", "beta.md"]
+    );
+}
