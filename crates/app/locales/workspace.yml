@@ -3113,6 +3113,78 @@ cmd.new_pane_beside:
   uk: Нова панель поруч
   sk: Nový panel vedľa
   cs: Nový panel vedle
+cmd.focus_pane_left:
+  en: Focus pane to the left
+  zh-TW: 聚焦左側窗格
+  zh-CN: 聚焦左侧窗格
+  de: Bereich links fokussieren
+  es: Enfocar el panel de la izquierda
+  pt-BR: Focar o painel à esquerda
+  ja: 左のペインにフォーカス
+  ru: "Фокус на панель слева"
+  fr: "Activer le volet à gauche"
+  ko: "왼쪽 창으로 포커스 이동"
+  th: "โฟกัสบานหน้าต่างด้านซ้าย"
+  vi: Chuyển tiêu điểm sang ngăn bên trái
+  it: Attiva riquadro a sinistra
+  pl: Przenieś fokus na okienko po lewej
+  uk: Фокус на панель ліворуч
+  sk: Zamerať panel vľavo
+  cs: Zaměřit panel vlevo
+cmd.focus_pane_right:
+  en: Focus pane to the right
+  zh-TW: 聚焦右側窗格
+  zh-CN: 聚焦右侧窗格
+  de: Bereich rechts fokussieren
+  es: Enfocar el panel de la derecha
+  pt-BR: Focar o painel à direita
+  ja: 右のペインにフォーカス
+  ru: "Фокус на панель справа"
+  fr: "Activer le volet à droite"
+  ko: "오른쪽 창으로 포커스 이동"
+  th: "โฟกัสบานหน้าต่างด้านขวา"
+  vi: Chuyển tiêu điểm sang ngăn bên phải
+  it: Attiva riquadro a destra
+  pl: Przenieś fokus na okienko po prawej
+  uk: Фокус на панель праворуч
+  sk: Zamerať panel vpravo
+  cs: Zaměřit panel vpravo
+cmd.focus_pane_up:
+  en: Focus pane above
+  zh-TW: 聚焦上方窗格
+  zh-CN: 聚焦上方窗格
+  de: Bereich oben fokussieren
+  es: Enfocar el panel superior
+  pt-BR: Focar o painel acima
+  ja: 上のペインにフォーカス
+  ru: "Фокус на панель сверху"
+  fr: "Activer le volet au-dessus"
+  ko: "위쪽 창으로 포커스 이동"
+  th: "โฟกัสบานหน้าต่างด้านบน"
+  vi: Chuyển tiêu điểm sang ngăn phía trên
+  it: Attiva riquadro sopra
+  pl: Przenieś fokus na okienko powyżej
+  uk: Фокус на панель зверху
+  sk: Zamerať panel hore
+  cs: Zaměřit panel nahoře
+cmd.focus_pane_down:
+  en: Focus pane below
+  zh-TW: 聚焦下方窗格
+  zh-CN: 聚焦下方窗格
+  de: Bereich unten fokussieren
+  es: Enfocar el panel inferior
+  pt-BR: Focar o painel abaixo
+  ja: 下のペインにフォーカス
+  ru: "Фокус на панель снизу"
+  fr: "Activer le volet en dessous"
+  ko: "아래쪽 창으로 포커스 이동"
+  th: "โฟกัสบานหน้าต่างด้านล่าง"
+  vi: Chuyển tiêu điểm sang ngăn phía dưới
+  it: Attiva riquadro sotto
+  pl: Przenieś fokus na okienko poniżej
+  uk: Фокус на панель знизу
+  sk: Zamerať panel dole
+  cs: Zaměřit panel dole
 cmd.swap_panes:
   en: Swap the two panes
   zh-TW: 交換兩側窗格

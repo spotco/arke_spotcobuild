@@ -143,6 +143,14 @@ actions!(
         ToggleSplit,
         /// Alt+Shift+N: duplicates the active pane's folder into a new docked pane on the right.
         NewPaneBeside,
+        /// Alt+Left: focus the pane to the left using GlazeWM geometric targeting.
+        FocusPaneLeft,
+        /// Alt+Right: focus the pane to the right using GlazeWM geometric targeting.
+        FocusPaneRight,
+        /// Alt+Up: focus the pane above using GlazeWM geometric targeting.
+        FocusPaneUp,
+        /// Alt+Down: focus the pane below using GlazeWM geometric targeting.
+        FocusPaneDown,
         /// Dual pane: the left side goes to the right and the right one to the left (#2055).
         SwapPanes,
         /// Dual pane: the other pane opens this one's folder (#2055).
@@ -178,6 +186,7 @@ actions!(
 
 pub(crate) fn bind_keys(cx: &mut App) {
     crate::components::dialog::bind_keys(cx);
+    crate::components::dropdown::bind_keys(cx);
     settings_panel::bind_keys(cx);
     #[cfg(windows)]
     uninstall_page::bind_keys(cx);
@@ -195,6 +204,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-p", OpenCommandPalette, ctx),
         KeyBinding::new("ctrl-n", OpenNewItemPalette, ctx),
         KeyBinding::new("alt-shift-n", NewPaneBeside, ctx),
+        KeyBinding::new("alt-left", FocusPaneLeft, ctx),
+        KeyBinding::new("alt-right", FocusPaneRight, ctx),
+        KeyBinding::new("alt-up", FocusPaneUp, ctx),
+        KeyBinding::new("alt-down", FocusPaneDown, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),

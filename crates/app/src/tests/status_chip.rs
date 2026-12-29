@@ -415,9 +415,10 @@ fn the_setting_hides_the_row(cx: &mut TestAppContext) {
     assert_eq!(row_text(cx).as_deref(), Some("3 items"));
 }
 
-/// Split view: each pane counts its own folder, in a row under its own list.
+/// Split view: only the active pane renders the bottom status row; switching active panes moves
+/// the bottom bar to the newly focused pane immediately.
 #[gpui::test]
-fn each_split_pane_has_its_own_row(cx: &mut TestAppContext) {
+fn split_view_shows_status_row_only_on_active_pane(cx: &mut TestAppContext) {
     let (ws, left, cx) = open(cx, 1600.);
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
@@ -427,17 +428,28 @@ fn each_split_pane_has_its_own_row(cx: &mut TestAppContext) {
     });
     wait_until(cx, &right, "right pane", loaded(OTHER));
     settle(cx);
-    // Left to right: the left pane's row, then the right one's.
-    assert_eq!(status_rows(cx), ["3 items", "2 items"]);
-    // A selection on one side shows in its row only.
+    // Right pane is active: only its status row is rendered.
+    assert_eq!(status_rows(cx), ["2 items"]);
+    let right_row = bounds(cx, "status-row");
+    assert!(
+        right_row.size.width < px(1600.) / 2.,
+        "status row belongs to active pane only: {right_row:?}"
+    );
+    // A selection on the active right pane shows in its row.
     select(cx, &right, &["file_000000.txt"]);
     let rows = status_rows(cx);
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows[1].contains("1 file, 0B"), "{rows:?}");
-    assert_eq!(rows[0], "3 items");
-    // The row found is one pane's, not one across both.
-    let row = bounds(cx, "status-row");
-    assert!(row.size.width < px(1600.) / 2., "a row per pane: {row:?}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("1 file, 0B"), "{rows:?}");
+
+    // Switching active pane to the left moves the status row to the left pane immediately.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert_eq!(status_rows(cx), ["3 items"]);
+    let left_row = bounds(cx, "status-row");
+    assert!(
+        left_row.right() <= right_row.left() + px(2.),
+        "status row moved to left pane: left={left_row:?} right={right_row:?}"
+    );
 }
 
 /// Shows [`LONG`]'s 60 files: more than fit.

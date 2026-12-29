@@ -905,6 +905,24 @@ impl Explorer {
         w > px(0.) && w < ultra_compact_w()
     }
 
+    /// Whether the bottom-left pane filter bar is currently expanded to fill the full footer
+    /// width (focused in a narrow `compact` or `ultra_compact` pane).
+    pub(super) fn pane_filter_expanded(&self, window: &Window, cx: &App) -> bool {
+        let blank_disc = !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty());
+        if self.search.mode || self.failed.is_some() || blank_disc {
+            return false;
+        }
+        (self.footer_compact() || self.footer_ultra_compact())
+            && self
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+    }
+
     /// Renders the bottom-left pane filter input and adjacent Toggle Subfolders control.
     #[expect(
         clippy::too_many_lines,
@@ -933,6 +951,7 @@ impl Explorer {
         let active = self.pane_filter_active();
         let ultra_compact = self.footer_ultra_compact();
         let compact = self.footer_compact();
+        let expanded = (compact || ultra_compact) && focused;
         let collapsed = ultra_compact && !focused && !active;
         let box_w = if collapsed {
             theme::s_20()
@@ -951,23 +970,23 @@ impl Explorer {
             .key_context("PaneFilter")
             .on_action(cx.listener(Self::filter_to_list))
             .on_action(cx.listener(Self::apply_pane_filter_action))
-            .w(box_w)
+            .when(expanded, |d| d.flex_1().min_w_0())
+            .when(!expanded, |d| d.w(box_w).flex_none())
             .h(theme::s_20())
             .when(collapsed, gpui::Styled::justify_center)
             .when(!collapsed, |d| {
-                d.px(if ultra_compact {
+                d.px(if ultra_compact && !expanded {
                     theme::s_4()
                 } else {
                     theme::s_6()
                 })
-                .gap(if ultra_compact {
+                .gap(if ultra_compact && !expanded {
                     theme::s_2()
                 } else {
                     theme::s_4()
                 })
             })
             .overflow_hidden()
-            .flex_none()
             .flex()
             .items_center()
             .rounded(theme::r_4())
@@ -989,6 +1008,7 @@ impl Explorer {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    this.close_footer_view_menu(None, cx);
                     let focus = this.footer.filter_input.read(cx).focus_handle(cx);
                     if !focus.is_focused(window) {
                         window.focus(&focus, cx);
@@ -1018,9 +1038,9 @@ impl Explorer {
 
         let subfolders_item = self.render_subfolders_item(cx);
         let show_filter_actions = active && !collapsed;
-        let show_edit_actions = show_filter_actions && focused && !compact && !ultra_compact;
+        let show_edit_actions = show_filter_actions && focused;
 
-        let pin_item = (show_filter_actions && !ultra_compact).then(|| {
+        let pin_item = (show_filter_actions && (expanded || !ultra_compact)).then(|| {
             let pinned = self.footer.keep_filter_on_nav;
             let tip = if pinned {
                 t!("footer.filter_retain")
@@ -1125,7 +1145,8 @@ impl Explorer {
             div()
                 .id("pane-filter-group")
                 .debug_selector(|| "pane-filter-group".to_owned())
-                .flex_none()
+                .when(expanded, |d| d.flex_1().min_w_0())
+                .when(!expanded, gpui::Styled::flex_none)
                 .flex()
                 .items_center()
                 .gap(theme::s_2())

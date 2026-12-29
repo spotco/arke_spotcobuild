@@ -126,6 +126,7 @@ mod tree;
 pub(crate) use sizes::{FolderSize, outdate as outdate_sizes};
 mod version_marks;
 mod view;
+pub(crate) use view::unfocused_pane_opacity;
 mod viewopts;
 
 pub(crate) use dnd::{

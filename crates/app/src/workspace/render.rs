@@ -14,10 +14,10 @@ use rust_i18n::t;
 use super::sidebar::SidebarAction;
 use super::tooltips::{note_drop, note_menu_open};
 use super::{
-    ClearShelf, CompareFolders, DraggedTab, DuplicateTab, GoHome, OpenPalette, OpenSetupGuide,
-    OpenTerminal, OpenWorkspaces, SameFolderInOtherPane, SelectDifferences, ShelfCopyHere,
-    ShelfMoveHere, SwapPanes, ToggleSplit, ToggleSyncBrowsing, Workspace, drag_area, sidebar,
-    strip_drag_area, tabmove, tabstrip,
+    ClearShelf, CompareFolders, DraggedTab, DuplicateTab, FocusPaneDown, FocusPaneLeft,
+    FocusPaneRight, FocusPaneUp, GoHome, OpenPalette, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
+    SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes, ToggleSplit,
+    ToggleSyncBrowsing, Workspace, drag_area, sidebar, strip_drag_area, tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
 use crate::settings::SettingsStore;
@@ -206,6 +206,18 @@ impl Render for Workspace {
                 this.toggle_split_here(window, cx);
             }))
             .on_action(cx.listener(Self::new_pane_beside))
+            .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| {
+                this.focus_pane_direction(super::dock::FocusDirection::Left, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneRight, window, cx| {
+                this.focus_pane_direction(super::dock::FocusDirection::Right, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneUp, window, cx| {
+                this.focus_pane_direction(super::dock::FocusDirection::Up, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneDown, window, cx| {
+                this.focus_pane_direction(super::dock::FocusDirection::Down, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &SwapPanes, window, cx| {
                 this.swap_sides(window, cx);
             }))

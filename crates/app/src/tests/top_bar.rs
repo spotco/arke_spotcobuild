@@ -505,35 +505,58 @@ fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
     }
 }
 
-/// Split view: only the active pane has the accent edge, as a thin outline over the paper (never
-/// a shadow, which tints the translucent paper through), and a faint tint of its paper under
-/// the rows, on the same pane (D779).
+/// Split view: no orange outline or wash on the active pane; instead the unfocused pane is dimmed
+/// by `Settings::unfocused_pane_opacity` (default 35%), while single-pane windows stay at `1.0`.
+/// Clicking the unfocused pane immediately activates it and swaps dimming cleanly.
 #[gpui::test]
-fn the_active_pane_has_a_thin_outline_and_a_faint_tint(cx: &mut TestAppContext) {
+fn unfocused_pane_dims_without_orange_highlight_and_clicks_activate(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
     assert!(cx.debug_bounds("active-pane-outline").is_none(), "unsplit");
     assert!(cx.debug_bounds("active-pane-tint").is_none(), "unsplit");
-    split(&ws, &left, cx);
-    let outline = bounds(cx, "active-pane-outline");
-    assert!(outline.size.width < px(1600.) / 2.);
-    assert!(outline.top() >= px(0.));
-    assert_eq!(
-        bounds(cx, "active-pane-tint"),
-        outline,
-        "the tint covers the active pane's paper, the one with the edge"
-    );
-    let tint = crate::theme::active_paper_tint();
+    assert!(cx.debug_bounds("unfocused-pane").is_none(), "unsplit");
+    assert_eq!(left.read_with(cx, Explorer::pane_opacity), 1.0);
+
+    let right = split(&ws, &left, cx);
     assert!(
-        tint.a > 0. && tint.a < crate::theme::signal_tint().a,
-        "faint: fainter than the layout editor's tint"
+        cx.debug_bounds("active-pane-outline").is_none(),
+        "no orange outline on active pane"
     );
-    // Unsplit again: the one pane left is no longer marked.
-    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
-    right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    assert!(
+        cx.debug_bounds("active-pane-tint").is_none(),
+        "no orange wash on active pane"
+    );
+    assert!(
+        cx.debug_bounds("unfocused-pane").is_some(),
+        "unfocused pane is marked and dimmed"
+    );
+    assert_eq!(right.read_with(cx, Explorer::pane_opacity), 1.0);
+    assert!((left.read_with(cx, Explorer::pane_opacity) - 0.35).abs() < 1e-5);
+
+    // Custom JSON setting value (e.g. 60 -> 0.60) updates unfocused dimming immediately.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.unfocused_pane_opacity = 60, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(right.read_with(cx, Explorer::pane_opacity), 1.0);
+    assert!((left.read_with(cx, Explorer::pane_opacity) - 0.60).abs() < 1e-5);
+
+    // Clicking anywhere in the unfocused dimmed pane immediately activates it, restoring 1.0
+    // opacity and dimming the previously active pane.
+    let dim_bounds = bounds(cx, "unfocused-pane");
+    press(cx, dim_bounds.center());
+    assert_eq!(left.read_with(cx, Explorer::pane_opacity), 1.0);
+    assert!((right.read_with(cx, Explorer::pane_opacity) - 0.60).abs() < 1e-5);
+
+    // Unsplit again: single pane stays at full 1.0 opacity with no unfocused-pane dimming.
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     settle(cx);
     assert!(cx.debug_bounds("active-pane-outline").is_none());
     assert!(cx.debug_bounds("active-pane-tint").is_none());
+    assert!(cx.debug_bounds("unfocused-pane").is_none());
+    assert_eq!(left.read_with(cx, Explorer::pane_opacity), 1.0);
 }
 
 /// #646: the path bar is a field at rest in each pane of a split tab, with the search box's
@@ -1412,19 +1435,16 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     assert!(folded(cx), "folded");
     let actions = bounds(cx, "selection-actions");
     assert!(actions.size.width < px(100.), "only ⋯: {actions:?}");
-    // The status rows a screen reader finds, the left pane's first.
+    // Only the active pane renders its status row (with the active selection summary).
     let rows = super::status_chip::status_rows(cx);
-    assert_eq!(rows.len(), 2, "a row per pane: {rows:?}");
-    for (view, text) in [&left, &right].into_iter().zip(&rows) {
-        let count = view.update(cx, |v, _| v.selection.len());
-        if count > 0 {
-            let selected = tn!("props.n_files", count).into_owned();
-            assert!(
-                text.contains(&selected),
-                "the chip says {selected:?}: {text:?}"
-            );
-        }
-    }
+    assert_eq!(rows.len(), 1, "active pane only: {rows:?}");
+    let active_count = ws.update(cx, |ws, cx| ws.active_view().read(cx).selection.len());
+    assert!(active_count > 0);
+    let selected = tn!("props.n_files", active_count).into_owned();
+    assert!(
+        rows[0].contains(&selected),
+        "the chip says {selected:?}: {rows:?}"
+    );
     // Both panes may hold a selection: whichever "⋯" is pressed opens its own pane's menu.
     let menus = |cx: &mut VisualTestContext| {
         [&left, &right]

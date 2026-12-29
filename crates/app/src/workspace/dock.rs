@@ -75,6 +75,140 @@ pub(crate) fn clamp_split_ratio(axis: DockAxis, extent: Pixels, ratio: f32) -> f
     ratio.clamp(least, 1. - least)
 }
 
+/// Direction for GlazeWM-style geometric pane focus navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FocusDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Axis-aligned rectangle in logical pixels used for geometric pane focus targeting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FocusRect {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
+}
+
+impl FocusRect {
+    #[cfg(test)]
+    pub(crate) const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn from_bounds(bounds: Bounds<Pixels>) -> Self {
+        Self {
+            left: f32::from(bounds.left()),
+            top: f32::from(bounds.top()),
+            right: f32::from(bounds.right()),
+            bottom: f32::from(bounds.bottom()),
+        }
+    }
+
+    fn width(self) -> f32 {
+        (self.right - self.left).max(0.)
+    }
+
+    fn height(self) -> f32 {
+        (self.bottom - self.top).max(0.)
+    }
+
+    fn center_x(self) -> f32 {
+        f32::midpoint(self.left, self.right)
+    }
+
+    fn center_y(self) -> f32 {
+        f32::midpoint(self.top, self.bottom)
+    }
+}
+
+/// Shortest 1D distance from `value` to the closed interval `[min, max]`.
+fn axis_distance(value: f32, min: f32, max: f32) -> f32 {
+    if value < min {
+        min - value
+    } else if value > max {
+        value - max
+    } else {
+        0.
+    }
+}
+
+/// Selects the index in `candidates` that `spotco/glazewm`'s geometric focus algorithm targets
+/// from `origin` in `direction`.
+///
+/// - Anchor is the midpoint of `origin`'s edge in `direction`.
+/// - Candidates must lie wholly in `direction` (within a `1.0` px rounding/splitter tolerance).
+/// - Picks the eligible candidate minimizing
+///   `(squared_dist_from_anchor_to_rect, primary_distance, secondary_distance, input_order_index)`.
+pub(crate) fn geometric_focus_target_index(
+    origin: FocusRect,
+    candidates: &[FocusRect],
+    direction: FocusDirection,
+) -> Option<usize> {
+    const EDGE_EPS: f32 = 1.0;
+
+    let (anchor_x, anchor_y) = match direction {
+        FocusDirection::Up => (origin.center_x(), origin.top),
+        FocusDirection::Down => (origin.center_x(), origin.bottom),
+        FocusDirection::Left => (origin.left, origin.center_y()),
+        FocusDirection::Right => (origin.right, origin.center_y()),
+    };
+
+    let mut best: Option<(usize, f32, f32, f32)> = None;
+    for (idx, &cand) in candidates.iter().enumerate() {
+        let (eligible, primary, secondary) = match direction {
+            FocusDirection::Up => (
+                cand.bottom <= origin.top + EDGE_EPS,
+                (origin.top - cand.bottom).max(0.),
+                (cand.center_x() - origin.center_x()).abs(),
+            ),
+            FocusDirection::Down => (
+                cand.top >= origin.bottom - EDGE_EPS,
+                (cand.top - origin.bottom).max(0.),
+                (cand.center_x() - origin.center_x()).abs(),
+            ),
+            FocusDirection::Left => (
+                cand.right <= origin.left + EDGE_EPS,
+                (origin.left - cand.right).max(0.),
+                (cand.center_y() - origin.center_y()).abs(),
+            ),
+            FocusDirection::Right => (
+                cand.left >= origin.right - EDGE_EPS,
+                (cand.left - origin.right).max(0.),
+                (cand.center_y() - origin.center_y()).abs(),
+            ),
+        };
+        if !eligible {
+            continue;
+        }
+        let dx = axis_distance(anchor_x, cand.left, cand.right);
+        let dy = axis_distance(anchor_y, cand.top, cand.bottom);
+        let sq_dist = dx * dx + dy * dy;
+
+        let better = match best {
+            None => true,
+            Some((best_idx, best_sq, best_pri, best_sec)) => sq_dist
+                .total_cmp(&best_sq)
+                .then_with(|| primary.total_cmp(&best_pri))
+                .then_with(|| secondary.total_cmp(&best_sec))
+                .then_with(|| idx.cmp(&best_idx))
+                .is_lt(),
+        };
+        if better {
+            best = Some((idx, sq_dist, primary, secondary));
+        }
+    }
+    best.map(|(idx, ..)| idx)
+}
+
 /// Split orientation of a [`DockNode::Split`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -156,6 +290,55 @@ impl DockNode {
             Self::Split { first, second, .. } => {
                 first.collect_leaves(out);
                 second.collect_leaves(out);
+            }
+        }
+    }
+
+    fn compute_rects(&self, rect: FocusRect, out: &mut Vec<(DockLeafId, FocusRect)>) {
+        match self {
+            Self::Leaf { id, .. } => out.push((*id, rect)),
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                let r = if ratio.is_finite() {
+                    ratio.clamp(DOCK_RATIO_MIN, DOCK_RATIO_MAX)
+                } else {
+                    0.5
+                };
+                let (first_rect, second_rect) = match axis {
+                    DockAxis::Horizontal => {
+                        let split_x = rect.left + rect.width() * r;
+                        (
+                            FocusRect {
+                                right: split_x,
+                                ..rect
+                            },
+                            FocusRect {
+                                left: split_x,
+                                ..rect
+                            },
+                        )
+                    }
+                    DockAxis::Vertical => {
+                        let split_y = rect.top + rect.height() * r;
+                        (
+                            FocusRect {
+                                bottom: split_y,
+                                ..rect
+                            },
+                            FocusRect {
+                                top: split_y,
+                                ..rect
+                            },
+                        )
+                    }
+                };
+                first.compute_rects(first_rect, out);
+                second.compute_rects(second_rect, out);
             }
         }
     }
@@ -623,6 +806,13 @@ impl DockTree {
     pub(crate) fn leaves(&self) -> Vec<DockLeafId> {
         let mut out = Vec::new();
         self.root.collect_leaves(&mut out);
+        out
+    }
+
+    /// Computes exact geometric rectangles for every leaf in reading order inside `area`.
+    pub(crate) fn layout_rects(&self, area: FocusRect) -> Vec<(DockLeafId, FocusRect)> {
+        let mut out = Vec::new();
+        self.root.compute_rects(area, &mut out);
         out
     }
 
@@ -1430,6 +1620,72 @@ impl Workspace {
         }
         if let Some(beside) = self.beside(self.spot_in_use()) {
             self.activate_pane(beside.tab, beside.pane, window, cx);
+        }
+    }
+
+    /// GlazeWM-style spatial pane focus (`Alt+Arrows`): focuses the best neighboring pane in
+    /// `direction` using painted leaf bounds (falling back to exact `DockTree` split geometry when
+    /// not yet painted), or switches left/right in legacy 2-pane split mode.
+    pub(crate) fn focus_pane_direction(
+        &mut self,
+        direction: FocusDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.full_page_shown() {
+            return;
+        }
+        if let Some(dock) = &self.dock {
+            let active_leaf = dock.active_leaf;
+            let leaves = dock.leaves();
+            let painted: Option<Vec<(DockLeafId, FocusRect)>> = {
+                let cache = self.dock_bounds.borrow();
+                leaves
+                    .iter()
+                    .map(|&id| {
+                        let b = cache.leaf_bounds(id)?;
+                        (b.size.width > px(0.) && b.size.height > px(0.))
+                            .then(|| (id, FocusRect::from_bounds(b)))
+                    })
+                    .collect()
+            };
+            let rects = painted.unwrap_or_else(|| {
+                dock.layout_rects(FocusRect {
+                    left: 0.,
+                    top: 0.,
+                    right: 1000.,
+                    bottom: 1000.,
+                })
+            });
+            let Some(&(_, origin)) = rects.iter().find(|&&(id, _)| id == active_leaf) else {
+                return;
+            };
+            let mut other_ids = Vec::with_capacity(rects.len().saturating_sub(1));
+            let mut other_rects = Vec::with_capacity(rects.len().saturating_sub(1));
+            for (id, rect) in rects {
+                if id != active_leaf {
+                    other_ids.push(id);
+                    other_rects.push(rect);
+                }
+            }
+            if let Some(target_ix) = geometric_focus_target_index(origin, &other_rects, direction) {
+                self.activate_dock_leaf(other_ids[target_ix], window, cx);
+            }
+            return;
+        }
+        let shown = self.shown();
+        if !shown.is_two() {
+            return;
+        }
+        let target_side = match (direction, shown.active()) {
+            (FocusDirection::Left, 1) => Some(0),
+            (FocusDirection::Right, 0) => Some(1),
+            _ => None,
+        };
+        if let Some(side) = target_side
+            && let Some(spot) = shown.get(side)
+        {
+            self.activate_spot(spot, window, cx);
         }
     }
 
@@ -2463,5 +2719,139 @@ mod tests {
         } else {
             panic!("expected root split");
         }
+    }
+
+    #[test]
+    fn geometric_focus_l_shape_and_midpoint_tie_breaking() {
+        // L-shape: TL (0,0)-(500,500), BL (0,500)-(500,1000), Right (500,0)-(1000,1000).
+        let tl = FocusRect::new(0., 0., 500., 500.);
+        let bl = FocusRect::new(0., 500., 500., 1000.);
+        let right = FocusRect::new(500., 0., 1000., 1000.);
+
+        assert_eq!(
+            geometric_focus_target_index(tl, &[bl, right], FocusDirection::Down),
+            Some(0)
+        );
+        assert_eq!(
+            geometric_focus_target_index(tl, &[bl, right], FocusDirection::Right),
+            Some(1)
+        );
+        assert_eq!(
+            geometric_focus_target_index(tl, &[bl, right], FocusDirection::Left),
+            None
+        );
+        assert_eq!(
+            geometric_focus_target_index(tl, &[bl, right], FocusDirection::Up),
+            None
+        );
+
+        assert_eq!(
+            geometric_focus_target_index(bl, &[tl, right], FocusDirection::Up),
+            Some(0)
+        );
+        assert_eq!(
+            geometric_focus_target_index(bl, &[tl, right], FocusDirection::Right),
+            Some(1)
+        );
+        assert_eq!(
+            geometric_focus_target_index(bl, &[tl, right], FocusDirection::Down),
+            None
+        );
+
+        // From Right going Left: midpoint (500, 500) touches both TL and BL equally; tie-breaks
+        // deterministically by input order (index 0).
+        assert_eq!(
+            geometric_focus_target_index(right, &[tl, bl], FocusDirection::Left),
+            Some(0)
+        );
+        assert_eq!(
+            geometric_focus_target_index(right, &[bl, tl], FocusDirection::Left),
+            Some(0)
+        );
+        assert_eq!(
+            geometric_focus_target_index(right, &[tl, bl], FocusDirection::Right),
+            None
+        );
+
+        // Asymmetric left split (30/70): Right's midpoint y=500 lies strictly inside BL (300..1000),
+        // so Right -> Left must pick BL over TL regardless of input order.
+        let tl_small = FocusRect::new(0., 0., 500., 300.);
+        let bl_tall = FocusRect::new(0., 300., 500., 1000.);
+        assert_eq!(
+            geometric_focus_target_index(right, &[tl_small, bl_tall], FocusDirection::Left),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn geometric_focus_2x2_grid_and_nested_splits() {
+        let tl = FocusRect::new(0., 0., 500., 500.);
+        let tr = FocusRect::new(500., 0., 1000., 500.);
+        let bl = FocusRect::new(0., 500., 500., 1000.);
+        let br = FocusRect::new(500., 500., 1000., 1000.);
+
+        assert_eq!(
+            geometric_focus_target_index(tl, &[tr, bl, br], FocusDirection::Right),
+            Some(0)
+        );
+        assert_eq!(
+            geometric_focus_target_index(tl, &[tr, bl, br], FocusDirection::Down),
+            Some(1)
+        );
+        assert_eq!(
+            geometric_focus_target_index(br, &[tl, tr, bl], FocusDirection::Up),
+            Some(1)
+        );
+        assert_eq!(
+            geometric_focus_target_index(br, &[tl, tr, bl], FocusDirection::Left),
+            Some(2)
+        );
+        assert_eq!(
+            geometric_focus_target_index(br, &[tl, tr, bl], FocusDirection::Right),
+            None
+        );
+        assert_eq!(
+            geometric_focus_target_index(br, &[tl, tr, bl], FocusDirection::Down),
+            None
+        );
+
+        // Nested splits via `DockTree::layout_rects` (3 columns where middle column is split
+        // vertically): moving right from left pane targets the nearest middle pane; moving right
+        // from top-middle reaches the far-right column cleanly.
+        let mut tree = DockTree::new_single(vec![1], 1);
+        let left = tree.active_leaf;
+        let mid_top = tree.split_leaf(left, DockZone::Right, 2).expect("mid");
+        let far_right = tree.split_leaf(mid_top, DockZone::Right, 3).expect("far");
+        let mid_bot = tree.split_leaf(mid_top, DockZone::Bottom, 4).expect("bot");
+        let rects = tree.layout_rects(FocusRect::new(0., 0., 1000., 1000.));
+        assert_eq!(rects.len(), 4);
+
+        let rect_of = |leaf| rects.iter().find(|&&(id, _)| id == leaf).unwrap().1;
+        let others = |skip| -> (Vec<DockLeafId>, Vec<FocusRect>) {
+            rects.iter().filter(|&&(id, _)| id != skip).copied().unzip()
+        };
+
+        let (ids, cands) = others(mid_top);
+        let target = geometric_focus_target_index(rect_of(mid_top), &cands, FocusDirection::Right)
+            .map(|i| ids[i]);
+        assert_eq!(target, Some(far_right));
+
+        let (ids, cands) = others(mid_top);
+        let target = geometric_focus_target_index(rect_of(mid_top), &cands, FocusDirection::Down)
+            .map(|i| ids[i]);
+        assert_eq!(target, Some(mid_bot));
+
+        let (ids, cands) = others(mid_bot);
+        let target = geometric_focus_target_index(rect_of(mid_bot), &cands, FocusDirection::Left)
+            .map(|i| ids[i]);
+        assert_eq!(target, Some(left));
+
+        // 0.75 px overlap tolerance (splitter/subpixel rounding) still accepts adjacent candidate.
+        let origin = FocusRect::new(0., 0., 500.5, 500.);
+        let slightly_overlapping = FocusRect::new(499.75, 0., 1000., 500.);
+        assert_eq!(
+            geometric_focus_target_index(origin, &[slightly_overlapping], FocusDirection::Right),
+            Some(0)
+        );
     }
 }

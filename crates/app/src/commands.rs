@@ -226,6 +226,30 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["alt-shift-n"],
         crate::workspace::NewPaneBeside
     ),
+    command!(
+        "focus_pane_left",
+        WORKSPACE,
+        ["alt-left"],
+        crate::workspace::FocusPaneLeft
+    ),
+    command!(
+        "focus_pane_right",
+        WORKSPACE,
+        ["alt-right"],
+        crate::workspace::FocusPaneRight
+    ),
+    command!(
+        "focus_pane_up",
+        WORKSPACE,
+        ["alt-up"],
+        crate::workspace::FocusPaneUp
+    ),
+    command!(
+        "focus_pane_down",
+        WORKSPACE,
+        ["alt-down"],
+        crate::workspace::FocusPaneDown
+    ),
     command!("swap_panes", WORKSPACE, [], crate::workspace::SwapPanes),
     command!(
         "same_folder_in_other_pane",
@@ -652,6 +676,10 @@ const MOVES_FOCUS: &[&str] = &[
     "focus_computer_search",
     "global_search",
     "focus_other_pane",
+    "focus_pane_left",
+    "focus_pane_right",
+    "focus_pane_up",
+    "focus_pane_down",
     "show_shelf",
 ];
 

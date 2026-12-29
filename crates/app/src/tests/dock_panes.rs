@@ -1680,4 +1680,240 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
         ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count()),
         leaves_before
     );
+    // Close Settings to return to the docked panes.
+    cx.dispatch_action(crate::workspace::CloseTab);
+    settle(cx);
+
+    // 4. Pinned tab: Alt+Shift+N splits a new unpinned pane to the right while the pinned tab
+    //    stays pinned.
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(left, window, cx);
+        let active_ix = ws.active;
+        ws.toggle_pin(active_ix, cx);
+    });
+    settle(cx);
+    let leaves_before_pin = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    cx.simulate_keystrokes("alt-shift-n");
+    wait_active(&ws, cx, r"C:\alpha");
+    ws.read_with(cx, |ws, cx| {
+        assert_eq!(ws.dock().unwrap().leaf_count(), leaves_before_pin + 1);
+        let pinned = pinned_tabs(ws, cx);
+        assert!(pinned[0], "original pinned tab stays pinned: {pinned:?}");
+        assert!(
+            !pinned[ws.active],
+            "new split tab is not pinned: {pinned:?}"
+        );
+    });
+    assert_dock_invariants(&ws, cx);
+
+    // 5. Home tab: Alt+Shift+N opens a new docked pane to the right and dims the unfocused Home
+    //    pane on the left.
+    let leaves_before_home = ws.update(cx, |ws, _| ws.dock().unwrap().leaf_count());
+    cx.dispatch_action(crate::workspace::GoHome);
+    settle(cx);
+    cx.simulate_keystrokes("alt-shift-n");
+    settle(cx);
+    ws.read_with(cx, |ws, _| {
+        assert_eq!(ws.dock().unwrap().leaf_count(), leaves_before_home + 1);
+    });
+    assert!(
+        cx.debug_bounds("unfocused-pane").is_some(),
+        "unfocused docked Home pane is dimmed"
+    );
+    assert_dock_invariants(&ws, cx);
+}
+
+fn assert_dock_dimming_and_footer(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    expected_leaf: crate::workspace::dock::DockLeafId,
+    expected_dim: f32,
+) {
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf),
+        expected_leaf
+    );
+    assert!(cx.debug_bounds("active-pane-outline").is_none());
+    assert!(cx.debug_bounds("active-pane-tint").is_none());
+    let views = ws.read_with(cx, |ws, _| ws.pane_views());
+    let active_view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    for v in &views {
+        let op = v.read_with(cx, Explorer::pane_opacity);
+        if v == &active_view {
+            assert!(
+                (op - 1.0).abs() < 1e-5,
+                "active pane opacity must be 1.0, got {op}"
+            );
+        } else {
+            assert!(
+                (op - expected_dim).abs() < 1e-5,
+                "unfocused pane opacity must be {expected_dim}, got {op}"
+            );
+        }
+    }
+    let status = bounds_of(cx, "status-row".to_owned());
+    let leaf_b = bounds_of(cx, format!("dock-leaf-{}", expected_leaf.0));
+    assert!(
+        status.left() >= leaf_b.left() - px(2.)
+            && status.right() <= leaf_b.right() + px(2.)
+            && status.bottom() <= leaf_b.bottom() + px(2.),
+        "status-row {status:?} must lie inside active leaf {leaf_b:?}"
+    );
+    assert_eq!(
+        super::status_chip::status_rows(cx).len(),
+        1,
+        "exactly one status row (active pane only)"
+    );
+}
+
+/// GlazeWM spatial navigation (`Alt+Left`, `Alt+Right`, `Alt+Up`, `Alt+Down`) in a 3-pane L-shape
+/// and a 2x2 docked grid, deeper key-context precedence (`PathBar`, `FilterBar`), active-only
+/// footer movement, unfocused pane dimming, and click-to-activate.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn alt_arrows_navigate_spatially_with_dimming_and_active_only_footer(cx: &mut TestAppContext) {
+    let dirs = [r"C:\tl", r"C:\tr", r"C:\bl", r"C:\br"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+
+    // Build 3-pane L-shape: TL (C:\tl), BL (C:\bl), Right (C:\tr).
+    let (tl, tr) = ws.update_in(cx, |ws, window, cx| {
+        let tl = ws.promote_to_dock(cx);
+        let tr = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\tr")), window, cx)
+            .expect("split right");
+        (tl, tr)
+    });
+    wait_active(&ws, cx, r"C:\tr");
+    let bl = ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(tl, window, cx);
+        ws.split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\bl")), window, cx)
+            .expect("split bottom")
+    });
+    wait_active(&ws, cx, r"C:\bl");
+
+    let active_leaf =
+        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.dock().unwrap().active_leaf);
+
+    // Start at BL -> Alt+Up goes to TL; Alt+Up again at top edge is a no-op.
+    assert_dock_dimming_and_footer(&ws, cx, bl, 0.35);
+    cx.simulate_keystrokes("alt-up");
+    settle(cx);
+    assert_dock_dimming_and_footer(&ws, cx, tl, 0.35);
+    cx.simulate_keystrokes("alt-up");
+    settle(cx);
+    assert_eq!(active_leaf(cx), tl);
+
+    // L-shape transitions: TL -> Right -> TL -> BL -> Right.
+    for (keys, expected) in [
+        ("alt-right", tr),
+        ("alt-left", tl),
+        ("alt-down", bl),
+        ("alt-right", tr),
+    ] {
+        cx.simulate_keystrokes(keys);
+        settle(cx);
+        assert_dock_dimming_and_footer(&ws, cx, expected, 0.35);
+    }
+
+    // Split Right vertically to form a 2x2 grid: [tl, tr / bl, br].
+    let br = ws.update_in(cx, |ws, window, cx| {
+        ws.split_pane_in_direction(DockAxis::Vertical, Some(p(r"C:\br")), window, cx)
+            .expect("split br")
+    });
+    wait_active(&ws, cx, r"C:\br");
+
+    // Walk full 2x2 loop: BR -> TR -> TL -> BL -> BR, then verify bottom-right edge no-ops.
+    assert_dock_dimming_and_footer(&ws, cx, br, 0.35);
+    for (keys, expected) in [
+        ("alt-up", tr),
+        ("alt-left", tl),
+        ("alt-down", bl),
+        ("alt-right", br),
+    ] {
+        cx.simulate_keystrokes(keys);
+        settle(cx);
+        assert_dock_dimming_and_footer(&ws, cx, expected, 0.35);
+    }
+    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes("alt-down");
+    settle(cx);
+    assert_eq!(active_leaf(cx), br);
+
+    // Custom `unfocused_pane_opacity` (60%) applies to all 3 unfocused panes immediately.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.unfocused_pane_opacity = 60, cx);
+        });
+    });
+    settle(cx);
+    assert_dock_dimming_and_footer(&ws, cx, br, 0.60);
+
+    // Clicking anywhere in an unfocused dimmed docked pane (TL) immediately activates it.
+    let tl_bounds = bounds_of(cx, format!("dock-leaf-{}", tl.0));
+    cx.simulate_mouse_down(tl_bounds.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(tl_bounds.center(), MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_dock_dimming_and_footer(&ws, cx, tl, 0.60);
+
+    // Deeper key contexts (`PathBar` and `FilterBar`) take precedence for `alt-down` over
+    // `Workspace::FocusPaneDown` (does NOT jump from TL down to BL).
+    cx.simulate_keystrokes("ctrl-l");
+    settle(cx);
+    cx.simulate_keystrokes("alt-down");
+    settle(cx);
+    assert_eq!(
+        active_leaf(cx),
+        tl,
+        "PathBar alt-down must not switch panes"
+    );
+    cx.simulate_keystrokes("escape escape");
+    settle(cx);
+
+    cx.simulate_keystrokes("alt-shift-f");
+    settle(cx);
+    cx.simulate_keystrokes("alt-down");
+    settle(cx);
+    assert_eq!(
+        active_leaf(cx),
+        tl,
+        "FilterBar alt-down must not switch panes"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+}
+
+/// Legacy 2-pane split (`dock.is_none()`): `Alt+Left` and `Alt+Right` switch cleanly between pane
+/// 0 and pane 1, while `Alt+Up` and `Alt+Down` are safe no-ops.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn alt_left_right_switches_legacy_two_pane_split(cx: &mut TestAppContext) {
+    let dirs = [r"C:\left", r"C:\right"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split(0, p(r"C:\right"), window, cx);
+    });
+    wait_active(&ws, cx, r"C:\right");
+    assert!(ws.read_with(cx, |ws, _| ws.dock().is_none()));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 1);
+
+    // Up/Down are no-ops in a horizontal 2-pane split.
+    cx.simulate_keystrokes("alt-up");
+    cx.simulate_keystrokes("alt-down");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 1);
+
+    // Alt+Left moves to pane 0; Alt+Left again is a no-op; Alt+Right moves back to pane 1.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 0);
+    assert_eq!(active_folder(&ws, cx), r"C:\left");
+
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 0);
+
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 1);
+    assert_eq!(active_folder(&ws, cx), r"C:\right");
 }

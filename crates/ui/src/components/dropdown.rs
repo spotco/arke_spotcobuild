@@ -6,8 +6,8 @@
 //! accent and the row the arrow keys are on.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, Pixels, Role,
-    SharedString, Stateful, StyleRefinement, Window, div, prelude::*, svg,
+    AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, KeyBinding, Keystroke, Pixels,
+    Role, SharedString, Stateful, StyleRefinement, Window, div, prelude::*, svg,
 };
 
 use super::ClickHandler;
@@ -146,6 +146,19 @@ pub fn max_h() -> Pixels {
     theme::scaled_px(340.)
 }
 
+/// Key context of a [`dropdown_button`]: lets `Alt+Down` reach the button's `on_key_down`
+/// ([`opens`]) instead of being taken by an ancestor binding such as `Workspace`'s pane navigation.
+pub const BUTTON_CONTEXT: &str = "ArkeDropdownButton";
+
+/// Keeps `Alt+Down` on a focused [`dropdown_button`] so [`opens`] can open its list.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "alt-down",
+        gpui::NoAction {},
+        Some(BUTTON_CONTEXT),
+    )]);
+}
+
 /// The button of a dropdown in a row or a form, with the chosen option's text `value` on it (in
 /// `font` when that option has its own); `open` while its list is. A Tab stop, read as a combo box
 /// named by the row or the field's label ([`crate::a11y::label_scope`]). What opens the list is the
@@ -160,6 +173,7 @@ pub fn dropdown_button(
     let value = value.into();
     div()
         .id(id)
+        .key_context(BUTTON_CONTEXT)
         .debug_selector(move || id.to_owned())
         .a11y_combo(value.clone(), open)
         .key_stop()

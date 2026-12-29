@@ -396,7 +396,9 @@ fn pane_filter_and_subfolders_are_isolated_per_pane_in_split_view(cx: &mut TestA
     wait_until(cx, &right, "right pane loaded", loaded(OTHER));
     settle(cx);
 
-    // Enable Subfolders + filter in left pane only.
+    // Activate left pane so its footer is mounted, then enable Subfolders + filter in left only.
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
+    settle(cx);
     left.update(cx, Explorer::toggle_subfolders);
     wait_until(cx, &left, "left subfolders scanned", |v| {
         v.subfolders_active() && !v.subfolders_scanning() && v.view().is_some_and(|e| e.len() == 9)
@@ -1459,6 +1461,8 @@ fn narrow_window_with_subfolders_and_ratio_counts_renders_without_overlap(cx: &m
     });
     click_sel(cx, "pane-filter-box");
     cx.simulate_input("a");
+    // Blur back to the list so both the applied filter and right-side ratio counts are shown.
+    cx.simulate_keystrokes("down");
     settle(cx);
     assert!(view.read_with(cx, |v, _| v.is_filtering()));
 
@@ -1489,4 +1493,112 @@ fn narrow_window_with_subfolders_and_ratio_counts_renders_without_overlap(cx: &m
         assert!(folders.right() <= files.left() + px(1.));
         assert!(view_btn.right() <= row.right() + px(1.));
     }
+}
+
+/// In narrow panes (`ultra_compact` and `compact`), focusing the bottom filter bar (via clicking
+/// the magnifying glass or `Ctrl+F`) expands the filter box to fill the footer width alongside
+/// its filter action buttons, temporarily hiding folders/files/sort/view controls and status
+/// summary; leaving focus (Esc, Apply, clicking list) restores the normal footer controls.
+#[gpui::test]
+fn narrow_footer_filter_expands_while_focused_and_restores_controls_on_blur(
+    cx: &mut TestAppContext,
+) {
+    let (_ws, view, _fs, cx) = open_tree(cx, 1200.);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.sidebar_collapsed = true, cx);
+        });
+    });
+    // Ultra-compact pane (< 300px pane width).
+    cx.simulate_resize(size(px(330.), px(650.)));
+    settle(cx);
+
+    let collapsed_box = bounds(cx, "pane-filter-box");
+    assert!(
+        collapsed_box.size.width <= crate::theme::s_20() + px(1.),
+        "unfocused empty filter collapses to magnifying glass: {collapsed_box:?}"
+    );
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+    assert!(cx.debug_bounds("footer-toggle-folders").is_some());
+    assert!(cx.debug_bounds("footer-toggle-files").is_some());
+    assert!(cx.debug_bounds("footer-folder-order").is_some());
+    assert!(cx.debug_bounds("footer-view-mode").is_some());
+
+    // 1. Clicking the magnifying glass expands the filter bar across the footer and hides
+    //    right-side controls.
+    click_sel(cx, "pane-filter-box");
+    let row = bounds(cx, "status-row");
+    let expanded_group = bounds(cx, "pane-filter-group");
+    let expanded_box = bounds(cx, "pane-filter-box");
+    assert!(
+        expanded_box.size.width > px(120.),
+        "focused narrow filter box expands to fill available width: {expanded_box:?} in {row:?}"
+    );
+    assert!(
+        expanded_group.right() >= row.right() - px(16.),
+        "expanded filter group fills footer width: group={expanded_group:?} row={row:?}"
+    );
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+    assert!(cx.debug_bounds("footer-toggle-folders").is_none());
+    assert!(cx.debug_bounds("footer-toggle-files").is_none());
+    assert!(cx.debug_bounds("footer-folder-order").is_none());
+    assert!(cx.debug_bounds("footer-view-mode").is_none());
+    assert!(cx.debug_bounds("footer-toggle-subfolders").is_some());
+
+    // Typing while expanded shows all filter action buttons cleanly inside the row.
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-filter-pin").is_some());
+    assert!(cx.debug_bounds("footer-filter-apply").is_some());
+    assert!(cx.debug_bounds("footer-filter-activate").is_some());
+    assert!(cx.debug_bounds("pane-filter-clear").is_some());
+    let clear_b = bounds(cx, "pane-filter-clear");
+    assert!(
+        clear_b.right() <= row.right() + px(1.),
+        "expanded filter buttons stay within footer row: clear={clear_b:?} row={row:?}"
+    );
+
+    // 2. Pressing Escape reverts filter, blurs to list, restores right-side controls, and
+    //    collapses back to the magnifying glass.
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!view.read_with(cx, |v, _| v.pane_filter_active()));
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+    assert!(cx.debug_bounds("footer-view-mode").is_some());
+    let recollapsed = bounds(cx, "pane-filter-box");
+    assert!(
+        recollapsed.size.width <= crate::theme::s_20() + px(1.),
+        "empty unfocused filter re-collapses to magnifying glass: {recollapsed:?}"
+    );
+
+    // 3. Ctrl+F also expands the narrow filter bar; applying via Shift+Enter blurs to list,
+    //    keeps the filter active, and restores right-side controls.
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+    assert!(bounds(cx, "pane-filter-box").size.width > px(120.));
+    cx.simulate_input("beta");
+    settle(cx);
+    cx.simulate_keystrokes("shift-enter");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.pane_filter_active()));
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+    assert!(cx.debug_bounds("footer-toggle-folders").is_some());
+
+    // Clear filter and verify compact (300..440px pane width) also expands on focus and restores
+    // when clicking the file list.
+    click_sel(cx, "pane-filter-clear");
+    cx.simulate_resize(size(px(450.), px(650.)));
+    settle(cx);
+    let compact_unfocused = bounds(cx, "pane-filter-box");
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
+    click_sel(cx, "pane-filter-box");
+    let compact_focused = bounds(cx, "pane-filter-box");
+    assert!(
+        compact_focused.size.width > compact_unfocused.size.width + px(80.),
+        "compact filter box expands when focused: unfocused={compact_unfocused:?} focused={compact_focused:?}"
+    );
+    assert!(cx.debug_bounds("pane-footer-controls").is_none());
+    click_sel(cx, "row-0");
+    assert!(cx.debug_bounds("pane-footer-controls").is_some());
 }

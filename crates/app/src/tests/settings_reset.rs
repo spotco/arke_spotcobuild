@@ -188,6 +188,7 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
         s.show_hidden = true;
         s.sort_by = SortBy::Size;
         s.theme = ThemeMode::Light;
+        s.unfocused_pane_opacity = 60;
         s.favorites = kept;
         s.shortcuts
             .insert("go_up".to_owned(), vec!["alt-u".to_owned()]);
@@ -209,8 +210,13 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
     let s = settings(cx);
     let defaults = Settings::default();
     assert_eq!(
-        (s.show_hidden, s.sort_by, s.theme),
-        (defaults.show_hidden, defaults.sort_by, defaults.theme),
+        (s.show_hidden, s.sort_by, s.theme, s.unfocused_pane_opacity),
+        (
+            defaults.show_hidden,
+            defaults.sort_by,
+            defaults.theme,
+            defaults.unfocused_pane_opacity
+        ),
         "every setting is back to its default"
     );
     assert_eq!(s.favorites, favorites, "the favorites stay");
@@ -224,8 +230,8 @@ fn reset_all_asks_keeps_the_users_lists_and_can_be_undone(cx: &mut TestAppContex
     press(cx, "enter");
     let s = settings(cx);
     assert_eq!(
-        (s.show_hidden, s.sort_by, s.theme),
-        (true, SortBy::Size, ThemeMode::Light),
+        (s.show_hidden, s.sort_by, s.theme, s.unfocused_pane_opacity),
+        (true, SortBy::Size, ThemeMode::Light, 60),
         "Undo brings them back"
     );
     assert_eq!(s.favorites, favorites);

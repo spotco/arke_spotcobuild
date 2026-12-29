@@ -173,6 +173,9 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.pane.split && !self.pane.active {
+            return None;
+        }
         let texts = self.status_texts(cx);
         let spoken = crate::a11y::active()
             .then(|| {
@@ -220,8 +223,13 @@ impl Explorer {
         };
         let compact = self.footer_compact();
         let ultra_compact = self.footer_ultra_compact();
-        let corner = self.render_tag_corner(window, cx);
-        let controls = self.render_footer_controls(window, cx);
+        let filter_expanded = self.pane_filter_expanded(window, cx);
+        let corner = (!filter_expanded)
+            .then(|| self.render_tag_corner(window, cx))
+            .flatten();
+        let controls = (!filter_expanded)
+            .then(|| self.render_footer_controls(window, cx))
+            .flatten();
         let has_trailing = corner.is_some() || controls.is_some();
         // A click on the count (when pane filter is absent) or on the visible folder size toggles
         // the folder's size; avoid attaching the folder-size action/tooltip to unrelated active
@@ -332,22 +340,24 @@ impl Explorer {
                     }),
                 )
                 .children(pane_filter)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(theme::s_8())
-                        .map(|d| {
-                            if has_pane_filter {
-                                d.children(selection_el).children(info_el)
-                            } else {
-                                d.children(info_el).children(selection_el)
-                            }
-                        }),
-                )
+                .when(!filter_expanded, |d| {
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_8())
+                            .map(|d| {
+                                if has_pane_filter {
+                                    d.children(selection_el).children(info_el)
+                                } else {
+                                    d.children(info_el).children(selection_el)
+                                }
+                            }),
+                    )
+                })
                 .when(has_trailing, |d| {
                     d.child(
                         div()

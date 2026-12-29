@@ -957,6 +957,7 @@ impl Explorer {
         self.pane = info;
         if lost_active {
             self.close_search_popup(cx);
+            self.close_footer_view_menu(None, cx);
         }
         if lost_host && !self.quick_look.open && !self.preview_shown() {
             self.preview.update(cx, PreviewPane::forget);

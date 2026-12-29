@@ -788,6 +788,8 @@ impl Workspace {
         let view = self.view_at(spot).clone();
         let home = self.home_of(view.entity_id())?;
         let paper = Self::home_paper(home, &view, window, cx);
+        let unfocused = self.drawn().is_two() && self.spot_in_use() != spot;
+        let dim = unfocused.then(|| crate::explorer::unfocused_pane_opacity(cx));
         let activate = cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
             if this.shown().position(spot).is_some() && this.spot_in_use() != spot {
                 this.activate_spot(spot, window, cx);
@@ -798,6 +800,10 @@ impl Workspace {
                 // Each side's own: with Home in both, their elements would share IDs, and a
                 // screen reader would get only one of them.
                 .id(("home-side", side))
+                .when(unfocused, |d| {
+                    d.debug_selector(|| "unfocused-pane".to_owned())
+                })
+                .when_some(dim.filter(|&o| o < 1.), gpui::Styled::opacity)
                 .size_full()
                 .flex()
                 .flex_col()

@@ -1017,6 +1017,27 @@ mod tests {
         }
     }
 
+    /// With `tags_on: false` (default), `sample()` omits the `"tags"` entry from every menu kind.
+    #[test]
+    fn sample_omits_tags_when_tags_off() {
+        let settings = Settings::default();
+        assert!(!settings.tags_on);
+        for kind in MenuKind::ALL {
+            assert!(
+                !owners(kind, &settings).contains(&Some(Owner::Entry("tags"))),
+                "{kind:?} must omit tags row when tags_on is false"
+            );
+            let in_icons = sample(kind, &settings).iter().any(|shown| {
+                matches!(shown, Shown::Icons(buttons)
+                    if buttons.iter().any(|b| b.owner == Owner::Entry("tags")))
+            });
+            assert!(
+                !in_icons,
+                "{kind:?} must omit tags icon when tags_on is false"
+            );
+        }
+    }
+
     /// An entry can be a button of the icon row (#2350) where every menu has it as one row that runs
     /// at a click and has an icon: `can_be_button` says so of these, and only of them.
     #[test]

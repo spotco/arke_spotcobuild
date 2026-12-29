@@ -2843,6 +2843,16 @@ const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[
         "menuorder.group_keys",
         "the same rows' keys for groups, not Back, Forward and Rename",
     ),
+    (
+        "scope.chip_tip",
+        "Alt+Down inside the search box opens its scope/filter panel (FilterBar context), not \
+         Focus pane below",
+    ),
+    (
+        "scope.open_hint",
+        "Alt+Down inside the search box opens its scope/filter panel (FilterBar context), not \
+         Focus pane below",
+    ),
 ];
 
 /// The ways a default key chord (`ctrl-shift-n`) is written in a text: the modifiers as the
@@ -2925,6 +2935,11 @@ const KEY_IN_CODE_ALLOWED: &[(&str, &str, &str)] = &[
         "palette.rs",
         "Shift+Enter",
         "the palette's own key for opening in a split, bound in its own context",
+    ),
+    (
+        "explorer/path_bar.rs",
+        "Alt+Down",
+        "the path bar's recent-locations dropdown key, bound in its own PathBar context",
     ),
 ];
 

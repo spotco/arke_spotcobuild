@@ -56,32 +56,16 @@ enum Tone {
     Danger,
 }
 
+/// Opacity (`0.0..=1.0`) applied to unfocused panes when multiple panes are visible,
+/// read from [`crate::settings::Settings::unfocused_pane_opacity`].
+pub(crate) fn unfocused_pane_opacity(cx: &gpui::App) -> f32 {
+    let pct = crate::settings::SettingsStore::try_global(cx)
+        .map_or(35, |s| s.read(cx).settings.unfocused_pane_opacity);
+    f32::from(pct.min(100)) / 100.
+}
+
 /// Outlines the pane the search box is searching, while it's typed in. Drawn over the paper; it
 /// takes no clicks.
-/// Split view: the active pane's thin accent edge, drawn over the paper's border (a shadow would
-/// show through the translucent paper and tint the whole pane).
-fn active_outline() -> impl IntoElement {
-    div()
-        .debug_selector(|| "active-pane-outline".to_owned())
-        .absolute()
-        .inset_0()
-        .rounded(theme::r_paper())
-        .border_1()
-        .border_color(theme::signal_line())
-}
-
-/// Split view: a faint wash of the accent over the active pane's paper, drawn under everything
-/// on it (D779): the edge alone was easy to miss. Over the background image, if there is one.
-/// It takes no clicks.
-fn active_tint() -> impl IntoElement {
-    div()
-        .debug_selector(|| "active-pane-tint".to_owned())
-        .absolute()
-        .inset_0()
-        .rounded(theme::r_paper())
-        .bg(theme::active_paper_tint())
-}
-
 fn search_outline() -> impl IntoElement {
     div()
         .debug_selector(|| "search-target".to_owned())
@@ -226,6 +210,19 @@ impl Explorer {
         }
     }
 
+    /// Effective opacity applied to this pane: full `1.0` for active or single-pane views,
+    /// `0.45` for inactive sides during layout editing, and `Settings::unfocused_pane_opacity`
+    /// for unfocused panes when multiple panes are shown.
+    pub(crate) fn pane_opacity(&self, cx: &gpui::App) -> f32 {
+        if !self.marks_here() && crate::layout::marks::on() {
+            0.45
+        } else if self.pane.split && !self.pane.active {
+            unfocused_pane_opacity(cx)
+        } else {
+            1.
+        }
+    }
+
     /// Before each render: measure widths, collect background results, start background work as
     /// needed (preview, parent, folder sizes).
     fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -313,8 +310,13 @@ impl Render for Explorer {
             .update(cx, |m, cx| m.drawing(window_id, view, cx));
         self.before_render(window, cx);
         let searching = self.search_box_state(window, cx) == layout::SearchBox::Typing;
+        let pane_opacity = self.pane_opacity(cx);
+        let unfocused = self.pane.split && !self.pane.active;
         div()
             .id("explorer")
+            .when(unfocused, |d| {
+                d.debug_selector(|| "unfocused-pane".to_owned())
+            })
             .key_context("Explorer")
             .size_full()
             .flex()
@@ -323,18 +325,18 @@ impl Render for Explorer {
             .ui_font()
             .text_size(theme::fs_14())
             .map(|d| Self::root_actions(d, cx))
-            // Split view: clicking a side makes it active. A press anywhere but on the
-            // preview's text drops what is selected of it, so Ctrl+C copies files again (#273).
-            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            // Split/dock view: clicking anywhere in an unfocused pane immediately activates it.
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.activate_on_press(cx);
+            }))
+            // A press anywhere but on the preview's text drops what is selected of it, so Ctrl+C
+            // copies files again (#273).
+            .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 this.preview.update(cx, |p, cx| p.pressed_at(e.position, cx));
             }))
             .map(|d| Self::mouse_navigation(d, cx))
-            // The layout editor arranges the active pane's bar; the other side of a split tab
-            // draws the same arrangement, faded (`workspace/edit_layout.rs`).
-            .when(!self.marks_here() && crate::layout::marks::on(), |d| {
-                d.opacity(0.45)
-            })
+            // Dim unfocused panes in multi-pane mode (or inactive panes during layout editing).
+            .when(pane_opacity < 1., |d| d.opacity(pane_opacity))
             // Before what is on the items, whose own tooltips come first.
             .child(self.render_hover_tip(cx))
             .child(
@@ -352,9 +354,6 @@ impl Render for Explorer {
                     .bg(theme::paper())
                     .shadow(theme::elev_2())
                     .children(super::backdrop::layer(window, cx))
-                    // Split view: the active side's paper is faintly tinted too, under its rows,
-                    // beside its accent edge (D779).
-                    .children((self.pane.split && self.pane.active).then(active_tint))
                     .child(self.render_pane_bar(window, cx))
                     .child(
                         div()
@@ -386,7 +385,6 @@ impl Render for Explorer {
                             )
                             .children(self.render_preview_appearing(window, cx)),
                     )
-                    .children((self.pane.split && self.pane.active).then(active_outline))
                     .children(searching.then(search_outline))
                     .children(self.render_carried_tag(window, cx))
                     .children(self.render_toast_stack(cx)),
