@@ -62,89 +62,62 @@
   - Added right-click context menu on operation rows with **"Copy source path"** and **"Copy destination path"** (only shown when relevant, `Icon::CopyPath`, viewport-clamped, live `job_id`-backed auto-dismiss, and window-level `Escape` interception dismissing context menu first, then flyout).
 
 ### Repo Policy Update
-- **Commit:** `a89f12dd` (`docs(agents): reserve full cargo lint and cargo fmt as pre-merge-to-master gate`)
+- **Commits:**
+  - `a89f12dd` (`docs(agents): reserve full cargo lint and cargo fmt as pre-merge-to-master gate`)
+  - `0f24e5d6` (`docs(policy): run minimal parity tests per milestone and full suite on merge to master`)
 
----
-
-## In-Progress (Paused WIP Checkpoint on `dev`)
-
-### Milestone 5 — Unified Top + Sidebar Tabs Grouped by Pane
-- **Status:** Core implementation written and compiling (committed as WIP checkpoint on `dev`); **662/670** focused tests passed before pause, with **8 remaining test failures** and independent Neon review still to complete.
-- **Already implemented in WIP commit:**
-  - Removed the mutually exclusive "tabs on side vs. tabs on top" split so top tab strips (single-pane + per-pane docked strips) and the sidebar `Tabs` section always show together.
-  - Removed `tab_layout_button` ("Move tabs to sidebar/top") from top strips, title bar, sidebar heading, Settings, and Layout Editor while keeping `settings.json` backwards-compatible with legacy `"tab_layout"` / `"tab_strip_place"` keys.
-  - Built `PaneTabGroup` grouping in `SidebarProps` / `TabsProps` (`Pane 1`, `Pane 2`, ... using `sidebar.pane_heading` across all 17 locales) covering recursive dock mode, legacy 2-pane splits, and single-pane mode.
-  - Rendered clickable pane group headers (`sidebar-pane-group-{n}`) and indented per-pane tab rows (with full-path tooltip, always-visible `×`, middle-click close, right-click `tab_menu`, and drag-to-pane support).
-  - Folded in M3 Minor #1 (`DockBoundsCache::strip_tab_at` gated on owning strip bounds).
-- **Still needed to complete M5:**
-  1. Fix the 8 remaining test failures from the pre-pause focused run:
-     - `tests::sidebar_sections::sections_collapse_independently`
-     - `tests::sidebar_sections::the_headings_open_the_sections_menu_with_the_tabs_on_top`
-     - `tests::source_checks::every_place_that_takes_a_drop_is_listed`
-     - `tests::sidebar_sections::the_tab_list_has_a_scrollbar_once_full`
-     - `tests::settings_page::a_folder_to_exclude_is_found_by_name`
-     - `tests::tabs::saved_workspaces_save_open_and_show_in_ctrl_t`
-     - `tests::tabs::synchronized_browsing_repeats_moves_in_the_other_pane`
-     - `tests::tabs_and_panes::split_panes_copy_to_the_other_side_and_switch_with_tab`
-  2. Run `cargo xtask i18n check` and focused `cargo test-fast dock_panes tab_strip tabs sidebar edit_layout compact_chrome settings source_checks`.
-  3. Run independent `Gemini Neon (High)` review of M5 and fix any findings.
-
----
-
-## Still Planned (Recommended Sequenced Roadmap on Resume)
-
-> **Sequencing rationale:** Unifying `Workspace` onto an always-on `DockTree` (eliminating the "single pane" vs. "split window tab mode" split) belongs **first** alongside finishing M5 — it directly fixes the broken preview pane in split/docked mode and gives both top per-pane strips and the sidebar pane-grouped tab list a single clean architecture. Next come the small hotkey addition (M6), unrestricted sidebar & window sizing (M7), the targeted popup/context-menu instant-dismiss bug hunt (M8), and the final pre-merge gate + clean-default local install (M9). Every milestone continues to get an independent `Gemini Neon (High)` review.
-
-### Milestone 5 (Complete & Expand) — Always-Dock Architecture, Unified Top + Sidebar Grouped Tabs & Preview Pane Fix
-- **Why combined:** Eliminating the "single pane" / legacy `Sides` special mode so `DockTree` is **always** active (1 pane = 1-leaf `DockTree`, N panes = N-leaf `DockTree`) removes the architectural root cause behind both single-vs-split divergence and the broken preview pane in dock mode.
-- **Tasks:**
-  1. **Always-on `DockTree` (no "single pane" or "split window tab mode" special path):**
-     - Replace `dock: Option<DockTree>` + `collapse_dock_if_single()` + legacy `Sides` / `Tab::is_split()` dual paths with a single non-optional `DockTree` that always owns pane layout from 1 leaf through N leaves.
-     - Single-pane and multi-pane windows render through the exact same `render_dock_area` / `render_dock_leaf` / `render_dock_tab_strip` pipeline (same top margin, same tab geometry, same drag-to-dock, same sidebar pane grouping).
-     - Keep legacy `session.json` / saved workspaces backwards-compatible (auto-upgrading saved legacy 1-pane or 2-pane `split` sessions cleanly into `DockTree`).
-  2. **Fix Preview Pane across all pane counts (1..N):**
-     - Remove the broken `self.dock.is_none()` gate on `shared_preview` (`crates/app/src/workspace/panes.rs:294`) and the `!self.pane.split` suppression in `crates/app/src/explorer/view.rs:532`.
-     - Ensure toggling the Preview Pane works reliably whether 1, 2, or N panes are open (per-pane preview or unified workspace preview — working identically with no "split mode" breakage).
-  3. **Finish M5 sidebar grouped tabs & tests:**
-     - Resolve the 8 remaining pre-pause test failures (`sidebar_sections`, `source_checks`, `settings_page`, `tabs`, `tabs_and_panes`) under the unified always-dock model.
-     - Add GPUI tests verifying preview pane works in 1-pane, 2-pane, and 3-pane docked layouts, and verifying sidebar grouped tabs (`Pane 1`, `Pane 2`, ...) stay in sync across all operations.
-     - Run `cargo xtask i18n check` and focused `cargo test-fast`, then complete independent `Gemini Neon (High)` review.
+### Milestone 5 — Always-Dock Architecture, Unified Top + Sidebar Grouped Tabs & Preview Pane Fix
+- **Commit:** `fe71869a` (`feat(panes): always-on DockTree, multi-pane preview pane fix, and unified grouped tabs`)
+- **Independent Neon Review:** `APPROVE` (0 blocking)
+- **Implemented:**
+  - Unified `Workspace` onto an always-on `DockTree` (1 pane = 1-leaf `DockTree`, N panes = N-leaf `DockTree`), retiring single-vs-split rendering divergence and keeping legacy `session.json` / saved workspaces backwards-compatible.
+  - Fixed Preview Pane across 1, 2, and 3+ docked panes (removed `self.dock.is_none()` / `!self.pane.split` suppression) and added multi-pane preview pane regression tests.
+  - Unified top per-pane tab strips + sidebar `Pane 1`, `Pane 2`, ... grouped tabs (with per-leaf `ScrollHandle` on `dock-tab-scroll`), resolving all 8 pre-pause test failures.
 
 ### Milestone 6 — Toggle Show Files & Toggle Show Folders Keyboard Shortcuts
-- **Tasks:**
-  1. Add `ToggleShowFiles` (`ctrl-shift-s`) and `ToggleShowFolders` (`ctrl-alt-shift-s`) actions on `Explorer` wired to `Explorer::toggle_show_files` / `Explorer::toggle_show_folders` (`crates/app/src/explorer/footer.rs:1331-1337`).
-  2. Register commands `"toggle_show_files"` (`["ctrl-shift-s"]`) and `"toggle_show_folders"` (`["ctrl-alt-shift-s"]`) in `crates/app/src/commands.rs` and add localized labels across all 17 locales in `crates/app/locales/workspace.yml`.
-  3. **Conflict resolution note:** `ctrl-shift-s` is currently bound to `ToggleSyncBrowsing` (`commands.rs:263`, `workspace.rs:217`). Unbind `ToggleSyncBrowsing`'s default hotkey (`[]`) so `ctrl-shift-s` cleanly belongs to `toggle_show_files` (keep `ToggleSyncBrowsing` runnable via Command Palette and customizable in Settings).
-  4. Add GPUI tests verifying `ctrl-shift-s` toggles files, `ctrl-alt-shift-s` toggles folders, and `commands_agree_with_defaults` passes; complete independent `Gemini Neon (High)` review.
+- **Commit:** `cb31c157` (`feat(keys): bind Ctrl+Shift+S to toggle files and Ctrl+Alt+Shift+S to toggle folders`)
+- **Independent Neon Review:** `APPROVE_WITH_MINOR` (0 blocking)
+- **Implemented:**
+  - Bound `ToggleShowFiles` (`ctrl-shift-s`) and `ToggleShowFolders` (`ctrl-alt-shift-s`) on `Explorer` / `commands.rs` and added localized labels across all 17 locales (`cargo xtask i18n check` passed).
+  - Unbound `ToggleSyncBrowsing` (`[]`) so `ctrl-shift-s` cleanly belongs to `toggle_show_files` while keeping `ToggleSyncBrowsing` accessible via Command Palette and customizable in Settings.
 
-### Milestone 7 — Unrestricted Sidebar & Window Sizing (Remove Minimized Sidebar & Window Min-Size)
-- **Tasks:**
-  1. **Remove minimized/collapsed sidebar concept & sidebar min-width restriction:**
-     - Remove collapsed rail mode (`sidebar_collapsed` snap-to-rail, `rail.rs` collapsed rail switching, `sidebar_peek` hover-reveal overlay) and remove any minimum width clamp on sidebar resizing (`SIDEBAR_MIN` / snap threshold).
-     - Allow the sidebar divider to drag smoothly to **any** width (including arbitrarily narrow / down to `0 px`), allowing content to clip cleanly rather than snapping or refusing to shrink.
-     - Preserve backwards-compatible deserialization of legacy `"sidebar_collapsed"` / `"sidebar_peek"` keys in `settings.json` (no unread warnings).
-  2. **Remove window minimum size restriction:**
-     - Remove `MIN_WINDOW = (500., 480.)` enforcement (`crates/app/src/window_place.rs:36-63, 97, 288`, `crates/app/src/app_windows.rs:582`, `crates/app/src/properties/window.rs:69`), passing `window_min_size: None` (and clamping restored sizes only against degenerate `<= 0` dimensions) so windows can be resized arbitrarily small even when elements clip.
-  3. Add GPUI/unit tests verifying smooth arbitrary sidebar resizing (including very narrow / `0 px` widths without snapping to a rail) and unrestricted window sizing; complete independent `Gemini Neon (High)` review.
+### Milestone 7 — Unrestricted Sidebar & Window Sizing (Retire Collapsed Rail & Window Min-Size)
+- **Commit:** `0f3d0312` (`feat(sizing): unrestricted sidebar and window sizing, retire collapsed rail`)
+- **Independent Neon Review:** `APPROVE_WITH_MINOR` (0 blocking, after fixing legacy `settings.json` v5->v6 migration, `0 px` sidebar focus skipping, and dead-code findings from initial review)
+- **Implemented:**
+  - Retired the collapsed icon rail (`sidebar_collapsed` snap-to-rail, `render_rail`, `render_peek`, `OpButtonStyle::Rail`, `Shape::Rail`, `SidebarAction::SetSidebarPeek`) while preserving backwards-compatible JSON deserialization for legacy `"sidebar_collapsed"` / `"sidebar_peek"` keys.
+  - Added `SETTINGS_VERSION = 6` + `Settings::migrate_to_6` (migrating legacy v5 `"sidebar_width": 0.0` to `-1.0` default `248 px`, and legacy `"sidebar_collapsed": true` to `0.0` hidden).
+  - Enabled smooth arbitrary sidebar drag down to `0 px` with no min clamp (`F6`/`Tab`/`EditLayout` skip hidden `0 px` sidebar; dragging to `0` returns focus to active pane; negative-width clamps in `tiles.rs` & `edit_layout.rs`).
+  - Removed `MIN_WINDOW = (500., 480.)` (`window_min_size: None` on workspace + Properties windows, `DEGENERATE_MIN = 1×1`, finite guards and tiny-window overlap in `window_place.rs`).
 
 ### Milestone 8 — Button Context Menu Instant-Dismiss Bug Investigation & Fix
-- **Symptom:** Intermittently, clicking a button that opens a context menu causes the menu to flash and disappear instantly; clicking the button a second time opens the menu normally.
-- **Investigation targets:**
-  - Audit popup/menu open vs. dismiss lifecycle across `crates/ui/src/popup.rs` (Win32 foreground/z-order check `"menu closes: in front of its window is another program's ..."`, `WM_ACTIVATE` / `MA_NOACTIVATE` timing, first-frame focus/pointer check), `crates/app/src/workspace/sidebar/menu.rs`, `crates/app/src/workspace/render.rs`, `crates/app/src/explorer/menu/` (and `menu_warm`), `crates/app/src/explorer/toolbar.rs`, `crates/app/src/explorer/footer.rs`, and `crates/app/src/explorer/top_bar.rs`.
-  - Specifically check for: (a) `on_mouse_down` / `capture_any_mouse_down` click-outside dismissal firing on the same click or stale pointer-down state (`held_buttons` / `drop_stale_menu`), (b) Win32 popup window creation race where `GetForegroundWindow()` or `WindowFromPoint` sees an old/transient state on the opening frame, and (c) toggle-button state races where opening and closing collide on the same frame.
-- **Deliverable:** Reproduce reliably in a test (or instrumented trace), fix the root cause cleanly, add regression test(s), and complete independent `Gemini Neon (High)` review.
+- **Commit:** `59d6328b` (`fix(menus): prevent button context menu instant-dismiss, toggle cleanly, and preserve focus`)
+- **Independent Neon Review:** `APPROVE` (0 blocking, 0 minor remaining, after refining `activate_pane` focus preservation, exporting/documenting the GPUI patch, and expanding regression test coverage)
+- **Implemented:**
+  - **GPUI Windows activation race (`third_party/gpui-pre-windows`, patch `0065-activation-epoch.patch`):** Added monotonic `WindowsWindowState::activation_epoch` so queued async `active_status_change` tasks superseded by a newer `WM_ACTIVATE` (e.g. stale `WA_INACTIVE` after clicking an inactive window) are dropped instead of dismissing a newly opened menu.
+  - **Transient NULL foreground & inactive-open grace (`crates/ui/src/win_popup.rs`, `crates/ui/src/popup.rs`):** Added `InFront::None` for transient `GetForegroundWindow() == NULL` and tracked `seen_active` in `close_with_window` via `should_close_immediately(seen_active, front)` so transient transitions wait `FLASH` (150 ms) instead of instant-closing.
+  - **Shadow pass-through & button toggle parity (`crates/ui/src/popup.rs`, `crates/app/src/workspace/`, `crates/app/src/explorer/`):** Added immediate `pass_mouse_through(window)` on shadow press, `SidebarMenuTrigger` + double-defer toggle-close suppression across `ArkeWindow` / `AllTabs` / `Workspaces` / `pane-menu` / `render_more_button`, moved `render_more_button` open from `on_mouse_down` to `on_click`, and suppressed button tooltips while menus are open.
+  - **Multi-pane Click #1 focus preservation (`crates/app/src/workspace/tabs.rs`, `crates/app/src/explorer/preview.rs`):** Preserved menu/flyout focus on unfocused-pane first click via `has_menu_or_flyout_focus(window)` (guarded by `page_focus(cx).is_none()`), and closed `view_options`/`sort_options` when a pane loses active state.
 
-### Optional Minor Polish Backlog (from M3/M4 Neon reviews, fold in before M9)
-- `crates/app/src/op_center.rs`: return `None` for `Site::Unknown` in `parent_folder` and use `arke_core::site::canonical` when joining remote URL destinations in `paths_for_op`.
-- `crates/app/src/explorer/ops.rs`: clear initially recorded move `source_path` if `NewFolder` fails before the move starts in `move_into_new_folder`.
-- `crates/app/src/workspace/tabs.rs`: include in-page `RecycleBin` ask/menu and `Explorer::context_menu` in `has_higher_escape_overlay`.
-- `crates/app/src/workspace/dock.rs`: track a per-leaf `ScrollHandle` on `dock-tab-scroll` to auto-reveal newly active off-screen tabs.
+### Optional Minor Polish Backlog (from M3–M5 Neon Reviews)
+- **Commit:** `92ef108a` (`fix(polish): address M3-M5 minor review backlog items`)
+- **Independent Neon Review:** `APPROVE_WITH_MINOR` (0 blocking; misplaced doc comment in `recycle_bin.rs` fixed before commit)
+- **Implemented:**
+  - `crates/app/src/op_center.rs`: returned `None` for `Site::Unknown` in `parent_folder`, normalized off-disk URL/archive joins via `arke_core::site::canonical` (`join_child`) in `paths_for_op` and `paths_for_undo`, and added cross-platform unit test coverage.
+  - `crates/app/src/explorer/ops.rs`: cleared initially recorded move `source_path` via `AppEvent::OpPaths` if `NewFolder` fails before the move starts in `move_into_new_folder`.
+  - `crates/app/src/workspace/tabs.rs`, `recycle_page.rs`, `recycle_bin.rs`: included in-page Recycle Bin ask/menu (`recycle_has_overlay`) and active `Explorer::context_menu` in `has_higher_escape_overlay`.
+  - `crates/app/src/workspace/dock.rs`: called `self.sync_tabs_from_dock()` instead of `self.sync_active_from_dock()` in `open_folder_in_dock_leaf` (per-leaf `ScrollHandle` on `dock-tab-scroll` was already folded into M5 `fe71869a`).
 
-### Milestone 9 — Final Pre-Merge Verification Gate, Build & Clean-Default Local Install
-- Run full pre-merge gate:
+---
+
+## Remaining (Pre-Merge-to-`master` Gate & Windows Local Install)
+
+### Milestone 9 — Final Pre-Merge Verification Gate, Build & Clean-Default Local Install (Windows)
+- Run full pre-merge gate on Windows before merging `dev` -> `master`:
   - `cargo fmt --all -- --check`
   - `cargo lint` (`clippy --workspace --all-targets -- -D warnings`, 0 warnings, 0 `#[allow]`)
   - `cargo xtask i18n check`
+  - `cargo xtask gpui-patches check`
   - Full `cargo test-fast` (`arke-app`) + `cargo nextest run --workspace` (noting known host-env `.git` temp / locked-RAR quirks verified separately).
 - Build optimized Windows binary via `cargo fast-build` (`target\release-fast\arke.exe`).
 - Stop running Arke (`arke --quit` / stop remaining `arke*` processes) and install `target\release-fast\arke.exe` to `%LOCALAPPDATA%\Programs\Arke\arke.exe` (verifying SHA-256).
