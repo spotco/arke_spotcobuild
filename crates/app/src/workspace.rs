@@ -273,7 +273,8 @@ struct Tab {
     /// What the panes of a split tab share.
     pair: sides::Pair,
     /// Pinned tabs sit at the top of the list (always a prefix of `Workspace::tabs`), look
-    /// compact, and middle click, "Close other tabs" and "Close all tabs" leave them open.
+    /// compact, and bulk close actions ("Close other tabs", "Close tabs after", "Close all tabs")
+    /// leave them open while explicit close (`×` or middle-click) closes them normally.
     pinned: bool,
     /// A pinned tab's own name, shown instead of its folder's and saved with the pin. Only
     /// meaningful while `pinned`; `None` shows the folder's name.

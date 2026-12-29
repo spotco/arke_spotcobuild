@@ -1939,6 +1939,14 @@ impl Workspace {
         ((theme::h_bar() - theme::h_row()) / 2.).max(theme::s_4())
     }
 
+    /// Minimum width of a docked tab (logical pixels at 100%) so its icon, pin button (when
+    /// pinned), and close button never overlap or clip:
+    /// - Unpinned chrome: `pl(8) + border(2) + icon(16) + gap(8) + gap(4) + close(20) + pr(6) = 64 px` -> `72 px` floor.
+    /// - Pinned chrome: `+ pin(20) + gap(4) = 88 px` -> `96 px` floor.
+    fn dock_tab_min_w(pinned: bool) -> Pixels {
+        theme::scaled_px(if pinned { 96. } else { 72. })
+    }
+
     /// Renders the entire recursive dock layout tree with per-pane tab strips and splitters.
     pub(super) fn render_dock_area(
         &self,
@@ -2282,12 +2290,14 @@ impl Workspace {
             }))
             .child(
                 div()
+                    .id(("dock-tab-scroll", leaf_id.0 as usize))
+                    .debug_selector(move || format!("dock-tab-scroll-{}", leaf_id.0))
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .items_center()
                     .gap(theme::s_4())
-                    .overflow_hidden()
+                    .overflow_x_scroll()
                     .children(tabs),
             )
             .child(add)
@@ -2525,6 +2535,7 @@ impl Workspace {
         let pinned = self.tabs[index].pinned;
         let (title, page_icon, root) = self.dock_tab_meta(index, cx);
         let tip = self.tab_hover_text(index, cx);
+        let description = self.tab_aria_description(index, cx);
         let icon = sidebar::page_or_root(page_icon, root.as_ref());
         let pin = pinned.then(|| Self::dock_tab_pin_el(id, cx));
         let close = Self::dock_tab_close_el(id, cx);
@@ -2540,7 +2551,7 @@ impl Workspace {
             .a11y(gpui::Role::Tab, title.clone())
             .aria_selected(is_leaf_active)
             .when_some(
-                tip.clone(),
+                description,
                 gpui::StatefulInteractiveElement::aria_description,
             )
             .when_some(tip, |d, tip| d.tooltip(crate::workspace::tooltip(tip)))
@@ -2552,7 +2563,7 @@ impl Workspace {
             .pl(theme::s_8())
             .pr(theme::s_6())
             .w(theme::scaled_px(200.))
-            .min_w_0()
+            .min_w(Self::dock_tab_min_w(pinned))
             .flex_shrink(1.)
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -2586,9 +2597,15 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .gap(theme::s_8())
-                    .child(div().flex_none().child(icon))
+                    .child(
+                        div()
+                            .flex_none()
+                            .debug_selector(move || format!("dock-tab-icon-{id}"))
+                            .child(icon),
+                    )
                     .child(div().flex_1().min_w_0().truncate().child(title)),
             )
             .children(pin)

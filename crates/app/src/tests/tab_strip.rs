@@ -3,7 +3,7 @@
 // Additional terms under section 7 of the license: see NOTICE.
 
 //! Tabs on top when there are many (#533, #541): titles stay readable, the strip scrolls with
-//! buttons at its ends, and an inactive tab's hidden close button takes no room from its title
+//! buttons at its ends, and every tab keeps a visible, clickable close button
 //! (`workspace/tabstrip.rs`).
 
 use std::sync::Arc;
@@ -436,4 +436,110 @@ fn splitting_a_tab_never_moves_the_tabs_to_the_sidebar(cx: &mut TestAppContext) 
             assert_eq!(layout(cx), before, "unsplit at {width} px wide");
         }
     }
+}
+
+/// Regression: in `TabStripPlace::TitleBar` at narrow window widths, both pinned and unpinned
+/// tabs respect their minimum widths (`PINNED_TITLE_TAB_MIN_W` / `TITLE_TAB_MIN_W`) so pin and
+/// close buttons never overlap or overflow past the tab's right edge.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn title_bar_narrow_tabs_keep_pin_and_close_inside_bounds(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_with_tabs(cx, 8, 8, 720.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.tab_strip_place = crate::settings::TabStripPlace::TitleBar;
+                },
+                cx,
+            );
+        });
+    });
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    settle(cx);
+
+    assert!(
+        cx.debug_bounds("all-tabs").is_some(),
+        "narrow title bar with 8 tabs shows the All tabs overflow button"
+    );
+
+    let pinned_tab = bounds(cx, "tab-0");
+    let pinned_pin = bounds(cx, "tab-pin-0");
+    let pinned_close = bounds(cx, "tab-close-0");
+    assert!(
+        pinned_tab.size.width >= theme::scaled_px(88.) - px(0.5),
+        "pinned title-bar tab width ({:?}) respects PINNED_TITLE_TAB_MIN_W",
+        pinned_tab.size.width
+    );
+    assert!(
+        pinned_pin.right() <= pinned_close.left() + px(0.5),
+        "pin ({pinned_pin:?}) must not overlap close ({pinned_close:?})"
+    );
+    assert!(
+        pinned_close.left() >= pinned_tab.left()
+            && pinned_close.right() <= pinned_tab.right() + px(1.),
+        "pinned close ({pinned_close:?}) must fit inside tab ({pinned_tab:?})"
+    );
+
+    for ix in 1..8 {
+        let tab_b = bounds(cx, tab_part("tab", ix));
+        let close_b = bounds(cx, tab_part("tab-close", ix));
+        assert!(
+            tab_b.size.width >= theme::scaled_px(64.) - px(0.5),
+            "unpinned title-bar tab {ix} width ({:?}) respects TITLE_TAB_MIN_W",
+            tab_b.size.width
+        );
+        assert!(
+            close_b.left() >= tab_b.left() && close_b.right() <= tab_b.right() + px(1.),
+            "unpinned close {ix} ({close_b:?}) must fit inside tab ({tab_b:?})"
+        );
+    }
+}
+
+/// Regression: vertical sidebar tabs (active, inactive, pinned, and unpinned alike) keep visible,
+/// clickable close buttons consistently matching horizontal and docked tabs.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn vertical_sidebar_tabs_always_keep_visible_clickable_close_buttons(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_with_tabs(cx, 4, 4, 1200.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Vertical,
+                cx,
+            );
+        });
+    });
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
+    settle(cx);
+
+    for ix in 0..4 {
+        let tab_b = bounds(cx, tab_part("tab", ix));
+        let close_b = bounds(cx, tab_part("tab-close", ix));
+        assert!(
+            close_b.size.width > px(0.)
+                && close_b.size.height > px(0.)
+                && close_b.left() >= tab_b.left()
+                && close_b.right() <= tab_b.right() + px(1.),
+            "sidebar tab {ix} close ({close_b:?}) must sit inside tab ({tab_b:?})"
+        );
+    }
+    let pin_0 = bounds(cx, "tab-pin-0");
+    let close_0 = bounds(cx, "tab-close-0");
+    assert!(
+        pin_0.right() <= close_0.left() + px(0.5),
+        "pinned sidebar tab pin ({pin_0:?}) must not overlap close ({close_0:?})"
+    );
+
+    // Clicking `×` on an inactive unpinned sidebar tab closes it cleanly.
+    let close_2 = bounds(cx, "tab-close-2").center();
+    press(cx, close_2);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 3);
+
+    // Clicking `×` on the inactive pinned sidebar tab closes it cleanly too.
+    let close_0 = bounds(cx, "tab-close-0").center();
+    press(cx, close_0);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 2);
 }

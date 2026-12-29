@@ -1927,19 +1927,14 @@ fn alt_left_right_switches_legacy_two_pane_split(cx: &mut TestAppContext) {
     assert_eq!(active_folder(&ws, cx), r"C:\right");
 }
 
-/// Top-most docked tab strips keep positive top margin matching single-pane horizontal tabs, and
-/// tab item height, top alignment, width, and paper top stay consistent across single-pane <->
-/// split/docked transitions.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext) {
+fn assert_dock_top_margin_and_tab_dimensions(cx: &mut TestAppContext, compact_chrome: bool) {
     let dirs = [r"C:\alpha", r"C:\beta", r"C:\gamma"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |st| {
-                    st.compact_chrome = true;
+                    st.compact_chrome = compact_chrome;
                     st.tab_layout = crate::settings::TabLayout::Horizontal;
                 },
                 cx,
@@ -1953,7 +1948,7 @@ fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext)
     let single_paper = bounds_of(cx, "paper".to_owned());
     assert!(
         single_tab.top() > px(0.),
-        "single-pane horizontal tab has positive top margin: {single_tab:?}"
+        "single-pane horizontal tab has positive top margin (compact={compact_chrome}): {single_tab:?}"
     );
 
     // Split horizontally via Alt+Shift+N into 2 docked panes.
@@ -1981,18 +1976,18 @@ fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext)
     // Top-most docked tab strips never collide with y = 0 and align with single-pane tabs.
     assert!(
         strip_l.top() > px(0.) && strip_r.top() > px(0.),
-        "top-most docked strips must have positive top margin: left={strip_l:?}, right={strip_r:?}"
+        "top-most docked strips must have positive top margin (compact={compact_chrome}): left={strip_l:?}, right={strip_r:?}"
     );
     assert!(
         (strip_l.top() - single_tab.top()).abs() <= px(1.),
-        "top-most docked strip top ({:?}) matches single-pane tab top ({:?})",
+        "top-most docked strip top ({:?}) matches single-pane tab top ({:?}) (compact={compact_chrome})",
         strip_l.top(),
         single_tab.top()
     );
     assert!(
         (tab_l.top() - single_tab.top()).abs() <= px(1.)
             && (tab_r.top() - single_tab.top()).abs() <= px(1.),
-        "docked tab tops ({:?}, {:?}) match single-pane tab top ({:?})",
+        "docked tab tops ({:?}, {:?}) match single-pane tab top ({:?}) (compact={compact_chrome})",
         tab_l.top(),
         tab_r.top(),
         single_tab.top()
@@ -2000,26 +1995,26 @@ fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext)
     assert!(
         (tab_l.size.height - single_tab.size.height).abs() <= px(1.)
             && (tab_r.size.height - single_tab.size.height).abs() <= px(1.),
-        "docked tab heights ({:?}, {:?}) match single-pane tab height ({:?})",
+        "docked tab heights ({:?}, {:?}) match single-pane tab height ({:?}) (compact={compact_chrome})",
         tab_l.size.height,
         tab_r.size.height,
         single_tab.size.height
     );
     assert!(
         (strip_l.size.height - single_tab.size.height).abs() <= px(1.),
-        "docked strip height ({:?}) matches unified tab row height ({:?})",
+        "docked strip height ({:?}) matches unified tab row height ({:?}) (compact={compact_chrome})",
         strip_l.size.height,
         single_tab.size.height
     );
     assert!(
         (tab_l.size.width - single_tab.size.width).abs() <= px(1.),
-        "docked tab width ({:?}) matches single-pane tab width ({:?}) when room permits",
+        "docked tab width ({:?}) matches single-pane tab width ({:?}) when room permits (compact={compact_chrome})",
         tab_l.size.width,
         single_tab.size.width
     );
     assert!(
         (dock_paper.top() - single_paper.top()).abs() <= px(1.),
-        "top-most docked paper top ({:?}) matches single-pane paper top ({:?})",
+        "top-most docked paper top ({:?}) matches single-pane paper top ({:?}) (compact={compact_chrome})",
         dock_paper.top(),
         single_paper.top()
     );
@@ -2033,10 +2028,29 @@ fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext)
     let strip_b = bounds_of(cx, format!("dock-tab-strip-{}", bottom.0));
     assert!(
         (strip_b.size.height - strip_l.size.height).abs() <= px(1.),
-        "vertical split strip height ({:?}) matches top strip height ({:?})",
+        "vertical split strip height ({:?}) matches top strip height ({:?}) (compact={compact_chrome})",
         strip_b.size.height,
         strip_l.size.height
     );
+}
+
+/// Top-most docked tab strips keep positive top margin matching single-pane horizontal tabs, and
+/// tab item height, top alignment, width, and paper top stay consistent across single-pane <->
+/// split/docked transitions under compact chrome.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn dock_top_margin_and_tab_dimensions_match_single_pane(cx: &mut TestAppContext) {
+    assert_dock_top_margin_and_tab_dimensions(cx, true);
+}
+
+/// Same top-margin and tab-dimension consistency check under conventional chrome
+/// (`compact_chrome = false`).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn dock_top_margin_and_tab_dimensions_match_single_pane_conventional_chrome(
+    cx: &mut TestAppContext,
+) {
+    assert_dock_top_margin_and_tab_dimensions(cx, false);
 }
 
 fn assert_hover_tooltip(cx: &mut VisualTestContext, selector: String, expected: &str) {
@@ -2306,4 +2320,191 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
         vec![third_tab_id]
     );
     assert_dock_invariants(&ws, cx);
+}
+
+fn assert_dock_tab_controls_non_overlapping(cx: &mut VisualTestContext, tab_id: u64) {
+    let tab_b = bounds_of(cx, format!("dock-tab-{tab_id}"));
+    let icon_b = bounds_of(cx, format!("dock-tab-icon-{tab_id}"));
+    let close_b = bounds_of(cx, format!("dock-tab-close-{tab_id}"));
+    let pin_b = cx.debug_bounds(leak_selector(format!("dock-tab-pin-{tab_id}")));
+    let expected_min = crate::theme::scaled_px(if pin_b.is_some() { 96. } else { 72. });
+    assert!(
+        tab_b.size.width >= expected_min - px(0.5),
+        "tab {tab_id} width ({:?}) must respect minimum floor ({expected_min:?})",
+        tab_b.size.width
+    );
+    assert!(
+        close_b.left() >= tab_b.left() && close_b.right() <= tab_b.right() + px(1.),
+        "close ({close_b:?}) must fit strictly inside tab ({tab_b:?})"
+    );
+    if let Some(pin_b) = pin_b {
+        assert!(
+            icon_b.right() <= pin_b.left() + px(0.5),
+            "icon ({icon_b:?}) must not overlap pin ({pin_b:?})"
+        );
+        assert!(
+            pin_b.right() <= close_b.left() + px(0.5),
+            "pin ({pin_b:?}) must not overlap close ({close_b:?})"
+        );
+    } else {
+        assert!(
+            icon_b.right() <= close_b.left() + px(0.5),
+            "icon ({icon_b:?}) must not overlap close ({close_b:?})"
+        );
+    }
+}
+
+/// Regression: opening 6 tabs (including pinned tabs and long folder names) inside a narrow
+/// docked leaf keeps icon, pin, and close buttons strictly non-overlapping inside every tab's
+/// bounds (with horizontal scroll instead of crushing tabs), exposes `sidebar.tab_pinned` to
+/// screen readers on pinned docked tabs, and closes cleanly on clicking `×`.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &mut TestAppContext) {
+    let long_a = r"C:\VeryLongParentFolder\ExtremelyLongPinnedFolderNameThatMustTruncateCleanly";
+    let long_b = r"C:\AnotherLongParent\SecondExtremelyLongFolderNameForNarrowDockedTab";
+    let dirs = [
+        long_a,
+        long_b,
+        r"C:\tab3",
+        r"C:\tab4",
+        r"C:\tab5",
+        r"C:\tab6",
+        r"C:\right_pane",
+    ];
+    let (ws, cx) = dock_window(cx, &dirs, 760., 600.);
+
+    let (left, _right) = ws.update_in(cx, |ws, window, cx| {
+        let l = ws.promote_to_dock(cx);
+        let r = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\right_pane")), window, cx)
+            .expect("split right");
+        for dir in &dirs[1..6] {
+            ws.open_folder_in_dock_leaf(l, p(dir), window, cx);
+        }
+        (l, r)
+    });
+    wait_active(&ws, cx, r"C:\tab6");
+
+    // Pin two tabs in the narrow left leaf (including `long_a`).
+    let long_a_ix = tab_index_for_path(&ws, cx, long_a);
+    ws.update(cx, |ws, cx| ws.toggle_pin(long_a_ix, cx));
+    let tab3_ix = tab_index_for_path(&ws, cx, r"C:\tab3");
+    ws.update(cx, |ws, cx| ws.toggle_pin(tab3_ix, cx));
+    settle(cx);
+
+    let left_tabs = ws.read_with(cx, |ws, _| {
+        ws.dock().unwrap().leaf_tabs(left).unwrap().to_vec()
+    });
+    assert_eq!(left_tabs.len(), 6);
+
+    // Scroll container never overlaps the `+` button on the right of the strip.
+    let strip_b = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    let scroll_b = bounds_of(cx, format!("dock-tab-scroll-{}", left.0));
+    let add_b = bounds_of(cx, format!("dock-leaf-new-tab-{}", left.0));
+    assert!(
+        scroll_b.right() <= add_b.left() + px(1.),
+        "scroll container ({scroll_b:?}) must not overlap `+` ({add_b:?})"
+    );
+    assert!(
+        add_b.right() <= strip_b.right() + px(1.),
+        "`+` ({add_b:?}) must sit inside strip ({strip_b:?})"
+    );
+
+    for &tab_id in &left_tabs {
+        assert_dock_tab_controls_non_overlapping(cx, tab_id);
+    }
+
+    // Screen-reader parity: pinned docked tab announces `sidebar.tab_pinned` in its description.
+    super::screen::connect(cx);
+    let pinned_label = t!("sidebar.tab_pinned").into_owned();
+    let long_a_name = Path::new(long_a)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        super::screen::Screen::read(cx)
+            .with_role("Tab")
+            .any(|n| n.label() == long_a_name && n.description().contains(&pinned_label)),
+        "pinned docked tab must expose `{pinned_label}` in aria_description"
+    );
+
+    // Clicking `×` on the first pinned tab closes it cleanly.
+    let first_id = left_tabs[0];
+    let first_close = bounds_of(cx, format!("dock-tab-close-{first_id}"));
+    cx.simulate_click(first_close.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws
+            .dock()
+            .unwrap()
+            .leaf_tabs(left)
+            .unwrap()
+            .len()),
+        5
+    );
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Regression: clicking `×` on a pinned sole tab in a 2-leaf dock collapses that leaf back to
+/// single-pane mode cleanly, and clicking `×` on the last remaining tab under
+/// `LastTabAction::Home` transitions to Home instead of closing the window.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn clicking_close_on_pinned_sole_dock_tab_collapses_leaf_and_last_tab_home(
+    cx: &mut TestAppContext,
+) {
+    let dirs = [r"C:\alpha", r"C:\beta"];
+    let (ws, cx) = dock_window(cx, &dirs, 1200., 700.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.last_tab = crate::settings::LastTabAction::Home;
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+
+    let (left, _right, tab_a) = ws.update_in(cx, |ws, window, cx| {
+        let l = ws.promote_to_dock(cx);
+        let r = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\beta")), window, cx)
+            .expect("split right");
+        let tab_a = ws.dock().unwrap().leaf_tabs(l).unwrap()[0];
+        (l, r, tab_a)
+    });
+    wait_active(&ws, cx, r"C:\beta");
+
+    // Pin the sole tab in the left leaf and click its `×` close button.
+    let a_ix = tab_index_for_path(&ws, cx, r"C:\alpha");
+    ws.update(cx, |ws, cx| ws.toggle_pin(a_ix, cx));
+    settle(cx);
+    let close_a = bounds_of(cx, format!("dock-tab-close-{tab_a}"));
+    cx.simulate_click(close_a.center(), Modifiers::none());
+    settle(cx);
+    assert!(
+        ws.read_with(cx, |ws, _| ws.dock().is_none()),
+        "closing the pinned sole tab of leaf {:?} must collapse dock to single-pane",
+        left
+    );
+    assert_eq!(pane_folders(&ws, cx), [r"C:\beta"]);
+
+    // Pin the last remaining single-pane tab and click its `×` under LastTabAction::Home.
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    settle(cx);
+    assert_close_inside_tab(cx, "tab-0".to_owned(), "tab-close-0".to_owned());
+    let close_last = bounds_of(cx, "tab-close-0".to_owned());
+    cx.simulate_click(close_last.center(), Modifiers::none());
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 1);
+    assert_eq!(
+        shown_page(cx),
+        Some(t!("home.title").into_owned()),
+        "closing the last tab under LastTabAction::Home must open Home"
+    );
 }

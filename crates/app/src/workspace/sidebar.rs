@@ -1190,6 +1190,21 @@ impl Workspace {
         })
     }
 
+    /// Accessible description for tab `ix` (for screen readers): full folder path (or page title),
+    /// prefixed with `sidebar.tab_pinned` when pinned — matching [`TabRow::description`].
+    pub(super) fn tab_aria_description(&self, ix: usize, cx: &App) -> Option<String> {
+        let tab = self.tabs.get(ix)?;
+        let tip = Self::tip_of(tab, &self.pane_pages(tab), cx);
+        if !tab.pinned {
+            return tip;
+        }
+        let pinned = rust_i18n::t!("sidebar.tab_pinned");
+        Some(match tip {
+            Some(tip) => format!("{pinned}\n{tip}"),
+            None => pinned.into_owned(),
+        })
+    }
+
     /// The page over each of `tab`'s panes, as [`Self::page_title`] gives it. A tab's row asks
     /// for them once, for its titles, its tooltip and its icon.
     fn pane_pages(&self, tab: &Tab) -> Vec<Option<(String, Icon)>> {

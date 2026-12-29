@@ -592,19 +592,11 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Vertical position of the floating horizontal "Drop here to pin" card.
-    /// Places it cleanly below whichever tab strip row is visible (the window-level strip row
-    /// outside dock mode or on full-window pages, or the top per-pane tab strip row in dock mode).
+    /// Vertical position of the floating horizontal "Drop here to pin" card (non-dock mode).
+    /// Places it cleanly below the window-level tab strip row.
     pub(super) fn floating_pin_zone_top(&self, cx: &App) -> gpui::Pixels {
         let compact = Self::compact_chrome(cx);
-        if self.dock.is_some() && !self.full_page_shown() {
-            let title_h = if compact && !Self::tabs_in_title(cx) && !theme::sidebar_gone() {
-                px(0.)
-            } else {
-                theme::h_bar()
-            };
-            title_h + theme::h_ctl_md() + theme::s_8()
-        } else if Self::strip_own_row(cx) {
+        if Self::strip_own_row(cx) {
             if compact && !self.full_page_shown() && !self.home_open() {
                 theme::h_bar() + theme::s_4()
             } else {
@@ -738,16 +730,20 @@ impl Workspace {
                             .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
                             .flex_shrink(1.)
                     })
-                    // In the title bar every tab gives way, down to its icon, before the "All
-                    // tabs" list shows (U-2-4).
+                    // In the title bar every tab gives way, down to its icon and buttons, before
+                    // the "All tabs" list shows (U-2-4).
                     .when(in_title, |d| {
                         d.w(if pinned {
                             crate::theme::scaled_px(tabstrip::PINNED_TAB_W)
                         } else {
                             self.unpinned_tab_width(side)
                         })
-                            .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
-                            .flex_shrink(1.)
+                        .min_w(crate::theme::scaled_px(if pinned {
+                            tabstrip::PINNED_TITLE_TAB_MIN_W
+                        } else {
+                            tabstrip::TITLE_TAB_MIN_W
+                        }))
+                        .flex_shrink(1.)
                     })
                     .child(self.sidebar.update(cx, |s, cx| s.render_tab(ix, cx)))
                     .into_any_element()

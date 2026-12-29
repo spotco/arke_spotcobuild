@@ -3,9 +3,9 @@
 // Additional terms under section 7 of the license: see NOTICE.
 
 //! Tabs on top when they don't all fit (#533, #541): how narrow a tab gets before the strip
-//! scrolls, the close button that only takes room from the title where it shows, and the scroll
-//! buttons at the ends of the strip that show there are more tabs and step to them. With the tabs
-//! in the title bar (`workspace/title_bar.rs`) they shrink further, to their icon, and an "All
+//! scrolls, each tab's always-visible close button, and the scroll buttons at the ends of the
+//! strip that show there are more tabs and step to them. With the tabs in the title bar
+//! (`workspace/title_bar.rs`) they shrink further, down to their icon and buttons, and an "All
 //! tabs" list takes the place of the scroll buttons; what else the row leaves out to keep its
 //! drag area is [`title_fold`]'s.
 //!
@@ -28,14 +28,20 @@ use crate::assets::Icon;
 use crate::theme;
 
 /// The narrowest an unpinned tab on top gets (logical pixels at 100%) before the strip scrolls
-/// instead. It leaves 122 px of title on an inactive tab and 98 px on the active or hovered one
-/// (its close button takes the rest): about 7 and 6 CJK characters at the 14 px UI size, about 16
-/// and 12 Latin ones, so tabs on similar folders still read apart.
+/// instead. With its always-visible close button, icon, and padding taking ~62 px, it leaves ~98 px
+/// of title: about 6 CJK or 12 Latin characters at the 14 px UI size, so tabs on similar folders
+/// still read apart.
 pub(super) const TAB_MIN_W: f32 = 160.;
 
-/// The narrowest a tab in the title bar gets (logical pixels at 100%) before the "All tabs"
-/// button shows (U-2-4): its icon and, on the active one, its close button.
-pub(super) const TITLE_TAB_MIN_W: f32 = 56.;
+/// The narrowest an unpinned tab in the title bar gets (logical pixels at 100%) before the "All
+/// tabs" button shows (U-2-4): fits its padding, icon, and always-visible close button
+/// (`pl 8 + icon 16 + gap 8 + gap 4 + close 20 + pr 6 = 62 px`) without clipping or overlap.
+pub(super) const TITLE_TAB_MIN_W: f32 = 64.;
+
+/// The narrowest a pinned tab in the title bar gets (logical pixels at 100%) before the "All tabs"
+/// button shows: fits its padding, icon, pin button, and close button
+/// (`62 + pin 20 + gap 4 = 86 px`) without clipping or overlap.
+pub(super) const PINNED_TITLE_TAB_MIN_W: f32 = 88.;
 
 /// The width of a pinned tab on top (logical pixels at 100%).
 pub(super) const PINNED_TAB_W: f32 = 132.;
@@ -403,7 +409,7 @@ impl Workspace {
             + theme::s_20() * 2.
             + theme::s_6()
             + theme::s_2();
-        (text + chrome).clamp(theme::scaled_px(TITLE_TAB_MIN_W), widest)
+        (text + chrome).clamp(theme::scaled_px(PINNED_TITLE_TAB_MIN_W), widest)
     }
 
     /// The tab `ix` on top is about to be closed with the mouse: the tabs left keep its width.

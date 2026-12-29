@@ -579,9 +579,9 @@ impl Sidebar {
     }
 
     /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
-    /// wider, matching docked per-pane tab sizing). Every tab on the horizontal strip always renders
-    /// a visible, clickable close button (even when pinned or inactive) so tabs can never become
-    /// unclosable.
+    /// wider, matching docked per-pane tab sizing). Every tab (horizontal strip and vertical
+    /// sidebar alike) always renders a visible, clickable close button (even when pinned or
+    /// inactive) so tabs can never become unclosable.
     #[expect(
         clippy::too_many_lines,
         reason = "one tab's look, drag and menu together"
@@ -617,8 +617,6 @@ impl Sidebar {
         let row = div()
             .id(gpui::ElementId::from(("tab", tab.id)))
             .debug_selector(|| format!("tab-{ix}"))
-            // In the sidebar the space under the tab is of the group too (`Self::with_gap`).
-            .when(horizontal, |d| d.group(group.clone()))
             .h(row_h)
             .when(tab.pinned, |d| d.text_size(theme::fs_13()))
             .flex()
@@ -674,7 +672,7 @@ impl Sidebar {
                     if horizontal {
                         d.hover(lit)
                     } else {
-                        d.group_hover(group.clone(), lit)
+                        d.group_hover(group, lit)
                     }
                 })
             })
@@ -749,31 +747,19 @@ impl Sidebar {
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .gap(theme::s_8())
                     .child(div().flex_none().child(icon))
                     .child(title),
             )
         };
-        let row = if horizontal {
-            // Horizontal strip tabs always keep a visible, clickable close button (even when
-            // pinned or inactive), with a pin indicator alongside it for pinned tabs.
-            row.when(tab.pinned, |d| d.child(self.tab_pin_button(ix)))
-                .child(close_button)
-        } else if tab.pinned {
-            // Pinned sidebar tab: pin button (unpins) alongside a clickable close button.
-            row.child(self.tab_pin_button(ix)).child(close_button)
-        } else {
-            row.child(
-                // Close button on the active tab or on hover in the vertical sidebar.
-                div()
-                    .flex_none()
-                    .when(!active, |d| {
-                        d.invisible().group_hover(group, gpui::Styled::visible)
-                    })
-                    .child(close_button),
-            )
-        };
+        // Every tab (horizontal strip or vertical sidebar, active or inactive, pinned or unpinned)
+        // always keeps a visible, clickable close button, with a pin indicator alongside it when
+        // pinned.
+        let row = row
+            .when(tab.pinned, |d| d.child(self.tab_pin_button(ix)))
+            .child(close_button);
         let last = ix + 1 >= tabs.rows.len();
         let last_pinned = tab.pinned && tabs.rows.get(ix + 1).is_none_or(|t| !t.pinned);
         let shell = self.tab_drag_shell(ix, row);
