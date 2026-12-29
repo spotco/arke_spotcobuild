@@ -291,13 +291,14 @@ mod tests {
         }
     }
 
-    /// Rows of an expanded folder are ordered by their own path, not by the child's name alone.
+    /// Rows of an expanded folder or flattened subfolders view collate by their leaf name
+    /// (with full relative path breaking ties in `sort::name_cmp`).
     #[test]
     fn a_nested_row_gets_a_key_for_its_own_name() {
         let parent = Entry::new("b", EntryKind::Dir, 0, None, 0);
         let child = file("a");
         let _ = child.collation();
         let row = crate::tree::nested(&parent, &child);
-        assert_eq!(row.collation(), &*key(&row.name));
+        assert_eq!(row.collation(), &*key(crate::tree::leaf(&row.name)));
     }
 }
