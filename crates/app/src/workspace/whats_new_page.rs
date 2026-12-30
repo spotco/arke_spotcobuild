@@ -1353,8 +1353,10 @@ impl Render for WhatsNewPage {
             build_info::SOURCE_URL,
             whats_new::changelog_file(whats_new::notes_lang())
         );
-        // Tab brings the control it moves to into view in this page's scroll.
-        crate::keynav::set_view(Some(self.scroll.clone()));
+        // Tab brings the control it moves to into view in this page's scroll when it holds focus.
+        if self.focus.contains_focused(window, cx) {
+            crate::keynav::set_view(Some(self.scroll.clone()));
+        }
         div()
             .id("whats-new-scroll")
             .key_context("WhatsNewPage")
@@ -1362,16 +1364,16 @@ impl Render for WhatsNewPage {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 let m = &e.keystroke.modifiers;
                 match e.keystroke.key.as_str() {
                     "escape" => cx.emit(WhatsNewEvent::Close),
-                    // Tab and Shift+Tab: from control to control, as in Settings (#322).
+                    // Tab and Shift+Tab: from control to control inside this pane (#322).
                     "tab" if !(m.control || m.alt || m.platform) => {
                         if m.shift {
-                            crate::keynav::prev(window, cx);
+                            crate::keynav::prev_within(&this.focus, window, cx);
                         } else {
-                            crate::keynav::next(window, cx);
+                            crate::keynav::next_within(&this.focus, window, cx);
                         }
                         cx.stop_propagation();
                     }
@@ -1525,7 +1527,7 @@ impl Global for PretendBuild {}
 
 impl Workspace {
     /// Whether the active tab is showing What's new.
-    pub(super) fn whats_new_open(&self) -> bool {
+    pub(crate) fn whats_new_open(&self) -> bool {
         self.pages
             .whats_new
             .as_ref()
@@ -1604,6 +1606,9 @@ impl Workspace {
     }
 
     pub(super) fn close_whats_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.whats_new_open() {
+            return;
+        }
         if let Some(page) = self.pages.whats_new.take() {
             self.dismiss_page(&page.owner, window, cx);
         }
@@ -1616,6 +1621,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(owner) = self.pages.whats_new.as_ref().map(|p| p.owner.view) {
+            self.activate_page_view(owner, window, cx);
+        }
         match event {
             WhatsNewEvent::Close => self.close_whats_new(window, cx),
             WhatsNewEvent::Highlight(ix) => {
@@ -1656,6 +1664,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(owner) = self.pages.whats_new.as_ref().map(|p| p.owner.view) {
+            self.activate_page_view(owner, window, cx);
+        }
         let Some(page) = &mut self.pages.whats_new else {
             return;
         };
@@ -1860,80 +1871,50 @@ impl Workspace {
         Some(list.clone())
     }
 
-    /// What's new page for the content area, or `None` when closed.
-    pub(super) fn render_whats_new_page(
+    /// Renders What's new inside its owning docked pane, or `None` when `spot` does not show it.
+    pub(super) fn render_whats_new_side(
         &self,
-        window: &Window,
+        side: usize,
+        spot: super::sides::Spot,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let view = self.view_at(spot).clone();
         let page = self
             .pages
             .whats_new
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
-        let (title, shown) = if let Some((highlights, _)) = &page.highlights {
-            (
-                highlights.read(cx).heading(),
-                highlights.clone().into_any_element(),
-            )
+            .filter(|p| p.owner.view == view.entity_id())?;
+        let shown = if let Some((highlights, _)) = &page.highlights {
+            highlights.clone().into_any_element()
         } else {
             let (list, _) = page.list.as_ref()?;
-            (
-                t!("whats_new.title").into_owned(),
-                list.clone().into_any_element(),
-            )
+            list.clone().into_any_element()
         };
-        let top_bar = div()
-            .h(theme::h_bar())
-            .flex_none()
+        let content = div()
+            .id("whats-new-page")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
             .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pr(theme::s_8())
-            .children(self.page_lead(cx))
+            .flex_col()
             .child(
                 div()
+                    .relative()
                     .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::Bolt.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(div().font_weight(theme::FW_STRONG).child(title)),
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .rounded(theme::r_paper())
+                    .bg(theme::paper())
+                    .shadow(theme::elev_2())
+                    .overflow_hidden()
+                    .child(shown),
             )
-            .child(super::drag_area("whats-new-drag", cx).flex_1().h_full())
-            .children(self.page_caption(window, cx));
-        Some(
-            div()
-                .id("whats-new-page")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .mr(theme::paper_gap())
-                        .mb(theme::paper_gap())
-                        .rounded(theme::r_paper())
-                        .bg(theme::paper())
-                        .shadow(theme::elev_2())
-                        .overflow_hidden()
-                        .child(shown),
-                )
-                .into_any_element(),
-        )
+            .into_any_element();
+        Some(self.wrap_pane_page(side, spot, &view, content, false, cx))
     }
 }

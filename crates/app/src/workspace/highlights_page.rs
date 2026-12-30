@@ -227,9 +227,9 @@ impl HighlightsPage {
             }
             "tab" => {
                 if m.shift {
-                    crate::keynav::prev(window, cx);
+                    crate::keynav::prev_within(&self.focus, window, cx);
                 } else {
-                    crate::keynav::next(window, cx);
+                    crate::keynav::next_within(&self.focus, window, cx);
                 }
                 cx.stop_propagation();
                 return;
@@ -413,8 +413,9 @@ impl gpui::Render for HighlightsPage {
             self.change_picture(cx);
         }
         let ink = theme::over_lights();
+        let has_keys = self.has_keys(window, cx);
         // A name in the bottom row goes with the row's names.
-        if self.layout.begin(window) && self.has_keys(window, cx) {
+        if self.layout.begin(window) && has_keys {
             let step = self.step_handle().clone();
             window.focus(&step, cx);
         }
@@ -423,9 +424,9 @@ impl gpui::Render for HighlightsPage {
         self.player.update(cx, |player, _| player.set_size(stage));
         let words = self.words(&ink, cx);
         let picture = self.player.clone().into_any_element();
-        let middle = self
-            .layout
-            .middle("highlights-middle", words, (picture, stage));
+        let middle =
+            self.layout
+                .middle("highlights-middle", has_keys, words, (picture, stage));
         let heading = self.heading();
         let item = &self.items[self.at.0];
         let said = format!("{}. {}", item.title, item.lead);

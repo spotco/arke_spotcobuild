@@ -63,12 +63,16 @@ impl Render for Workspace {
             let focused = sidebar.focus.is_focused(window);
             sidebar.keys.focused.set(focused);
         }
-        // The settings dropdown's list shown last frame draws again after this one: with the rows
-        // the page draws now, or not at all once its dropdown (or the page) closed, and its window
+        // Any settings dropdown lists shown last frame draw again after this one: with the rows
+        // their panes draw now, or not at all once a dropdown (or its pane) closed, and its window
         // goes.
-        if let Some(popup) = self.dropdown_window.take() {
+        let popups: Vec<gpui::AnyWindowHandle> =
+            self.dropdown_windows.borrow_mut().drain(..).collect();
+        if !popups.is_empty() {
             App::defer(cx, move |cx| {
-                let _ = popup.update(cx, |_, window, _| window.refresh());
+                for popup in popups {
+                    let _ = popup.update(cx, |_, window, _| window.refresh());
+                }
             });
         }
         self.after_drag(window, cx);
@@ -464,32 +468,17 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(self.sidebar.clone());
-        // Settings, Recycle Bin, What's New, and Welcome replace the panes; Home and folders both
-        // render through the unified always-dock `render_panes` pipeline.
-        let content = match self.render_settings_page(window, cx) {
-            Some(page) => self.over_covered_pane(page, cx),
-            None => match self.render_recycle_page(window, cx) {
-                Some(page) => self.over_covered_pane(page, cx),
-                None => {
-                    if let Some(page) = self.render_whats_new_page(window, cx) {
-                        self.over_covered_pane(page, cx)
-                    } else if let Some(page) = self.render_welcome_page(window, cx) {
-                        self.over_covered_pane(page, cx)
-                    } else {
-                        if !self.home_open() {
-                            self.hand_start_clock(start_clock, cx);
-                        }
-                        self.render_panes(window, cx)
-                    }
-                }
-            },
-        };
-        // Tabs in the title bar: the window's title row (tabs, window buttons) is over a
-        // single-leaf window or a full-window page; when 2+ panes are docked, each pane owns its
-        // own per-pane dock strip so there are never duplicate top strips.
-        let content = if Self::tabs_in_title(cx)
-            && (self.dock.is_single_leaf() || self.full_page_shown())
-        {
+        // All folders and pages (Home, Settings, Recycle Bin, What's New, Welcome) render through
+        // the unified always-dock `render_panes` pipeline so the window never drops out of
+        // multi-pane mode.
+        if !self.page_shown() {
+            self.hand_start_clock(start_clock, cx);
+        }
+        let content = self.render_panes(window, cx);
+        // Tabs in the title bar: the window's title row (tabs, window buttons) sits above a
+        // 1-leaf dock; when 2+ panes are docked, each pane owns its own per-pane dock strip so
+        // there are never duplicate top strips.
+        let content = if Self::tabs_in_title(cx) && self.dock.is_single_leaf() {
             div()
                 .flex()
                 .flex_col()
@@ -569,44 +558,6 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
-    /// Shown above full-window pages (Settings, Recycle Bin, What's New, Welcome) when tabs are
-    /// on their own row; normal folder/Home panes render their per-pane tab strips directly inside
-    /// `render_dock_area`.
-    pub(super) fn tab_strip_under_bar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !Self::strip_own_row(cx) || !self.full_page_shown() {
-            return None;
-        }
-        let (left, right) = self.strip_parts();
-        let left = self.render_tab_strip(&left, false, window, cx);
-        let Some(right) = right else {
-            return Some(left);
-        };
-        // Two sides: a strip over each, meeting where the panes do.
-        let right = self.render_tab_strip(&right, false, window, cx);
-        Some(
-            div()
-                .debug_selector(|| "tab-strips".to_owned())
-                .flex()
-                .flex_none()
-                .w_full()
-                .child(
-                    div()
-                        .id("strip-side-left")
-                        .w(self.divider_at())
-                        .flex_none()
-                        .min_w_0()
-                        .child(left),
-                )
-                .child(div().id("strip-side-right").flex_1().min_w_0().child(right))
-                .into_any_element(),
-        )
-    }
-
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
     /// and lets them go once it is off the strip. The tabs over the strip take its hover, so the
     /// strip's own hover can't tell.
@@ -775,8 +726,7 @@ impl Workspace {
             && !part.is_right()
             && Self::compact_chrome(cx)
             && theme::sidebar_gone()
-            && !self.full_page_shown()
-            && !self.home_open();
+            && !self.page_shown();
         strip
             .when(compact_lead, |d| d.child(self.window_lead(cx)))
             .when(edges.overflow && !in_title, |d| {
@@ -889,8 +839,7 @@ impl Workspace {
         if part.ends_row()
             && Self::compact_chrome(cx)
             && theme::sidebar_gone()
-            && !self.full_page_shown()
-            && !self.home_open()
+            && !self.page_shown()
         {
             let ops = self
                 .active_view()

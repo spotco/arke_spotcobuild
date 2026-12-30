@@ -152,12 +152,9 @@ impl Workspace {
         self.split(spot.tab, path, window, cx);
     }
 
-    /// The split button's command, for the pane in use. A page over the whole width has no button
-    /// and nothing to split.
+    /// The split button's command, for the pane in use (works on folders and pages alike).
     pub(super) fn toggle_split_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.page_shown() || self.home_open() {
-            self.toggle_split(self.spot_in_use(), window, cx);
-        }
+        self.toggle_split(self.spot_in_use(), window, cx);
     }
 
     /// The other pane goes to the folder of the one in use, which stays in use; with one pane,

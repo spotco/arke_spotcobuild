@@ -33,13 +33,6 @@ actions!(page_filter, [SearchBoxDown]);
 
 const CONTEXT: &str = "PageSearch";
 
-/// Widest a page's search box gets, as the folder's at rest.
-fn rest_max() -> gpui::Pixels {
-    theme::scaled_px(600.)
-}
-/// Share of the title row the box takes, as the folder's.
-const REST_SHARE: f32 = 0.45;
-
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("down", SearchBoxDown, Some(CONTEXT))]);
 }
@@ -103,10 +96,6 @@ pub(crate) struct SearchBox {
     /// The box draws what its page says (the scope, the placeholder), so it redraws when the
     /// page does. Set once the page exists: the page makes its box while it is being made.
     _page: Option<Subscription>,
-    /// Where a press began that may still turn into moving the window ([`Self::press_moved`]).
-    press: Option<gpui::Point<gpui::Pixels>>,
-    /// The press became a window move: its release isn't a click into the box.
-    moved_window: bool,
 }
 
 impl EventEmitter<SearchBoxEvent> for SearchBox {}
@@ -147,40 +136,7 @@ impl SearchBox {
             placeholder: SharedString::default(),
             _input: events,
             _page: None,
-            press: None,
-            moved_window: false,
         }
-    }
-
-    /// The pointer moved with a press that began while the box wasn't being typed in, in the
-    /// window's title row (the tabs not in the title bar, so the page's row is the window's):
-    /// past the system's drag threshold it moves the window, as dragging a folder's search box
-    /// there does. Typing, a drag selects text instead.
-    fn press_moved(
-        &mut self,
-        e: &gpui::MouseMoveEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(start) = self.press else {
-            return;
-        };
-        if e.pressed_button != Some(gpui::MouseButton::Left) {
-            self.press = None;
-            return;
-        }
-        let moved = e.position - start;
-        let threshold = cx.drag_threshold();
-        if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
-            return;
-        }
-        self.press = None;
-        self.moved_window = true;
-        // The text box took the keyboard on the press; a drag isn't a click into it.
-        cx.emit(SearchBoxEvent::ToList {
-            select_first: false,
-        });
-        window.start_window_move();
     }
 
     /// The text typed (without an IME composition in progress, except a Korean syllable, see
@@ -311,33 +267,9 @@ impl Render for SearchBox {
             .w_full()
             .overflow_hidden()
             .cursor_text()
-            // Whether the box was being typed in is read before the press reaches the text box,
-            // which takes the keyboard on it.
-            .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-                if e.button == gpui::MouseButton::Left {
-                    let in_title_row = !crate::explorer::tabs_in_title_bar(cx);
-                    let typing = this.is_focused(window, cx);
-                    this.press = (in_title_row && !typing).then_some(e.position);
-                    this.moved_window = false;
-                }
-            }))
-            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
-                this.press_moved(e, window, cx);
-            }))
-            .on_mouse_up(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.press = None),
-            )
-            .on_mouse_up_out(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.press = None),
-            )
             // A press on the magnifier or around the text: into the box (the text box takes
             // presses on itself).
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                if std::mem::take(&mut this.moved_window) {
-                    return;
-                }
                 if !this.is_focused(window, cx) {
                     this.focus(window, cx);
                 }
@@ -363,20 +295,6 @@ impl Render for SearchBox {
             .when(text, |d| d.child(Self::clear_button(cx)))
             .children(chip)
     }
-}
-
-/// A page's search box in its title row, as wide as the folder's at rest.
-/// Before a folder's title row was drawn (`workspace::title_bar`, `page_title_middle`); the box
-/// fills it.
-pub(crate) fn title_slot(search: impl IntoElement) -> AnyElement {
-    div()
-        .flex_shrink(1.)
-        .w(gpui::relative(REST_SHARE))
-        // A narrow window squeezes it before the title and the window buttons.
-        .min_w(theme::h_ctl() * 3.)
-        .max_w(rest_max())
-        .child(search)
-        .into_any_element()
 }
 
 /// A page whose own items the search box filters. The page keeps its items and their order; it

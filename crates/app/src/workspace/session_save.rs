@@ -43,7 +43,7 @@ impl Workspace {
     pub(super) fn tab_page(&self, ix: usize, cx: &App) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
         let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some(ix);
-        if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
+        if self.pages.settings.iter().any(|p| here(&p.owner)) {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Recycle)

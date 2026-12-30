@@ -69,9 +69,9 @@ pub(super) struct Search {
     /// The hits as last drawn, for Enter and clicks.
     hits: Rc<RefCell<Vec<Row>>>,
     flash: Option<Flash>,
+    /// The lit row scrolls into view in this panel's scroll view when next drawn.
+    reveal: Rc<Cell<bool>>,
     jumps: usize,
-    /// Where a press began that may still turn into moving the window ([`press_moved`]).
-    press: Option<gpui::Point<gpui::Pixels>>,
 }
 
 impl Search {
@@ -86,8 +86,8 @@ impl Search {
             cursor: 0,
             hits: Rc::default(),
             flash: None,
+            reveal: Rc::new(Cell::new(false)),
             jumps: 0,
-            press: None,
         }
     }
 
@@ -98,7 +98,7 @@ impl Search {
 
     /// Starts noting rows for this frame: all of them while `query` is typed, and the row to
     /// light while `category` (the page shown) is the one a hit went to.
-    pub(super) fn begin(&self, query: &str, category: usize) {
+    pub(super) fn begin(&self, query: &str, category: usize, scroll: gpui::ScrollHandle) {
         let target = self
             .flash
             .as_ref()
@@ -108,6 +108,8 @@ impl Search {
             b.page = 0;
             b.rows = (!query.is_empty()).then(Vec::new);
             b.target = target;
+            b.reveal = Some(Rc::clone(&self.reveal));
+            b.scroll = Some(scroll);
         });
     }
 
@@ -115,6 +117,7 @@ impl Search {
     /// is no longer lit. Whether that changed what the page shows.
     pub(super) fn left(&mut self, cx: &mut App) -> bool {
         let lit = self.flash.take().is_some();
+        self.reveal.set(false);
         self.cursor = 0;
         let typed = !self.input.read(cx).text().is_empty();
         if typed {
@@ -164,10 +167,10 @@ thread_local! {
             keywords: &[],
             rows: None,
             target: None,
+            reveal: None,
+            scroll: None,
         })
     };
-    /// The lit row scrolls into view when it is next drawn.
-    static REVEAL: Cell<bool> = const { Cell::new(false) };
     /// English text of each string of the UI language, lowercased, for that language.
     static ENGLISH: RefCell<Option<(String, EnglishOf)>> = const { RefCell::new(None) };
 }
@@ -185,6 +188,17 @@ struct Build {
     rows: Option<Vec<Row>>,
     /// The row to light, until it is drawn.
     target: Option<Flash>,
+    /// Per-panel reveal flag for the lit row.
+    reveal: Option<Rc<Cell<bool>>>,
+    /// Per-panel scroll handle for revealing the lit row.
+    scroll: Option<gpui::ScrollHandle>,
+}
+
+/// A matched row ready to flash and scroll into view inside its owning Settings pane.
+pub(super) struct Lit {
+    serial: usize,
+    reveal: Rc<Cell<bool>>,
+    scroll: gpui::ScrollHandle,
 }
 
 /// The rows made from here on are on page `ix`.
@@ -197,9 +211,9 @@ pub(super) fn keywords(words: &'static [&'static str]) {
     BUILD.with_borrow_mut(|b| b.keywords = words);
 }
 
-/// A row was made (title and second line). Returns the serial to light it with when it is the row
-/// a hit went to.
-pub(super) fn note(title: &str, desc: Option<&str>) -> Option<usize> {
+/// A row was made (title and second line). Returns the lighting info when it is the row a hit went
+/// to.
+pub(super) fn note(title: &str, desc: Option<&str>) -> Option<Lit> {
     BUILD.with_borrow_mut(|b| {
         let page = b.page;
         let keywords = b.keywords;
@@ -217,7 +231,14 @@ pub(super) fn note(title: &str, desc: Option<&str>) -> Option<usize> {
             .as_ref()
             .is_some_and(|t| t.page == page && t.title.as_ref() == title);
         if hit {
-            b.target.take().map(|t| t.serial)
+            let target = b.target.take()?;
+            let reveal = b.reveal.clone()?;
+            let scroll = b.scroll.clone()?;
+            Some(Lit {
+                serial: target.serial,
+                reveal,
+                scroll,
+            })
         } else {
             None
         }
@@ -228,17 +249,24 @@ pub(super) fn note(title: &str, desc: Option<&str>) -> Option<usize> {
 pub(super) fn finish() -> Vec<Row> {
     BUILD.with_borrow_mut(|b| {
         b.target = None;
+        b.reveal = None;
+        b.scroll = None;
         b.rows.take().unwrap_or_default()
     })
 }
 
 /// `el`, lit when [`note`] said it is the row a hit went to: the accent wash that fades, and the
 /// row scrolled into view the first time it is drawn.
-pub(super) fn light<E>(el: E, lit: Option<usize>) -> AnyElement
+pub(super) fn light<E>(el: E, lit: Option<Lit>) -> AnyElement
 where
     E: IntoElement + Styled + ParentElement + 'static,
 {
-    let Some(serial) = lit else {
+    let Some(Lit {
+        serial,
+        reveal,
+        scroll,
+    }) = lit
+    else {
         return el.into_any_element();
     };
     el.relative()
@@ -251,9 +279,9 @@ where
                 .size_full()
                 .child(
                     canvas(
-                        |bounds, window, _| {
-                            if REVEAL.replace(false) {
-                                crate::keynav::show(bounds, window);
+                        move |bounds, window, _| {
+                            if reveal.replace(false) {
+                                crate::keynav::show_in(&scroll, bounds, window);
                             }
                         },
                         |_, (), _, _| {},
@@ -461,35 +489,7 @@ fn hit_row(
         .into_any_element()
 }
 
-/// The pointer moved with a press on the box that may move the window: past the system's drag
-/// threshold it does, and the keyboard leaves the box the press put it in.
-fn press_moved(
-    search: &mut Search,
-    e: &gpui::MouseMoveEvent,
-    window: &mut Window,
-    cx: &mut Context<SettingsPanel>,
-) {
-    let Some(start) = search.press else {
-        return;
-    };
-    if e.pressed_button != Some(gpui::MouseButton::Left) {
-        search.press = None;
-        return;
-    }
-    let moved = e.position - start;
-    let threshold = cx.drag_threshold();
-    if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
-        return;
-    }
-    search.press = None;
-    window.blur(cx);
-    window.start_window_move();
-}
-
-/// The box in the Settings title bar, drawn like the folder search box. It fills the slot it is
-/// put in: as wide as a folder tab's path box with the tabs in the title bar
-/// (`explorer::page_search_row`), as the other pages' in their title row otherwise
-/// (`workspace::title_bar`, `page_title_middle`).
+/// The search box inside Settings' paper, drawn like the folder search box.
 pub(super) fn search_box(
     search: &Search,
     window: &Window,
@@ -499,28 +499,6 @@ pub(super) fn search_box(
     let typed = !search.input.read(cx).text().is_empty();
     crate::components::search_frame(focused, typed)
         .debug_selector(|| "settings-search".to_owned())
-        // In the window's title row (the tabs not in the title bar), dragging the box moves the
-        // window, as a folder's does there. Whether it was being typed in is read before the
-        // press reaches the text box, which takes the keyboard on it.
-        .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-            if e.button == gpui::MouseButton::Left {
-                let in_title_row = !crate::explorer::tabs_in_title_bar(cx);
-                let typing = this.search.input.focus_handle(cx).is_focused(window);
-                this.search.press = (in_title_row && !typing).then_some(e.position);
-            }
-        }))
-        .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
-            press_moved(&mut this.search, e, window, cx);
-        }))
-        .on_mouse_up(
-            gpui::MouseButton::Left,
-            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.search.press = None),
-        )
-        .on_mouse_up_out(
-            gpui::MouseButton::Left,
-            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.search.press = None),
-        )
-        // Its slot sizes it: the path box's, or the title row's as on the other pages.
         .w_full()
         .child(
             svg()
@@ -664,7 +642,7 @@ impl SettingsPanel {
             title: hit.title.clone(),
             serial: self.search.jumps,
         });
-        REVEAL.set(self.search.flash.is_some());
+        self.search.reveal.set(self.search.flash.is_some());
         self.search.cursor = 0;
         self.search.hits.borrow_mut().clear();
         let input = self.search.input.clone();

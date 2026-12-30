@@ -1794,7 +1794,7 @@ fn ctrl_p_alt_f_and_split_hotkeys_work(cx: &mut TestAppContext) {
         );
     });
 
-    // Settings (full-window page): Ctrl+Alt+T is a no-op.
+    // Settings (docked pane): Ctrl+Alt+T splits a new pane below while keeping multi-pane mode.
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     let leaves_before = ws.read_with(cx, |ws, _| ws.dock().leaf_count());
@@ -1802,6 +1802,6 @@ fn ctrl_p_alt_f_and_split_hotkeys_work(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |ws, _| ws.dock().leaf_count()),
-        leaves_before
+        leaves_before + 1
     );
 }

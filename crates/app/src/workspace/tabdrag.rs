@@ -25,16 +25,13 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, IntoElement, Pixels, Point, Styled, Window,
-    div, prelude::*, svg,
+    div, prelude::*,
 };
-use rust_i18n::t;
 
-use crate::assets::Icon;
 use crate::explorer::DropPlace;
 use crate::explorer::drop_policy::{Role, Target};
 use crate::reorder::Reorder;
 use crate::settings::{FavoriteGroup, Settings};
-use crate::theme;
 
 use super::sidebar::{DraggedPin, Sidebar};
 use super::{DraggedTab, Workspace};
@@ -359,10 +356,10 @@ impl Workspace {
     }
 
     /// A sidebar tab row reports its bounds during a drag: live-reorders vertically within the
-    /// owning pane (in dock mode) or within the sidebar's tab list (in single-pane / sides mode).
+    /// owning docked pane.
     pub(super) fn on_sidebar_tab_drag_move(
         &mut self,
-        target: super::sidebar::PaneTarget,
+        leaf_id: super::dock::DockLeafId,
         over_tab_id: u64,
         e: &DragMoveEvent<DraggedTab>,
         cx: &mut Context<Self>,
@@ -378,82 +375,64 @@ impl Workspace {
         if p.x < b.left() || p.x > b.right() {
             return;
         }
-        if let super::sidebar::PaneTarget::DockLeaf(leaf_id) = target {
-            let Some(from_tab_id) = self.tabs.get(from).map(|t| t.id) else {
-                return;
-            };
-            if from_tab_id == over_tab_id {
-                return;
-            }
-            if self.dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
-                return;
-            }
-            let Some(tabs) = self.dock.leaf_tabs(leaf_id) else {
-                return;
-            };
-            let (Some(from_pos), Some(over_pos)) = (
-                tabs.iter().position(|&t| t == from_tab_id),
-                tabs.iter().position(|&t| t == over_tab_id),
-            ) else {
-                return;
-            };
-            if !crosses(
-                from_pos,
-                over_pos,
-                p.y.into(),
-                b.top().into(),
-                b.size.height.into(),
-            ) {
-                return;
-            }
-            let from_pinned = self.tabs.get(from).is_some_and(|t| t.pinned);
-            let over_pinned = self
-                .tabs
-                .iter()
-                .find(|t| t.id == over_tab_id)
-                .is_some_and(|t| t.pinned);
-            if from_pinned && !over_pinned {
-                self.tabs[from].pinned = false;
-                self.tabs[from].name = None;
-            }
-            let target_pos = if !from_pinned && over_pinned {
-                tabs.iter()
-                    .filter(|&&id| {
-                        self.tabs
-                            .iter()
-                            .find(|t| t.id == id)
-                            .is_some_and(|t| t.pinned)
-                    })
-                    .count()
-            } else {
-                over_pos
-            };
-            if self
-                .dock
-                .move_tab_to_leaf(from_tab_id, leaf_id, Some(target_pos))
-            {
-                self.tab_drag.moved = true;
-                self.sync_tabs_from_dock();
-                self.tab_drag.tab = self.tabs.iter().position(|t| t.id == from_tab_id);
-                cx.notify();
-            }
-            return;
-        }
-        let Some(over) = self.tabs.iter().position(|t| t.id == over_tab_id) else {
+        let Some(from_tab_id) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
-        if over == from || self.is_right(over) != self.is_right(from) {
+        if from_tab_id == over_tab_id {
             return;
         }
-        let among_tabs = self
-            .tab_layout
-            .borrow()
-            .list_area()
-            .is_none_or(|area| area.contains(&p));
-        if !among_tabs || !crosses(from, over, p.y.into(), b.top().into(), b.size.height.into()) {
+        if self.dock.leaf_of_tab(from_tab_id) != Some(leaf_id) {
             return;
         }
-        self.reorder_dragged_tab(from, over, cx);
+        let Some(tabs) = self.dock.leaf_tabs(leaf_id) else {
+            return;
+        };
+        let (Some(from_pos), Some(over_pos)) = (
+            tabs.iter().position(|&t| t == from_tab_id),
+            tabs.iter().position(|&t| t == over_tab_id),
+        ) else {
+            return;
+        };
+        if !crosses(
+            from_pos,
+            over_pos,
+            p.y.into(),
+            b.top().into(),
+            b.size.height.into(),
+        ) {
+            return;
+        }
+        let from_pinned = self.tabs.get(from).is_some_and(|t| t.pinned);
+        let over_pinned = self
+            .tabs
+            .iter()
+            .find(|t| t.id == over_tab_id)
+            .is_some_and(|t| t.pinned);
+        if from_pinned && !over_pinned {
+            self.tabs[from].pinned = false;
+            self.tabs[from].name = None;
+        }
+        let target_pos = if !from_pinned && over_pinned {
+            tabs.iter()
+                .filter(|&&id| {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.pinned)
+                })
+                .count()
+        } else {
+            over_pos
+        };
+        if self
+            .dock
+            .move_tab_to_leaf(from_tab_id, leaf_id, Some(target_pos))
+        {
+            self.tab_drag.moved = true;
+            self.sync_tabs_from_dock();
+            self.tab_drag.tab = self.tabs.iter().position(|t| t.id == from_tab_id);
+            cx.notify();
+        }
     }
 
     /// A tab dragged over another strip (no-op under always-dock where each leaf owns its strip).
@@ -574,55 +553,6 @@ impl Workspace {
         }
         view.read(cx).current_path().map(Path::to_path_buf)
     }
-
-    /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
-    fn drop_tab_to_pin(&mut self, dragged: &DraggedTab, cx: &mut Context<Self>) {
-        // The tab may already have moved during the drag; use its current index.
-        self.tab_drag.clear_dock();
-        let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
-        if self.tabs.get(from).is_some_and(|t| !t.pinned) {
-            self.toggle_pin(from, cx);
-        }
-        cx.notify();
-    }
-}
-
-/// The drop zone that pins a dragged tab (`on_drop` pins it), in place of the Tabs heading or
-/// floating under the strip on top.
-fn pin_zone(
-    on_drop: impl Fn(&DraggedTab, &mut Window, &mut App) + 'static,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id("tab-pin-drop")
-        .debug_selector(|| "tab-pin-drop".to_owned())
-        .h(theme::h_row_side())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_8())
-        .px(theme::s_8())
-        .rounded(theme::r_8())
-        .border_1()
-        .border_dashed()
-        .border_color(theme::signal_line())
-        .bg(theme::signal_wash())
-        .text_color(theme::text())
-        .child(
-            svg()
-                .path(Icon::Pin.path())
-                .size(theme::icon())
-                .flex_none()
-                .text_color(theme::signal()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(t!("sidebar.drop_to_pin_tab").into_owned()),
-        )
-        .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
-        .on_drop(on_drop)
 }
 
 /// The tabs in the sidebar: the drag that reorders them and the drops they take. The tabs' order
@@ -644,24 +574,6 @@ impl Sidebar {
             None => DropPlace::new(Target::TabPage { active }, runs),
         };
         place.key(tab_spring_key(tab.id)).tab_id(tab.id)
-    }
-
-    /// While an unpinned tab is being dragged: the drop zone that pins it, in place of the Tabs
-    /// heading. Suppressed in dock mode so dragging tabs to dock/reorder cannot accidentally pin them.
-    pub(super) fn pin_drop_zone(&self) -> Option<gpui::Stateful<gpui::Div>> {
-        let tabs = &self.props.tabs;
-        if tabs.docked {
-            return None;
-        }
-        let from = tabs.dragged?;
-        if tabs.rows.get(from).is_none_or(|t| t.pinned) {
-            return None;
-        }
-        Some(pin_zone(self.on_window(
-            |this, dragged: &DraggedTab, _, cx| {
-                this.drop_tab_to_pin(dragged, cx);
-            },
-        )))
     }
 
     /// Wraps a top-strip tab: reports drag bounds, slides recently moved tabs from their old
@@ -704,7 +616,7 @@ impl Sidebar {
     /// element IDs distinct from the top strip's `tab-slot`.
     pub(super) fn sidebar_tab_drag_shell(
         &self,
-        target: super::sidebar::PaneTarget,
+        leaf_id: super::dock::DockLeafId,
         pos_in_group: usize,
         id: u64,
         row: impl IntoElement + Styled + 'static,
@@ -716,28 +628,21 @@ impl Sidebar {
             .child(super::tabmove::list_slot_recorder(&tabs.layout, id))
             .on_drag_move(self.on_window(
                 move |this, e: &DragMoveEvent<DraggedTab>, _: &mut Window, cx| {
-                    this.on_sidebar_tab_drag_move(target, id, e, cx);
+                    this.on_sidebar_tab_drag_move(leaf_id, id, e, cx);
                 },
             ))
             .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
-                match target {
-                    super::sidebar::PaneTarget::DockLeaf(leaf_id) => {
-                        this.tab_drag.clear_dock();
-                        let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                        this.tab_drag.tabs_origin = None;
-                        if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
-                            this.move_tab_to_dock_leaf(
-                                dragged_id,
-                                leaf_id,
-                                Some(pos_in_group),
-                                window,
-                                cx,
-                            );
-                        }
-                    }
-                    super::sidebar::PaneTarget::Single => {
-                        this.drop_tab_on_strip(None, false, dragged, window, cx);
-                    }
+                this.tab_drag.clear_dock();
+                let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                this.tab_drag.tabs_origin = None;
+                if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
+                    this.move_tab_to_dock_leaf(
+                        dragged_id,
+                        leaf_id,
+                        Some(pos_in_group),
+                        window,
+                        cx,
+                    );
                 }
             }))
             .child(row)

@@ -27,15 +27,13 @@ pub(super) struct Owner {
     opener: Option<EntityId>,
 }
 
-/// The pages open in the window's tabs, each with the tab that owns it: every tab may have its
-/// own Home, and Settings, the Recycle Bin, What's new and the welcome page are open in one tab
-/// at most. Each page's
-/// module opens, draws and closes its own page; which page a tab shows, and the tab a page tab
-/// was opened from, are this module's.
+/// The pages open in the window's tabs, each with the tab that owns it: every tab/pane may have
+/// its own Home or Settings, and the Recycle Bin, What's new and the welcome page render inside
+/// their owning docked pane just like Home and folders.
 #[derive(Default)]
 pub(super) struct Pages {
-    /// Open Settings page (holds focus).
-    pub(super) settings: Option<super::settings_panel::SettingsPage>,
+    /// Open Settings pages, one per tab/pane at most.
+    pub(super) settings: Vec<super::settings_panel::SettingsPage>,
     /// Open Recycle Bin page.
     pub(super) recycle: Option<super::recycle_page::RecyclePage>,
     /// A question about the whole Recycle Bin asked without its page (#1057).
@@ -98,7 +96,7 @@ impl Pages {
     /// The page the list view `view` shows, if one is open there.
     fn kind_of(&self, view: EntityId) -> Option<PageKind> {
         let owns = |owner: &Owner| owner.view == view;
-        if self.settings.as_ref().is_some_and(|p| owns(&p.owner)) {
+        if self.settings.iter().any(|p| owns(&p.owner)) {
             return Some(PageKind::Settings);
         }
         if self.recycle.as_ref().is_some_and(|p| owns(&p.owner)) {
@@ -123,9 +121,7 @@ impl Pages {
 
     /// Closes every page the list view `view` owns.
     fn close_owned_by(&mut self, view: EntityId) {
-        if self.settings.as_ref().is_some_and(|p| p.owner.view == view) {
-            self.settings = None;
-        }
+        self.settings.retain(|p| p.owner.view != view);
         if self.recycle.as_ref().is_some_and(|p| p.owner.view == view) {
             self.recycle = None;
         }
@@ -146,14 +142,14 @@ impl Pages {
     /// it owns one.
     fn keep_over(&mut self, view: EntityId, path: &std::path::Path) -> bool {
         let homes = self.homes.iter_mut().map(|p| &mut p.owner);
+        let settings = self.settings.iter_mut().map(|p| &mut p.owner);
         let owners = [
-            self.settings.as_mut().map(|p| &mut p.owner),
             self.recycle.as_mut().map(|p| &mut p.owner),
             self.whats_new.as_mut().map(|p| &mut p.owner),
             self.welcome.as_mut().map(|p| &mut p.owner),
         ];
         let mut covered = false;
-        for owner in homes.chain(owners.into_iter().flatten()) {
+        for owner in homes.chain(settings).chain(owners.into_iter().flatten()) {
             if owner.view == view {
                 owner.path = Some(path.to_path_buf());
                 covered = true;
@@ -329,7 +325,7 @@ impl Workspace {
         if self.home_open() {
             self.take_home_here().map(|p| p.owner)
         } else if self.settings_open() {
-            self.pages.settings.take().map(|p| p.owner)
+            self.take_settings_here().map(|p| p.owner)
         } else if self.recycle_open() {
             self.pages.recycle.take().map(|p| p.owner)
         } else if self.whats_new_open() {
@@ -343,13 +339,11 @@ impl Workspace {
 
     /// Whether a page covers the active tab.
     pub(super) fn page_shown(&self) -> bool {
-        self.home_open() || self.full_page_shown()
-    }
-
-    /// Whether a full-window page (Settings, Recycle Bin, What's New, Welcome) replaces the pane
-    /// area (excluding Home, which renders inside its own docked pane).
-    pub(super) fn full_page_shown(&self) -> bool {
-        self.settings_open() || self.recycle_open() || self.whats_new_open() || self.welcome_open()
+        self.home_open()
+            || self.settings_open()
+            || self.recycle_open()
+            || self.whats_new_open()
+            || self.welcome_open()
     }
 
     /// Whether the page is visible, i.e. the active tab owns it.
@@ -380,24 +374,123 @@ impl Workspace {
             .is_some_and(|p| p.view.read(cx).display_path() == owner.path.as_deref())
     }
 
+    /// Activates the docked pane that currently displays `view`, if visible and not already active.
+    pub(super) fn activate_page_view(
+        &mut self,
+        view: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spot = self
+            .shown()
+            .spots()
+            .find(|&spot| self.view_at(spot).entity_id() == view);
+        if let Some(spot) = spot.filter(|&spot| spot != self.spot_in_use()) {
+            self.activate_spot(spot, window, cx);
+        }
+    }
+
     /// Focus handle of the page the active tab shows, if one covers its list.
     pub(super) fn page_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
-        if self.settings_open() {
-            return self.pages.settings.as_ref().map(|p| p.focus.clone());
+        self.page_focus_of(self.active_view().entity_id(), cx)
+    }
+
+    /// Focus handle of the page shown in `view`, if one covers its list.
+    pub(super) fn page_focus_of(&self, view: EntityId, cx: &App) -> Option<gpui::FocusHandle> {
+        if let Some(page) = self.settings_of(view) {
+            return Some(page.focus.clone());
         }
-        if self.recycle_open() {
+        if self
+            .pages
+            .recycle
+            .as_ref()
+            .is_some_and(|p| p.owner.view == view)
+        {
             return self.recycle_focus(cx);
         }
-        if self.home_open() {
-            return self.home_focus(cx);
+        if let Some(focus) = self.home_focus_of(view, cx) {
+            return Some(focus);
         }
-        if self.whats_new_open() {
+        if self
+            .pages
+            .whats_new
+            .as_ref()
+            .is_some_and(|p| p.owner.view == view)
+        {
             return self.whats_new_focus(cx);
         }
-        if self.welcome_open() {
+        if self
+            .pages
+            .welcome
+            .as_ref()
+            .is_some_and(|p| p.owner.view == view)
+        {
             return self.welcome_focus(cx);
         }
         None
+    }
+
+    /// Renders whichever page covers `spot` (Home, Settings, Recycle Bin, What's New, or Welcome)
+    /// directly inside its docked pane, or `None` when `spot` shows its folder list.
+    pub(super) fn render_page_side(
+        &self,
+        side: usize,
+        spot: super::sides::Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        self.render_home_side(side, spot, window, cx)
+            .or_else(|| self.render_settings_side(side, spot, window, cx))
+            .or_else(|| self.render_recycle_side(side, spot, window, cx))
+            .or_else(|| self.render_whats_new_side(side, spot, window, cx))
+            .or_else(|| self.render_welcome_side(side, spot, window, cx))
+    }
+
+    /// Wraps a non-Home page rendered inside a docked pane with its covered pane's toast stack,
+    /// click-to-activate handling, and unfocused pane dimming.
+    pub(super) fn wrap_pane_page(
+        &self,
+        side: usize,
+        spot: super::sides::Spot,
+        view: &gpui::Entity<crate::explorer::Explorer>,
+        page: gpui::AnyElement,
+        suppress_toasts: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let toasts = view
+            .update(cx, |e, cx| e.render_toast_stack(cx))
+            .filter(|_| !suppress_toasts);
+        let unfocused = self.drawn().is_two() && self.spot_in_use() != spot;
+        let dim = unfocused.then(|| crate::explorer::unfocused_pane_opacity(cx));
+        let activate = cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+            if this.shown().position(spot).is_some() && this.spot_in_use() != spot {
+                this.activate_spot(spot, window, cx);
+            }
+        });
+        div()
+            .id(("page-side", side))
+            .when(unfocused, |d| {
+                d.debug_selector(|| "unfocused-pane".to_owned())
+            })
+            .when_some(dim.filter(|&o| o < 1.), gpui::Styled::opacity)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .min_h_0()
+            .capture_any_mouse_down(activate)
+            .child(page)
+            .children(toasts.map(|toasts| {
+                // The paper's edges, as in a pane.
+                div()
+                    .absolute()
+                    .inset_0()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .child(toasts)
+            }))
+            .into_any_element()
     }
 
     /// The questions of the pane the page shown covers (whether to delete a folder of the tree),
@@ -417,38 +510,6 @@ impl Workspace {
             window.focus(&page, cx);
         }
         questions
-    }
-
-    /// `page` (Settings, the Recycle Bin, What's new) with the notices of the pane it covers: what
-    /// Ctrl+Z or the sidebar's menu did, or couldn't do, shows there too. Home draws them itself.
-    pub(super) fn over_covered_pane(
-        &self,
-        page: gpui::AnyElement,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        // The bin has notices of its own in the same place.
-        let taken = self.recycle_open() && self.recycle_has_toasts(cx);
-        let view = self.active_view().clone();
-        let toasts = view
-            .update(cx, |e, cx| e.render_toast_stack(cx))
-            .filter(|_| !taken);
-        div()
-            .relative()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(page)
-            .children(toasts.map(|toasts| {
-                // The paper's edges, as in a pane.
-                div()
-                    .absolute()
-                    .inset_0()
-                    .mr(theme::paper_gap())
-                    .mb(theme::paper_gap())
-                    .child(toasts)
-            }))
-            .into_any_element()
     }
 
     /// Page shown in this list view, used for the tab title.
@@ -517,7 +578,7 @@ impl Workspace {
             return;
         }
         let existing = match kind {
-            PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
+            PageKind::Settings => self.settings_in_active_leaf().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
             PageKind::Home | PageKind::WhatsNew | PageKind::Welcome => None,
         };

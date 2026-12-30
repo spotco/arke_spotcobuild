@@ -417,12 +417,9 @@ impl Workspace {
             SidebarAction::OpenCommandPalette => {
                 self.open_command_palette(&super::super::OpenCommandPalette, window, cx);
             }
-            SidebarAction::ActivatePane(target) => match target {
-                super::PaneTarget::DockLeaf(leaf_id) => {
-                    self.activate_dock_leaf(leaf_id, window, cx);
-                }
-                super::PaneTarget::Single => self.focus_active(window, cx),
-            },
+            SidebarAction::ActivatePane(leaf_id) => {
+                self.activate_dock_leaf(leaf_id, window, cx);
+            }
             SidebarAction::MapDrive => {
                 // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
                 let used: Vec<char> = self

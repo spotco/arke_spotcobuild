@@ -228,6 +228,12 @@ pub fn show(bounds: Bounds<Pixels>, window: &mut Window) {
     let Some(scroll) = VIEW.with_borrow(Clone::clone) else {
         return;
     };
+    show_in(&scroll, bounds, window);
+}
+
+/// Scrolls `scroll` just enough to show `bounds` (used when multiple scrollable panes may paint in
+/// the same frame and each pane owns its own [`ScrollHandle`]).
+pub fn show_in(scroll: &ScrollHandle, bounds: Bounds<Pixels>, window: &mut Window) {
     let view = scroll.bounds();
     let offset = scroll.offset();
     let shift = shift_to_show(bounds, view, px(MARGIN));

@@ -151,13 +151,10 @@ impl Workspace {
         true
     }
 
-    /// Whether the page has notices of its own up.
-    pub(super) fn recycle_has_toasts(&self, cx: &App) -> bool {
-        let page = self.pages.recycle.as_ref();
-        page.is_some_and(|p| p.view.read(cx).has_toasts(cx))
-    }
-
     pub(super) fn close_recycle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.recycle_open() {
+            return;
+        }
         if let Some(page) = self.pages.recycle.take() {
             self.dismiss_page(&page.owner, window, cx);
         }
@@ -171,11 +168,23 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            RecycleEvent::Close => self.close_recycle(window, cx),
+            RecycleEvent::Close => {
+                if let Some(owner) = self.pages.recycle.as_ref().map(|p| p.owner.view) {
+                    self.activate_page_view(owner, window, cx);
+                }
+                self.close_recycle(window, cx);
+            }
             RecycleEvent::Changed => self.refresh_disk_space(cx),
             RecycleEvent::Asked(said) => {
                 self.pages.recycle_ask = None;
-                self.active_view().update(cx, |explorer, cx| {
+                let target = self
+                    .pages
+                    .recycle
+                    .as_ref()
+                    .and_then(|p| self.tab_of(&p.owner))
+                    .and_then(|ix| self.tabs.get(ix))
+                    .map_or_else(|| self.active_view().clone(), |t| t.view().clone());
+                target.update(cx, |explorer, cx| {
                     match said {
                         Ok(Some(text)) => explorer.notice.text = Some(text.to_string()),
                         Ok(None) => {}
@@ -186,6 +195,9 @@ impl Workspace {
                 cx.notify();
             }
             RecycleEvent::OpenFolder(path) => {
+                if let Some(owner) = self.pages.recycle.as_ref().map(|p| p.owner.view) {
+                    self.activate_page_view(owner, window, cx);
+                }
                 self.close_recycle(window, cx);
                 let path = path.clone();
                 self.active_view().update(cx, |explorer, cx| {
@@ -248,21 +260,23 @@ impl Workspace {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.recycle_pinned = pinned, cx));
     }
 
-    /// Recycle Bin page for the content area, or `None` when closed.
-    pub(super) fn render_recycle_page(
+    /// Renders the Recycle Bin page inside its owning docked pane, or `None` when `spot` does not
+    /// show the Recycle Bin.
+    pub(super) fn render_recycle_side(
         &self,
-        window: &Window,
+        side: usize,
+        spot: super::sides::Spot,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let view = self.view_at(spot).clone();
         let page = self
             .pages
             .recycle
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
+            .filter(|p| p.owner.view == view.entity_id())?;
         let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
-        // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
-        // Unpinned from the sidebar: offer to pin it back.
         let pin = || {
             crate::explorer::ghost_button(
                 "recycle-pin",
@@ -272,66 +286,41 @@ impl Workspace {
                 |_: &ClickEvent, _: &mut Window, cx: &mut App| Self::set_recycle_pinned(true, cx),
             )
         };
-        // Tabs in the title bar: no title row of the page's own (the window's has the tabs); the
-        // search box is the paper's first row, where a folder tab's path box is.
-        let in_title = Self::tabs_in_title(cx);
-        let search_row = search.clone().filter(|_| in_title).map(|s| {
+        let search_row = search.map(|s| {
             crate::explorer::page_search_row(
                 s.into_any_element(),
                 (!pinned).then(|| pin().into_any_element()),
                 cx,
             )
         });
-        let top_bar = (!in_title).then(|| {
-            let middle = Self::page_title_middle(
-                t!("recycle.title").into_owned(),
-                Icon::Trash,
-                search.map(IntoElement::into_any_element),
-                ["recycle-drag", "recycle-drag-end"],
-                &cx.entity().downgrade(),
-                window,
-                cx,
-            );
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
-                .children(self.page_lead(cx))
-                .children(middle)
-                .when(!pinned, |d| d.child(pin()))
-                .children(self.page_caption(window, cx))
-        });
-        Some(
-            div()
-                .id("recycle-page")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .children(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
-                .child(
-                    // Same paper surface as the file list.
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .mr(theme::paper_gap())
-                        .mb(theme::paper_gap())
-                        .rounded(theme::r_paper())
-                        .bg(theme::paper())
-                        .shadow(theme::elev_2())
-                        .overflow_hidden()
-                        .children(search_row)
-                        .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
-                )
-                .into_any_element(),
-        )
+        let has_toasts = page.view.read(cx).has_toasts(cx);
+        let content = div()
+            .id("recycle-page")
+            .debug_selector(|| "recycle-page".to_owned())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                // Same paper surface as the file list.
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .rounded(theme::r_paper())
+                    .bg(theme::paper())
+                    .shadow(theme::elev_2())
+                    .overflow_hidden()
+                    .children(search_row)
+                    .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
+            )
+            .into_any_element();
+        Some(self.wrap_pane_page(side, spot, &view, content, has_toasts, cx))
     }
 }

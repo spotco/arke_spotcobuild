@@ -206,8 +206,8 @@ fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
             !drawn(cx, "title-drag"),
             "the window's own title row isn't drawn"
         );
-        assert!(drawn(cx, "tab-strip"), "top strip is always shown");
-        assert!(bounds(cx, "tab-strip").top() >= title.bottom() - px(0.5));
+        assert!(drawn(cx, "dock-tab-strip-1"), "top dock strip is always shown");
+        assert!(bounds(cx, "dock-tab-strip-1").top() >= title.bottom() - px(0.5));
         assert!(drawn(cx, "tabs-header"), "sidebar Tabs is also shown");
     }
 }
@@ -377,35 +377,26 @@ fn home_has_the_navigation_group_in_the_bar_too(cx: &mut TestAppContext) {
     );
 }
 
-/// The pages' search box sits centered in their own title row (aligned with conventional title row).
+/// Settings and Recycle Bin render inside their docked pane paper (never hijacking a separate
+/// full-window title row), so their search boxes sit inside the paper and Home renders no search
+/// box.
 #[gpui::test]
-fn the_pages_search_in_their_own_title_row(cx: &mut TestAppContext) {
+fn the_pages_search_in_their_own_pane_paper(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.compact_chrome = false, cx));
-    });
-    settle(cx);
-    let title = bounds(cx, "title-row");
-    let check = |cx: &mut VisualTestContext, selector: &'static str, page: &str| {
-        settle(cx);
-        let search = bounds(cx, selector);
-        assert!(
-            search.top() < theme::h_bar() && near(search.center().x, title.center().x, 4.),
-            "{page}: centered in title row {title:?}, got {search:?}"
-        );
-    };
     cx.dispatch_action(crate::workspace::OpenSettings);
-    check(cx, "settings-search", "Settings");
+    settle(cx);
+    assert!(
+        drawn(cx, "dock-area") && drawn(cx, "settings-search"),
+        "Settings renders inside dock-area with its inline search box"
+    );
     close_settings(cx);
     settle(cx);
     super::recycle_bin::read_bin(cx);
     open_recycle(cx);
     settle(cx);
-    let bin_search = bounds(cx, "page-search");
     assert!(
-        bin_search.top() < theme::h_bar(),
-        "Recycle Bin: search sits in title row, got {bin_search:?}"
+        drawn(cx, "dock-area") && drawn(cx, "page-search"),
+        "Recycle Bin renders inside dock-area with its inline search box"
     );
     open_home(cx, false);
     settle(cx);
@@ -427,45 +418,21 @@ fn drag_by(cx: &mut VisualTestContext, selector: &'static str, by: f32) {
     settle(cx);
 }
 
-/// Whether the keyboard is in a search box, as a screen reader tells it: on a text box named
-/// "Search…".
-fn page_searching(cx: &mut VisualTestContext) -> bool {
-    super::screen::connect(cx);
-    super::screen::Screen::read(cx)
-        .focused()
-        .is_some_and(|n| n.label().starts_with("Search"))
-}
-
-/// Recycle Bin's search box in the window's title row moves the window when dragged, as a
-/// folder's does there; a small move is still a click into it.
+/// Page search boxes live inside their docked pane paper (never in a window title row), so
+/// dragging across them does not initiate a window move.
 #[gpui::test]
-fn dragging_recycle_search_box_moves_the_window(cx: &mut TestAppContext) {
+fn page_search_boxes_in_docked_panes_do_not_move_the_window(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
     super::recycle_bin::read_bin(cx);
     open_recycle(cx);
     settle(cx);
     drag_by(cx, "page-search", 20.);
-    assert_eq!(cx.window_moves(), 1);
-    assert!(!page_searching(cx), "the drag doesn't enter the search");
-    drag_by(cx, "page-search", 3.);
-    assert_eq!(cx.window_moves(), 1, "a small move is a click");
-    assert!(page_searching(cx), "the click enters the search");
-}
+    assert_eq!(cx.window_moves(), 0);
 
-/// Settings' search box in the window's title row moves the window when dragged too; once it is
-/// being typed in, a drag there doesn't.
-#[gpui::test]
-fn dragging_settings_search_box_moves_the_window(cx: &mut TestAppContext) {
-    let (_ws, _view, cx) = open(cx, 1500.);
     cx.dispatch_action(crate::workspace::OpenSettings);
     settle(cx);
     drag_by(cx, "settings-search", 20.);
-    assert_eq!(cx.window_moves(), 1);
-    drag_by(cx, "settings-search", 3.);
-    cx.simulate_input("theme");
-    settle(cx);
-    drag_by(cx, "settings-search", -20.);
-    assert_eq!(cx.window_moves(), 1, "typing, a drag selects text");
+    assert_eq!(cx.window_moves(), 0);
 }
 
 /// With the tabs in the title bar the pages' search box is in the paper, not the window's title
@@ -480,7 +447,7 @@ fn a_page_search_box_under_the_title_row_does_not_move_the_window(cx: &mut TestA
     assert_eq!(cx.window_moves(), 0);
 }
 
-/// A window resized on Recycle Bin keeps its search box centered in the resized title row.
+/// A window resized on Recycle Bin keeps its inline search box inside the docked pane paper.
 #[gpui::test]
 fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1200.);
@@ -493,21 +460,8 @@ fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppCont
     settle(cx);
     let after = bounds(cx, "page-search");
     assert!(
-        after.left() > before.left() && after.size.width >= before.size.width,
-        "Recycle Bin's search box followed the wider window: {before:?} -> {after:?}"
-    );
-}
-
-/// Outside the title bar the pages keep their search box in their own title row.
-#[gpui::test]
-fn the_pages_keep_their_search_in_the_title_row_otherwise(cx: &mut TestAppContext) {
-    let (_ws, _view, cx) = open(cx, 1500.);
-    cx.dispatch_action(crate::workspace::OpenSettings);
-    settle(cx);
-    let search = bounds(cx, "settings-search");
-    assert!(
-        search.top() < theme::h_bar(),
-        "the search box is in the page's title row: {search:?}"
+        after.size.width > px(0.) && after.top() >= before.top() - px(2.),
+        "Recycle Bin's inline search box stays laid out after resize: {before:?} -> {after:?}"
     );
 }
 
@@ -643,11 +597,6 @@ fn the_plus_follows_the_new_tab_setting(cx: &mut TestAppContext) {
     let nav = NavPlace::SidebarTop;
     for (n, (layout, strip, plus)) in [
         (TabLayout::Vertical, TabStripPlace::OwnRow, "new-tab"),
-        (
-            TabLayout::Horizontal,
-            TabStripPlace::OwnRow,
-            "strip-new-tab",
-        ),
         (
             TabLayout::Horizontal,
             TabStripPlace::TitleBar,

@@ -1958,9 +1958,7 @@ impl Workspace {
         };
         let mut rows = Vec::new();
         let dock = self.dock();
-        if self.can_be_beside(ix)
-            && (dock.leaf_count() >= 2 || (self.tabs.len() > 1 && ix == self.active))
-        {
+        if dock.leaf_count() >= 2 || (self.tabs.len() > 1 && ix == self.active) {
             let can_move = dock
                 .leaf_of_tab(tab.id)
                 .and_then(|l| dock.leaf_tabs(l))
@@ -1971,7 +1969,7 @@ impl Workspace {
                     SidebarAction::TabToOtherSide(ix),
                 ));
             }
-        } else if self.can_be_beside(ix) && dock.is_single_leaf() && ix != self.active {
+        } else if dock.is_single_leaf() && ix != self.active {
             rows.push(row(
                 t!("sidebar.tab_beside"),
                 SidebarAction::TabBesideCurrent(ix),

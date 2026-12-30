@@ -507,54 +507,49 @@ impl Sidebar {
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             )
-            .map(|d| match self.pin_drop_zone() {
-                // Dragging an unpinned tab: the heading turns into the pin zone.
-                Some(zone) => d.child(zone.flex_1().min_w_0()),
-                None => d
-                    // The saved workspace this window shows is what the tabs are (#269). The line
-                    // above is the split between the places and the tabs, so no rule here.
+            // The saved workspace this window shows is what the tabs are (#269). The line above is
+            // the split between the places and the tabs, so no rule here.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .child(self.heading_workspace(cx).unwrap_or_else(|| {
+                        section_label("tabs-header", Icon::TabsSide, t!("sidebar.tabs"))
+                            .into_any_element()
+                    }))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .child(self.heading_workspace(cx).unwrap_or_else(|| {
-                                section_label("tabs-header", Icon::TabsSide, t!("sidebar.tabs"))
-                                    .into_any_element()
-                            }))
-                            .child(
-                                div()
-                                    .id("tabs-header-chevron")
-                                    .h(theme::h_row_side())
-                                    .ml(-theme::s_4())
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .when(!collapsed, |d| {
-                                        d.invisible()
-                                            .group_hover("tabs-header", gpui::Styled::visible)
-                                    })
-                                    .when(lists, |d| {
-                                        d.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            this.toggle_section(SidebarSection::Tabs, cx);
-                                        }))
-                                    })
-                                    .child(glyph),
-                            ),
-                    )
-                    .child(
-                        div()
+                            .id("tabs-header-chevron")
+                            .h(theme::h_row_side())
+                            .ml(-theme::s_4())
                             .flex()
                             .flex_none()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(self.new_tab_button(cx)),
+                            .items_center()
+                            .when(!collapsed, |d| {
+                                d.invisible()
+                                    .group_hover("tabs-header", gpui::Styled::visible)
+                            })
+                            .when(lists, |d| {
+                                d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_section(SidebarSection::Tabs, cx);
+                                }))
+                            })
+                            .child(glyph),
                     ),
-            });
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.new_tab_button(cx)),
+            );
         self.nav_row(
             header,
             SharedString::from("section-tabs-header"),

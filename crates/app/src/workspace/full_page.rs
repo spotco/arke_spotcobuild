@@ -128,14 +128,18 @@ impl Layout {
     }
 
     /// Everything over the bottom row: the `words`, and the picture beside or under them, `stage`
-    /// large ([`Self::stage`]).
+    /// large ([`Self::stage`]). `has_keys` is true only when this page currently owns keyboard
+    /// focus, so unfocused panes never overwrite `keynav`'s active scroll handle.
     pub(super) fn middle(
         &self,
         id: &'static str,
+        has_keys: bool,
         words: Div,
         (picture, stage): (AnyElement, Size<Pixels>),
     ) -> Stateful<Div> {
-        crate::keynav::set_view(Some(self.scroll.clone()));
+        if has_keys {
+            crate::keynav::set_view(Some(self.scroll.clone()));
+        }
         let middle = div()
             .id(id)
             .relative()

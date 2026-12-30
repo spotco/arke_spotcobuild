@@ -229,9 +229,9 @@ pub(crate) struct SettingsPanel {
     dropdown_shown: Rc<Cell<u64>>,
     /// Where each dropdown's button is in the window.
     dropdown_buttons: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
-    /// The window the open dropdown's list is shown in, which the workspace draws again first
-    /// thing next frame. Shared with it, so the list also goes once the page is gone.
-    dropdown_window: Rc<Cell<Option<gpui::AnyWindowHandle>>>,
+    /// The windows open dropdown lists are shown in, which the workspace draws again first
+    /// thing next frame. Shared with it, so each list also goes once its pane is gone.
+    dropdown_windows: Rc<RefCell<Vec<gpui::AnyWindowHandle>>>,
     /// Thumbnail of the background image, decoded in the background when it changes.
     backdrop: Option<appearance::BackdropThumb>,
     /// Whether a slider (the background's opacity, the default icon size) is being dragged.
@@ -273,6 +273,9 @@ pub(crate) struct SettingsPanel {
     layout_edit_focus: FocusHandle,
     layout_reset_focus: FocusHandle,
     layout_undo_focus: FocusHandle,
+    /// Last painted width of this Settings pane, so split panes compact their category rail
+    /// independently of the outer window width.
+    pane_width: Rc<Cell<Option<Pixels>>>,
     /// The text boxes' events, and the settings, which the page redraws for.
     _subscriptions: Vec<Subscription>,
 }
@@ -341,9 +344,10 @@ impl Browse {
     }
 }
 
-/// Below this window width the category list shows icons only.
-fn nav_compact_below() -> gpui::Pixels {
-    crate::theme::width_for_text(1040.)
+/// Below this pane width the category list shows icons only (matching the previous 1040 px window
+/// threshold minus a 240 px sidebar, and automatically compacting side-by-side split panes).
+fn pane_compact_below() -> gpui::Pixels {
+    crate::theme::width_for_text(800.)
 }
 fn nav_w() -> gpui::Pixels {
     crate::theme::width_for_text(208.)
@@ -510,30 +514,92 @@ fn page_title(def: &PageDef) -> SharedString {
 }
 
 impl Workspace {
+    /// The Settings page owned by the active pane, if any.
+    pub(super) fn settings_here(&self) -> Option<&SettingsPage> {
+        self.pages.settings.iter().find(|p| self.shows(&p.owner))
+    }
+
+    /// The Settings page owned by `view`, in any docked pane.
+    pub(super) fn settings_of(&self, view: gpui::EntityId) -> Option<&SettingsPage> {
+        self.pages.settings.iter().find(|p| p.owner.view == view)
+    }
+
+    /// The Settings page owned by any tab in the currently active docked leaf, if any.
+    pub(super) fn settings_in_active_leaf(&self) -> Option<&SettingsPage> {
+        let leaf_tabs = self.dock.leaf_tabs(self.dock.active_leaf)?;
+        self.pages.settings.iter().find(|p| {
+            self.tab_of(&p.owner)
+                .and_then(|ix| self.tabs.get(ix))
+                .is_some_and(|tab| leaf_tabs.contains(&tab.id))
+        })
+    }
+
+    /// Entity ID of the active pane's Settings panel, if any.
+    pub(super) fn settings_here_panel_id(&self) -> Option<gpui::EntityId> {
+        self.settings_here().map(|p| p.panel.entity_id())
+    }
+
+    /// Removes and returns the Settings page owned by the active pane.
+    pub(super) fn take_settings_here(&mut self) -> Option<SettingsPage> {
+        let ix = self
+            .pages
+            .settings
+            .iter()
+            .position(|p| self.shows(&p.owner))?;
+        Some(self.pages.settings.remove(ix))
+    }
+
+    /// Removes and returns the Settings page whose panel entity is `panel`.
+    fn take_settings_by_panel(&mut self, panel: &Entity<SettingsPanel>) -> Option<SettingsPage> {
+        let ix = self
+            .pages
+            .settings
+            .iter()
+            .position(|p| p.panel == *panel)?;
+        Some(self.pages.settings.remove(ix))
+    }
+
+    /// Activates the docked pane that shows `panel` before handling an event emitted by it.
+    fn activate_settings_side(
+        &mut self,
+        panel: &Entity<SettingsPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self
+            .pages
+            .settings
+            .iter()
+            .find(|p| p.panel == *panel)
+            .map(|p| p.owner.view)
+        else {
+            return;
+        };
+        self.activate_page_view(owner, window, cx);
+    }
+
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Already open: switch to that tab.
-        let existing = self.pages.settings.as_ref().map(|p| p.owner.clone());
+        // Already open in the active docked pane: switch to that tab; if only open in another
+        // docked pane, open an independent Settings tab here so multiple panes can show Settings
+        // at once.
+        let existing = self.settings_in_active_leaf().map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
         }
-        // Open in a new tab as Files does, keeping the folder tab.
+        // Open in a new tab in the active docked leaf, keeping the folder tab.
         self.open_page_tab(window, cx);
         self.show_settings(window, cx);
     }
 
     /// Whether the active tab shows Settings' page with the update card.
     pub(super) fn update_card_shown(&self, cx: &App) -> bool {
-        self.settings_open()
-            && self
-                .pages
-                .settings
-                .as_ref()
-                .is_some_and(|page| page.panel.read(cx).category == registry::PageId::About.ix())
+        self.settings_here()
+            .is_some_and(|page| page.panel.read(cx).category == registry::PageId::About.ix())
     }
 
     /// Opens Settings on the page that says what Home shows (the button of a Home with every part
@@ -554,25 +620,26 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_settings(&OpenSettings, window, cx);
-        if let Some(page) = &self.pages.settings {
+        if let Some(page) = self.settings_here() {
             page.panel
                 .update(cx, |panel, cx| panel.show_category(category.ix(), cx));
         }
     }
 
-    /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
+    /// Draws a Settings page over the active tab, which was opened for it (a new tab, or one the
     /// last session had it in).
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = cx.entity().downgrade();
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
-        let popup = Rc::clone(&self.dropdown_window);
-        let panel = cx.new(|cx| SettingsPanel::new(workspace, (fs, shell), popup, window, cx));
+        let popups = Rc::clone(&self.dropdown_windows);
+        let panel = cx.new(|cx| SettingsPanel::new(workspace, (fs, shell), popups, window, cx));
         let focus = panel.read(cx).focus.clone();
         window.focus(&focus, cx);
         let owner = self.owner_here(true, cx);
+        self.pages.settings.retain(|p| p.owner.view != owner.view);
         let events = cx.subscribe_in(&panel, window, Self::on_settings_event);
-        self.pages.settings = Some(SettingsPage {
+        self.pages.settings.push(SettingsPage {
             owner,
             panel,
             focus,
@@ -581,24 +648,27 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What the Settings page asks of the window.
+    /// What a Settings page asks of the window.
     fn on_settings_event(
         &mut self,
-        _: &Entity<SettingsPanel>,
+        panel: &Entity<SettingsPanel>,
         event: &SettingsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.activate_settings_side(panel, window, cx);
         match event {
-            SettingsEvent::Close => self.close_settings(&CloseSettings, window, cx),
+            SettingsEvent::Close => self.close_settings_panel(panel, window, cx),
             SettingsEvent::Reveal(path) => self.reveal_in_tab(path, window, cx),
-            SettingsEvent::Browse(what) => self.browse(*what, window, cx),
+            SettingsEvent::Browse(what) => {
+                self.browse(*what, Some(panel.downgrade()), window, cx);
+            }
             SettingsEvent::WhatsNew(mode) => self.open_whats_new(mode.clone(), window, cx),
             SettingsEvent::Export => self.export_settings(cx),
             SettingsEvent::Report(action) => self.report(*action, cx),
             SettingsEvent::EditLayout => {
                 // Left as Esc leaves it; the editor needs the pane bar drawn to find its places.
-                if let Some(page) = self.pages.settings.take() {
+                if let Some(page) = self.take_settings_by_panel(panel) {
                     self.dismiss_page(&page.owner, window, cx);
                 }
                 self.open_layout_editor(window, cx);
@@ -608,7 +678,13 @@ impl Workspace {
 
     /// Browse button: the Windows "Open" dialog (in its own process, owned by this window) on a
     /// background thread; the chosen file is applied when it closes.
-    pub(super) fn browse(&mut self, what: Browse, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn browse(
+        &mut self,
+        what: Browse,
+        origin: Option<WeakEntity<SettingsPanel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let downloads = self
             .active_view()
@@ -625,11 +701,18 @@ impl Workspace {
         let request = what.request(&settings, downloads);
         let shell = &self.services.shell;
         crate::pick_file::pick_file(shell, request, window, cx, move |this, path, cx| {
-            this.picked(what, path, cx);
+            this.picked(what, origin, path, cx);
         });
     }
 
-    fn picked(&self, what: Browse, path: PathBuf, cx: &mut Context<Self>) {
+    fn picked(
+        &self,
+        what: Browse,
+        origin: Option<WeakEntity<SettingsPanel>>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let target = origin.or_else(|| self.settings_view());
         match what {
             Browse::BackgroundImage => set(cx, |s| s.background_image = Some(path)),
             Browse::OpenWithProgram => set(cx, |s| {
@@ -638,7 +721,7 @@ impl Workspace {
                 }
             }),
             Browse::CommandProgram => {
-                if let Some(panel) = self.settings_view() {
+                if let Some(panel) = target {
                     let _ = panel.update(cx, |panel, cx| panel.command_program(&path, cx));
                 }
             }
@@ -651,14 +734,31 @@ impl Workspace {
                 s.new_tab = NewTabAction::Folder;
             }),
             // Imported even if the page closed meanwhile; only its note then goes nowhere.
-            Browse::ImportSettings => backup::import_settings(path, self.settings_view(), cx),
+            Browse::ImportSettings => backup::import_settings(path, target, cx),
         }
         cx.notify();
     }
 
-    /// The Settings view, while a tab has it open.
+    /// The active Settings view (or any open one), while a tab has it open.
     fn settings_view(&self) -> Option<WeakEntity<SettingsPanel>> {
-        self.pages.settings.as_ref().map(|p| p.panel.downgrade())
+        self.settings_here()
+            .or_else(|| self.pages.settings.last())
+            .map(|p| p.panel.downgrade())
+    }
+
+    fn close_settings_panel(
+        &mut self,
+        panel: &Entity<SettingsPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Esc closes the dropdown first; a second Esc leaves the page.
+        if panel.update(cx, SettingsPanel::close_dropdown) {
+            return;
+        }
+        if let Some(page) = self.take_settings_by_panel(panel) {
+            self.dismiss_page(&page.owner, window, cx);
+        }
     }
 
     pub(super) fn close_settings(
@@ -667,14 +767,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Esc closes the dropdown first; a second Esc leaves the page.
-        if let Some(page) = &self.pages.settings
-            && page.panel.update(cx, SettingsPanel::close_dropdown)
-        {
-            return;
-        }
-        if let Some(page) = self.pages.settings.take() {
-            self.dismiss_page(&page.owner, window, cx);
+        if let Some(panel) = self.settings_here().map(|p| p.panel.clone()) {
+            self.close_settings_panel(&panel, window, cx);
         }
     }
 
@@ -696,66 +790,61 @@ impl Workspace {
 
     /// Whether the active tab is showing Settings.
     pub(super) fn settings_open(&self) -> bool {
-        self.pages
-            .settings
-            .as_ref()
-            .is_some_and(|p| self.shows(&p.owner))
+        self.settings_here().is_some()
     }
 
-    /// Called before paint: closes Settings once its tab is gone or has navigated elsewhere.
+    /// Called before paint: closes any Settings page whose tab is gone or has navigated elsewhere.
     pub(super) fn settings_follow_navigation(&mut self, cx: &App) {
-        let Some(page) = &self.pages.settings else {
-            return;
-        };
         // Only closing the tab or navigating counts, not switching to another tab.
-        if !self.owner_alive(&page.owner, cx) {
-            self.pages.settings = None;
-        }
-    }
-
-    /// The Settings view for the content area, or `None` when the active tab doesn't show it.
-    /// With the tabs on top, the window's tab strip sits under the page's title row, as on the
-    /// other pages: the workspace draws it there, over the room the page leaves for it (see
-    /// `SettingsPanel::strip_room`), so the page draws from its own state only.
-    pub(super) fn render_settings_page(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let panel = self
+        let keep: Vec<bool> = self
             .pages
             .settings
-            .as_ref()
-            .filter(|p| self.shows(&p.owner))?
-            .panel
-            .clone();
-        let strip = self.tab_strip_under_bar(window, cx).map(|strip| {
-            div()
-                .absolute()
-                .top(theme::h_bar())
-                .left_0()
-                .right_0()
-                .child(strip)
-        });
-        Some(
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .child(panel)
-                .children(strip)
-                .into_any_element(),
-        )
+            .iter()
+            .map(|p| self.owner_alive(&p.owner, cx))
+            .collect();
+        let mut iter = keep.into_iter();
+        self.pages.settings.retain(|_| iter.next().unwrap_or(false));
+    }
+
+    /// Renders Settings inside its owning docked pane, or `None` when `spot` does not show Settings.
+    pub(super) fn render_settings_side(
+        &self,
+        side: usize,
+        spot: super::sides::Spot,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = self.view_at(spot).clone();
+        let panel = self.settings_of(view.entity_id())?.panel.clone();
+        let page = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .child(panel)
+            .into_any_element();
+        Some(self.wrap_pane_page(side, spot, &view, page, false, cx))
     }
 }
 
 #[cfg(test)]
 impl Workspace {
-    /// The Settings view, while a tab has it open.
+    /// The active Settings view (or any open one), while a tab has it open.
     pub(crate) fn settings_panel_for_test(&self) -> Option<Entity<SettingsPanel>> {
-        self.pages.settings.as_ref().map(|p| p.panel.clone())
+        self.settings_here()
+            .or_else(|| self.pages.settings.last())
+            .map(|p| p.panel.clone())
+    }
+
+    /// Every Settings view currently open across all docked panes.
+    pub(crate) fn settings_panels_for_test(&self) -> Vec<Entity<SettingsPanel>> {
+        self.pages
+            .settings
+            .iter()
+            .map(|p| p.panel.clone())
+            .collect()
     }
 }
 
@@ -767,7 +856,7 @@ impl SettingsPanel {
     fn new(
         workspace: WeakEntity<Workspace>,
         (fs, shell): (Arc<dyn arke_core::Fs>, Arc<dyn crate::shell::Shell>),
-        dropdown_window: Rc<Cell<Option<gpui::AnyWindowHandle>>>,
+        dropdown_windows: Rc<RefCell<Vec<gpui::AnyWindowHandle>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -933,7 +1022,7 @@ impl SettingsPanel {
             dropdown_panel: Rc::default(),
             dropdown_shown: Rc::default(),
             dropdown_buttons: Rc::default(),
-            dropdown_window,
+            dropdown_windows,
             backdrop: None,
             slider_drag: Rc::default(),
             column_moves: sorting::ColumnMoves::default(),
@@ -956,6 +1045,7 @@ impl SettingsPanel {
             layout_edit_focus: stop_handle(cx),
             layout_reset_focus: stop_handle(cx),
             layout_undo_focus: stop_handle(cx),
+            pane_width: Rc::new(Cell::new(None)),
             _subscriptions: subscriptions,
         };
         this.sync_backdrop_thumb(cx);
@@ -1102,8 +1192,12 @@ impl SettingsPanel {
             window,
             cx,
         );
-        self.dropdown_window
-            .set(self.dropdown.as_ref().and_then(|d| d.popup.window()));
+        if let Some(win) = self.dropdown.as_ref().and_then(|d| d.popup.window()) {
+            let mut popups = self.dropdown_windows.borrow_mut();
+            if !popups.contains(&win) {
+                popups.push(win);
+            }
+        }
     }
 
     /// Arrow keys move and Enter selects while a dropdown is open.
@@ -1151,24 +1245,24 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    /// Tab: the next control on the page; an open list closes first, as in Windows.
+    /// Tab: the next control on this Settings pane; an open list closes first, as in Windows.
     fn next_control(&mut self, _: &NextControl, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dropdown(cx);
-        crate::keynav::next(window, cx);
+        crate::keynav::next_within(&self.focus, window, cx);
     }
 
-    /// Shift+Tab: the previous control on the page.
+    /// Shift+Tab: the previous control on this Settings pane.
     fn prev_control(&mut self, _: &PrevControl, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dropdown(cx);
-        crate::keynav::prev(window, cx);
+        crate::keynav::prev_within(&self.focus, window, cx);
     }
 
-    /// F6 and Shift+F6: between the categories and the page's controls.
+    /// F6 and Shift+F6: between the categories and this pane's controls.
     fn other_area(&mut self, _: &OtherArea, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dropdown(cx);
         if self.nav_focus.is_focused(window) {
-            // The categories come first in Tab order: the next stop is the page's first control.
-            crate::keynav::next(window, cx);
+            // The categories come first in Tab order: the next stop is this pane's first control.
+            crate::keynav::next_within(&self.focus, window, cx);
         } else {
             window.focus(&self.nav_focus, cx);
         }
@@ -1243,55 +1337,6 @@ impl SettingsPanel {
         };
         self.show_category(to, cx);
         true
-    }
-
-    /// Room under the title row for the window's tab strip, while the tabs are on top: the
-    /// workspace draws the strip over it (`Workspace::render_settings_page`), as tall as the
-    /// title row.
-    fn strip_room(cx: &App) -> Option<gpui::Div> {
-        Workspace::strip_own_row(cx).then(|| div().h(theme::h_bar()).flex_none())
-    }
-
-    /// Settings top bar: title, the search box between drag areas, caption buttons. With the tabs
-    /// in the title bar there is none: the search box is the paper's first row.
-    fn render_top_bar(
-        &self,
-        search_box: AnyElement,
-        window: &Window,
-        cx: &mut App,
-    ) -> impl IntoElement + use<> {
-        let workspace = self.workspace.upgrade();
-        let arke_open = workspace
-            .as_ref()
-            .is_some_and(|ws| ws.read(cx).arke_menu_open());
-        let caption =
-            workspace.map_or_default(|ws| ws.update(cx, |ws, cx| ws.page_caption(window, cx)));
-        let middle = Workspace::page_title_middle(
-            t!("settings.title").into_owned(),
-            Icon::Settings,
-            Some(search_box),
-            ["settings-drag", "settings-drag-end"],
-            &self.workspace,
-            window,
-            cx,
-        );
-        div()
-            .h(theme::h_bar())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pr(theme::s_8())
-            // Without the sidebar's column, what its top row had, as on the other pages.
-            .when(theme::sidebar_gone(), |d| {
-                d.child(Workspace::window_lead_of(
-                    self.workspace.clone(),
-                    arke_open,
-                    cx,
-                ))
-            })
-            .children(middle)
-            .children(caption)
     }
 
     /// The category list on the left of the paper. As icons (`compact`), resting the pointer on
@@ -1492,7 +1537,7 @@ impl SettingsPanel {
         };
         let selected = self.category.min(PAGES.len() - 1);
         let query = self.search.query(cx);
-        self.search.begin(&query, selected);
+        self.search.begin(&query, selected, self.scroll.clone());
         let row_menu = self.row_menu_list(&ui);
         if query.is_empty() {
             let def = &PAGES[selected];
@@ -1564,46 +1609,46 @@ impl Render for SettingsPanel {
         crate::redraw::drawing(cx.entity_id());
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
-        let tabs_in_title = Workspace::tabs_in_title(cx);
         let search_box = search::search_box(&self.search, window, cx);
-        // Tabs in the title bar: no title row of the page's own (the window's has the tabs and
-        // the window buttons); the search box heads the settings' own column, as wide as the
-        // cards under it, and the categories run the paper's full height beside it.
-        let (top_bar, search_row) = if tabs_in_title {
-            let row = div()
-                .flex_none()
-                .w_full()
-                .px(theme::s_32())
-                .pt(theme::s_16())
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(page_max_w())
-                        .h(theme::h_ctx())
-                        .flex()
-                        .items_center()
-                        .child(search_box),
-                );
-            (None, Some(row))
-        } else {
-            (Some(self.render_top_bar(search_box, window, cx)), None)
-        };
-        let strip_room = Self::strip_room(cx);
+        // Settings always renders inside its docked pane (which owns its tab strip above): the
+        // search box heads the settings column inside the paper, as wide as the cards under it.
+        let search_row = div()
+            .flex_none()
+            .w_full()
+            .px(theme::s_32())
+            .pt(theme::s_16())
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(page_max_w())
+                    .h(theme::h_ctx())
+                    .flex()
+                    .items_center()
+                    .child(search_box),
+            );
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);
         #[cfg(not(windows))]
         let uninstall_dialog: Option<AnyElement> = None;
         let reset_dialog = self.reset_dialog(cx);
-        let compact = window.viewport_size().width < nav_compact_below();
-        // The window grew past the icons: the names are in the list again.
+        let pane_w = self
+            .pane_width
+            .get()
+            .unwrap_or_else(|| (window.viewport_size().width - theme::sidebar_width()).max(px(0.)));
+        let compact = pane_w < pane_compact_below();
+        // The pane grew past the icons: the names are in the list again.
         if !compact {
             self.nav_flyout.open = false;
         }
-        // The control with the focus went (a row's button that closed with what it did): the page
-        // takes the focus, so the keys keep working (#322).
-        if window.focused(cx).is_none() {
+        let is_active_settings = self
+            .workspace
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).settings_here_panel_id() == Some(cx.entity_id()));
+        // The control with the focus went (a row's button that closed with what it did): the
+        // active Settings pane takes the focus, so the keys keep working (#322).
+        if window.focused(cx).is_none() && is_active_settings {
             let focus = self.focus.clone();
             cx.defer_in(window, move |_, window, cx| {
                 if window.focused(cx).is_none() {
@@ -1611,7 +1656,10 @@ impl Render for SettingsPanel {
                 }
             });
         }
-        crate::keynav::set_view(Some(self.scroll.clone()));
+        if self.focus.contains_focused(window, cx) {
+            crate::keynav::set_view(Some(self.scroll.clone()));
+        }
+        let pane_width = Rc::clone(&self.pane_width);
         let nav = self.render_nav(compact, window, cx);
         let content = self.render_content(&s, window, cx);
         let body = div()
@@ -1658,8 +1706,23 @@ impl Render for SettingsPanel {
             .h_full()
             .flex()
             .flex_col()
-            .children(top_bar)
-            .children(strip_room)
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        let prev = pane_width.replace(Some(bounds.size.width));
+                        let now_compact = bounds.size.width < pane_compact_below();
+                        if now_compact != compact
+                            || prev.is_some_and(|w| (w - bounds.size.width).abs() > px(1.))
+                        {
+                            crate::redraw::after_this_frame(window);
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(
                 // Same paper surface as the file list.
                 div()
@@ -1682,7 +1745,7 @@ impl Render for SettingsPanel {
                                 .h_full()
                                 .flex()
                                 .flex_col()
-                                .children(search_row)
+                                .child(search_row)
                                 .child(div().flex_1().min_h_0().child(body).children(
                                     // A row dragged to a place out of view gets there.
                                     crate::explorer::edge_scroller(
@@ -1706,6 +1769,10 @@ impl Render for SettingsPanel {
 /// What tests read of the Settings view.
 #[cfg(test)]
 impl SettingsPanel {
+    pub(crate) fn focus_handle_for_test(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
     }

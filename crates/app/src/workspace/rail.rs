@@ -414,16 +414,18 @@ impl Sidebar {
                 true,
                 crate::commands::with_key(t!("nav.back"), "go_back", cx),
                 self.on_window(|this, _: &ClickEvent, window, cx| {
-                    // The welcome page alone: the tab it was opened from
-                    // (What's new, Settings) comes back and stays.
+                    // Close only the page shown in the active pane (never pages in sibling panes).
                     if this.welcome_open() {
                         this.close_welcome(window, cx);
-                        return;
+                    } else if this.settings_open() {
+                        this.close_settings(&super::settings_panel::CloseSettings, window, cx);
+                    } else if this.recycle_open() {
+                        this.close_recycle(window, cx);
+                    } else if this.home_open() {
+                        this.close_home(window, cx);
+                    } else if this.whats_new_open() {
+                        this.close_whats_new(window, cx);
                     }
-                    this.close_settings(&super::settings_panel::CloseSettings, window, cx);
-                    this.close_recycle(window, cx);
-                    this.close_home(window, cx);
-                    this.close_whats_new(window, cx);
                 }),
             );
             // The layout editor arranges it here too: over Home it found no Back (#1690).

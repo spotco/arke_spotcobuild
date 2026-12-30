@@ -35,6 +35,7 @@ use crate::theme;
 use crate::workspace::Workspace;
 
 /// What the last backup action did, shown in the card.
+#[derive(Clone)]
 pub(super) enum BackupNote {
     Exported(PathBuf),
     /// Imported file name, the settings from before the import, for undo, and what the file would
@@ -108,11 +109,11 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows `note` in the backup card, while Settings is open.
+    /// Shows `note` in the backup card across all open Settings panes.
     fn note_backup(&self, note: BackupNote, cx: &mut Context<Self>) {
-        if let Some(page) = &self.pages.settings {
+        for page in &self.pages.settings {
             page.panel
-                .update(cx, |panel, cx| panel.set_backup_note(note, cx));
+                .update(cx, |panel, cx| panel.set_backup_note(note.clone(), cx));
         }
     }
 
@@ -124,7 +125,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_settings(&super::OpenSettings, window, cx);
-        let panel = self.pages.settings.as_ref().map(|page| {
+        let panel = self.settings_here().map(|page| {
             page.panel.update(cx, |panel, cx| {
                 panel.category = super::GENERAL;
                 panel.expanded.insert("backup");

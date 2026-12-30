@@ -1474,8 +1474,8 @@ fn promote_to_dock_from_legacy_split_tab_parts_into_two_leaves(cx: &mut TestAppC
     assert_dock_invariants(&ws, cx);
 }
 
-/// Opening Settings while docked in horizontal-tabs-own-row mode keeps the window-level tab strip
-/// rendered so the user can always click another tab to return to the docked panes.
+/// Opening Settings while docked in horizontal-tabs-own-row mode keeps the dock layout and every
+/// pane's tab strip rendered so the user can always click another pane's tab directly.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn settings_page_keeps_clickable_tab_strip_in_dock_mode(cx: &mut TestAppContext) {
@@ -1493,29 +1493,30 @@ fn settings_page_keeps_clickable_tab_strip_in_dock_mode(cx: &mut TestAppContext)
     });
     settle(cx);
 
-    // Split into 2 docked panes -> per-pane tab strips are shown and window-level strip is hidden.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.promote_to_dock(cx);
-        ws.split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
+    // Split into 2 docked panes -> per-pane tab strips are shown.
+    let (left, right, tab_a) = ws.update_in(cx, |ws, window, cx| {
+        let left = ws.promote_to_dock(cx);
+        let right = ws
+            .split_pane_in_direction(DockAxis::Horizontal, Some(p(r"C:\b")), window, cx)
             .expect("split right");
+        let tab_a = ws.dock().leaf_tabs(left).unwrap()[0];
+        (left, right, tab_a)
     });
     wait_active(&ws, cx, r"C:\b");
     assert!(cx.debug_bounds("dock-area").is_some());
-    assert!(
-        cx.debug_bounds("tab-strip").is_none(),
-        "own-row window tab strip stays hidden while docked panes are visible"
-    );
+    let _ = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    let _ = bounds_of(cx, format!("dock-tab-strip-{}", right.0));
 
-    // Open Settings (Ctrl+,) -> Settings covers the pane area, so window-level tab strip appears!
+    // Open Settings (Ctrl+,) -> Settings opens inside the right docked pane, keeping dock-area
+    // and both per-pane tab strips rendered and clickable.
     cx.simulate_keystrokes("ctrl-,");
     settle(cx);
-    assert!(
-        cx.debug_bounds("tab-strip").is_some(),
-        "Settings page in dock mode must show the window-level tab strip"
-    );
+    assert!(cx.debug_bounds("dock-area").is_some());
+    let _ = bounds_of(cx, format!("dock-tab-strip-{}", left.0));
+    let _ = bounds_of(cx, format!("dock-tab-strip-{}", right.0));
 
-    // Click tab-0 on the window-level strip -> returns directly to the docked panes!
-    let tab0 = bounds_of(cx, "tab-0".to_owned());
+    // Click tab_a on the left pane's strip -> activates the left pane directly!
+    let tab0 = bounds_of(cx, format!("dock-tab-{tab_a}"));
     cx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(tab0.center(), MouseButton::Left, Modifiers::none());
     settle(cx);
@@ -1664,19 +1665,22 @@ fn ctrl_shift_t_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     );
     assert_dock_invariants(&ws, cx);
 
-    // 3. Full-window page (Settings): Alt+Shift+N is a safe no-op and does not add a pane.
+    // 3. Docked Settings pane: Ctrl+Shift+T splits a new pane to the right while keeping Settings
+    //    docked in its leaf.
     cx.dispatch_action(crate::workspace::OpenSettings);
     settle(cx);
-    let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
     let leaves_before = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.simulate_keystrokes("ctrl-shift-t");
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
     assert_eq!(
         ws.update(cx, |ws, _| ws.dock().leaf_count()),
-        leaves_before
+        leaves_before + 1
     );
-    // Close Settings to return to the docked panes.
+    // Close the newly split pane and Settings to return to the 3 docked panes.
+    cx.dispatch_action(crate::workspace::CloseTab);
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(third, window, cx));
+    settle(cx);
     cx.dispatch_action(crate::workspace::CloseTab);
     settle(cx);
 
@@ -1773,15 +1777,16 @@ fn ctrl_alt_t_creates_docked_pane_below(cx: &mut TestAppContext) {
     );
     assert_dock_invariants(&ws, cx);
 
-    // 3. Full-window page (Settings): Ctrl+Alt+T is a safe no-op.
+    // 3. Docked Settings pane: Ctrl+Alt+T splits a new pane below while keeping multi-pane mode.
     cx.dispatch_action(crate::workspace::OpenSettings);
     settle(cx);
-    let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
     let leaves_before = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.simulate_keystrokes("ctrl-alt-t");
     settle(cx);
-    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
-    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), leaves_before);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().leaf_count()),
+        leaves_before + 1
+    );
 }
 
 fn assert_dock_dimming_and_footer(
@@ -2820,5 +2825,150 @@ fn preview_pane_works_across_1_2_and_3_docked_panes(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("sidebar-pane-group-1").is_some());
     assert!(cx.debug_bounds("sidebar-pane-group-2").is_none());
+    assert_dock_invariants(&ws, cx);
+}
+
+/// Opening Settings, Recycle Bin, What's New, or Welcome while in multi-pane mode keeps all
+/// docked panes visible (never dropping to single-pane mode), allows multiple panes to show
+/// independent Settings views simultaneously, and supports Alt+Arrows / Ctrl+Alt+T / Escape per
+/// pane.
+#[gpui::test]
+fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
+    cx: &mut TestAppContext,
+) {
+    let root = if cfg!(windows) { r"C:\mp" } else { "/mp" };
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial load", loaded(root));
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    settle(cx);
+
+    // Split into 2 docked panes side by side (leaf1 = left, leaf2 = right active).
+    let leaf1 = ws.read_with(cx, |ws, _| ws.dock().active_leaf);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    let leaf2 = ws.read_with(cx, |ws, _| ws.dock().active_leaf);
+    assert_ne!(leaf1, leaf2);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+
+    // Open Settings in leaf2 -> both docked panes stay drawn side by side, unfocused leaf1 is
+    // dimmed, and the narrow split Settings pane automatically compacts its category rail on open!
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.settings_panels_for_test().len()), 1);
+    let b1 = bounds_of(cx, format!("dock-leaf-{}", leaf1.0));
+    let b2 = bounds_of(cx, format!("dock-leaf-{}", leaf2.0));
+    assert!(
+        b1.size.width > px(100.) && b2.size.width > px(100.) && b2.left() >= b1.right() - px(4.),
+        "both panes remain rendered side-by-side when Settings opens: b1={b1:?} b2={b2:?}"
+    );
+    assert!(
+        cx.debug_bounds("unfocused-pane").is_some(),
+        "unfocused sibling pane must stay dimmed while Settings is active"
+    );
+    let nav_b = bounds_of(cx, "settings-nav".to_owned());
+    assert!(
+        nav_b.size.width <= crate::theme::scaled_px(60.),
+        "narrow split Settings pane (~{}px) must compact category rail on initial open, got {:?}",
+        f32::from(b2.size.width),
+        nav_b.size.width
+    );
+
+    // Alt+Left moves focus out of the Settings pane into leaf1 (folder pane).
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().active_leaf), leaf1);
+
+    // Open Settings in leaf1 too -> two independent Settings panes open simultaneously!
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    let panels = ws.read_with(cx, |ws, _| ws.settings_panels_for_test());
+    assert_eq!(panels.len(), 2, "two Settings panes open at once");
+    assert_ne!(panels[0].entity_id(), panels[1].entity_id());
+
+    // Pressing Tab repeatedly while focused in leaf1's Settings stays isolated inside leaf1's
+    // Settings pane and never leaks focus into leaf2's Settings pane.
+    let active_panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("leaf1 settings panel");
+    let other_panel = panels
+        .iter()
+        .find(|p| p.entity_id() != active_panel.entity_id())
+        .expect("leaf2 settings panel")
+        .clone();
+    for _ in 0..8 {
+        cx.simulate_keystrokes("tab");
+        settle(cx);
+        let (in_active, in_other) = cx.update(|window, cx| {
+            let active_f = active_panel.read(cx).focus_handle_for_test();
+            let other_f = other_panel.read(cx).focus_handle_for_test();
+            (
+                active_f.contains_focused(window, cx),
+                other_f.contains_focused(window, cx),
+            )
+        });
+        assert!(in_active, "Tab must stay inside the focused Settings pane");
+        assert!(
+            !in_other,
+            "Tab must never leak into the sibling Settings pane"
+        );
+    }
+
+    // Pressing Ctrl+Alt+T while focused in a Settings pane splits a 3rd pane below!
+    cx.simulate_keystrokes("ctrl-alt-t");
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().leaf_count()),
+        3,
+        "splitting below works while focused on a Settings pane"
+    );
+    let leaf3 = ws.read_with(cx, |ws, _| ws.dock().active_leaf);
+    let t3 = ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(leaf3).unwrap()[0]);
+    ws.update_in(cx, |ws, window, cx| ws.close_tab_by_id(t3, window, cx));
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+
+    // Closing Settings in leaf1 closes ONLY leaf1's Settings tab; leaf2's Settings stays open.
+    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(leaf1, window, cx));
+    settle(cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.settings_panels_for_test().len()),
+        1,
+        "closing Settings in pane 1 leaves pane 2's Settings open"
+    );
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+
+    // Opening Recycle Bin, What's New, and Welcome in leaf1 also keeps multi-pane mode intact.
+    super::recycle_bin::read_bin(cx);
+    open_recycle(cx);
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    assert!(cx.debug_bounds("recycle-page").is_some());
+    assert!(bounds_of(cx, format!("dock-leaf-{}", leaf2.0)).size.width > px(100.));
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_whats_new(crate::workspace::whats_new_page::Mode::Browse, window, cx);
+    });
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    assert!(
+        ws.read_with(cx, |ws, _| ws.whats_new_open()),
+        "What's New must open inside its docked pane"
+    );
+    assert!(bounds_of(cx, format!("dock-leaf-{}", leaf2.0)).size.width > px(100.));
+
+    cx.dispatch_action(crate::workspace::OpenSetupGuide);
+    settle(cx);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+    assert!(cx.debug_bounds("welcome-tab").is_some());
+    assert!(bounds_of(cx, format!("dock-leaf-{}", leaf2.0)).size.width > px(100.));
+
     assert_dock_invariants(&ws, cx);
 }

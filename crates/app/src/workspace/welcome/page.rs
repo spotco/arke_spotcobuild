@@ -374,15 +374,15 @@ impl WelcomePage {
             || self.topic_focus.iter().any(|h| h.is_focused(window))
     }
 
-    fn on_key(e: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&self, e: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &e.keystroke.modifiers;
         match e.keystroke.key.as_str() {
             "escape" if !m.modified() => cx.emit(WelcomeEvent::Close),
             "tab" if !(m.control || m.alt || m.platform) => {
                 if m.shift {
-                    crate::keynav::prev(window, cx);
+                    crate::keynav::prev_within(&self.focus, window, cx);
                 } else {
-                    crate::keynav::next(window, cx);
+                    crate::keynav::next_within(&self.focus, window, cx);
                 }
             }
             _ => return,
@@ -1017,8 +1017,9 @@ impl gpui::Render for WelcomePage {
             self.show_clip(cx);
         }
         let ink = theme::over_lights();
+        let has_keys = self.has_keys(window, cx);
         // A name in the bottom row goes with the row's names, and Back with it.
-        if self.layout.begin(window) && self.has_keys(window, cx) {
+        if self.layout.begin(window) && has_keys {
             window.focus(&self.next, cx);
         }
         let measure = self.layout.measure(|this: &mut Self| &mut this.layout, cx);
@@ -1027,7 +1028,7 @@ impl gpui::Render for WelcomePage {
         let words = self.words(&ink, window, cx);
         let middle = self
             .layout
-            .middle("welcome-middle", words, (picture, stage));
+            .middle("welcome-middle", has_keys, words, (picture, stage));
         let title = self.step.title();
         let stop = if title.ends_with(['?', '？']) {
             ""
@@ -1048,7 +1049,7 @@ impl gpui::Render for WelcomePage {
             .relative()
             .size_full()
             .overflow_hidden()
-            .on_key_down(cx.listener(|_, e, window, cx| Self::on_key(e, window, cx)))
+            .on_key_down(cx.listener(|this, e, window, cx| this.on_key(e, window, cx)))
             // A click beside the controls leaves the keyboard on the page.
             .on_mouse_down(
                 MouseButton::Left,

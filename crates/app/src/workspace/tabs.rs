@@ -658,10 +658,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        // Settings and the Recycle Bin exist once: when one is open in another tab, that tab
-        // comes forward instead of a second copy.
+        // Reuse an existing Settings tab in the active leaf (or an existing Recycle Bin tab)
+        // instead of duplicating it in the same pane.
         let existing = match closed.page {
-            Some(ClosedPage::Settings) => self.pages.settings.as_ref().map(|p| p.owner.clone()),
+            Some(ClosedPage::Settings) => self.settings_in_active_leaf().map(|p| p.owner.clone()),
             Some(ClosedPage::Recycle) => self.pages.recycle.as_ref().map(|p| p.owner.clone()),
             _ => None,
         };

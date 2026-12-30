@@ -91,12 +91,11 @@ impl Workspace {
             .is_some_and(|p| self.shows(&p.owner))
     }
 
-    /// Next's focus, while the active tab shows the page.
+    /// Next's focus, while the welcome page is open.
     pub(super) fn welcome_focus(&self, cx: &App) -> Option<FocusHandle> {
         self.pages
             .welcome
             .as_ref()
-            .filter(|p| self.shows(&p.owner))
             .map(|p| p.view.focus_handle(cx))
     }
 
@@ -140,6 +139,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(owner) = self.pages.welcome.as_ref().map(|p| p.owner.view) {
+            self.activate_page_view(owner, window, cx);
+        }
         match event {
             WelcomeEvent::Started => self.welcome_started(window, cx),
             WelcomeEvent::Close => self.close_welcome(window, cx),
@@ -232,73 +234,47 @@ impl Workspace {
         }
     }
 
-    /// The welcome page for the content area, or `None` when the active tab doesn't show it.
-    pub(super) fn render_welcome_page(
+    /// Renders the welcome page inside its owning docked pane, or `None` when `spot` does not
+    /// show it.
+    pub(super) fn render_welcome_side(
         &self,
-        window: &Window,
+        side: usize,
+        spot: super::sides::Spot,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let view = self.view_at(spot).clone();
         let page = self
             .pages
             .welcome
             .as_ref()
-            .filter(|p| self.shows(&p.owner))?;
-        let top_bar = div()
-            .h(theme::h_bar())
-            .flex_none()
+            .filter(|p| p.owner.view == view.entity_id())?;
+        let content = div()
+            .id("welcome-tab")
+            .debug_selector(|| "welcome-tab".to_owned())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
             .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pr(theme::s_8())
-            .children(self.page_lead(cx))
+            .flex_col()
             .child(
                 div()
+                    .relative()
                     .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::Explorer.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(theme::FW_STRONG)
-                            .child(t!("onboarding.welcome").into_owned()),
-                    ),
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .rounded(theme::r_paper())
+                    .bg(theme::paper())
+                    .shadow(theme::elev_2())
+                    .overflow_hidden()
+                    .child(page.view.clone()),
             )
-            .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
-            .children(self.page_caption(window, cx));
-        Some(
-            div()
-                .id("welcome-tab")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .mr(theme::paper_gap())
-                        .mb(theme::paper_gap())
-                        .rounded(theme::r_paper())
-                        .bg(theme::paper())
-                        .shadow(theme::elev_2())
-                        .overflow_hidden()
-                        .child(page.view.clone()),
-                )
-                .into_any_element(),
-        )
+            .into_any_element();
+        Some(self.wrap_pane_page(side, spot, &view, content, false, cx))
     }
 
     /// After a first run's Get started: a note in the corner saying where the page is found

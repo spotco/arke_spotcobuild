@@ -55,6 +55,8 @@ thread_local! {
 /// A row holding a setting, as it is drawn.
 #[derive(Clone)]
 pub(super) struct Mark {
+    panel_id: gpui::EntityId,
+    scope: FocusHandle,
     row: &'static Row,
     modified: bool,
     /// The "↺"'s focus, while the row is modified.
@@ -66,10 +68,13 @@ impl Mark {
         row: &'static Row,
         modified: bool,
         panel: &SettingsPanel,
-        cx: &mut App,
+        cx: &mut Context<SettingsPanel>,
     ) -> Self {
+        let panel_id = cx.entity_id();
         let focus = modified.then(|| panel.reset_handle(row.key, cx));
         Self {
+            panel_id,
+            scope: panel.focus.clone(),
             row,
             modified,
             focus,
@@ -93,17 +98,30 @@ pub(super) fn end() {
 pub(super) fn take_reset(back: bool) -> Option<AnyElement> {
     let mark = MARK.with_borrow_mut(Option::take)?;
     let focus = mark.focus?;
-    Some(reset_button(mark.row, focus, back))
+    Some(reset_button(
+        mark.panel_id,
+        mark.scope,
+        mark.row,
+        focus,
+        back,
+    ))
 }
 
-/// The hover group of a row: its "↺" shows while the pointer is on the row.
-fn group_name(key: &'static str) -> SharedString {
-    SharedString::from(format!("settings-row-{key}"))
+/// The hover group of a row: scoped to its Settings panel so hovering a row in one Settings pane
+/// does not reveal "↺" in another Settings pane.
+fn group_name(panel_id: gpui::EntityId, key: &'static str) -> SharedString {
+    SharedString::from(format!("settings-row-{panel_id:?}-{key}"))
 }
 
 /// The "↺" before a modified row's control: there all the time for the keyboard and screen
 /// readers, seen while the pointer is on the row or the keyboard on it.
-fn reset_button(row: &'static Row, focus: FocusHandle, back: bool) -> AnyElement {
+fn reset_button(
+    panel_id: gpui::EntityId,
+    scope: FocusHandle,
+    row: &'static Row,
+    focus: FocusHandle,
+    back: bool,
+) -> AnyElement {
     let key = row.key;
     let label = t!("settings.reset_row", name = t!(row.title)).into_owned();
     let held = focus.clone();
@@ -125,16 +143,16 @@ fn reset_button(row: &'static Row, focus: FocusHandle, back: bool) -> AnyElement
         // The "↺" goes with the change: the keyboard stays on the row, on its control.
         if keys {
             if back {
-                crate::keynav::prev(window, cx);
+                crate::keynav::prev_within(&scope, window, cx);
             } else {
-                crate::keynav::next(window, cx);
+                crate::keynav::next_within(&scope, window, cx);
             }
         }
     })
     .into_div()
     .track_focus(&focus)
     .opacity(0.)
-    .group_hover(group_name(key), |s| s.opacity(1.))
+    .group_hover(group_name(panel_id, key), |s| s.opacity(1.))
     .focus(|s| s.opacity(1.))
     .into_any_element()
 }
@@ -169,7 +187,7 @@ pub(super) fn wrap(
     let bounds = Rc::clone(&panel.row_bounds);
     div()
         .relative()
-        .group(group_name(key))
+        .group(group_name(mark.panel_id, key))
         .child(drawn)
         .child(
             div()

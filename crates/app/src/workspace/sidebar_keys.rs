@@ -596,14 +596,21 @@ impl Workspace {
             None if view.panel_held(window) => return Some(Stop::Search),
             None => {}
         }
-        if let Some(page) = self.page_focus(cx) {
-            return ((self.home_open() || self.recycle_open()) && page.is_focused(window))
-                .then_some(Stop::List(0));
-        }
         self.drawn()
             .spots()
             .position(|spot| {
-                let view = self.view_at(spot).read(cx);
+                let view = self.view_at(spot);
+                let id = view.entity_id();
+                if let Some(page) = self.page_focus_of(id, cx) {
+                    let stop_page = self.home_of(id).is_some()
+                        || self
+                            .pages
+                            .recycle
+                            .as_ref()
+                            .is_some_and(|p| p.owner.view == id);
+                    return stop_page && page.is_focused(window);
+                }
+                let view = view.read(cx);
                 gpui::Focusable::focus_handle(view, cx).is_focused(window) && !view.list_keeps_tab()
             })
             .map(Stop::List)
@@ -612,11 +619,7 @@ impl Workspace {
     /// Every stop, in the order Tab goes (see [`Stop`]).
     fn stops(&self, cx: &mut gpui::App) -> Vec<Stop> {
         let page = self.page_focus(cx).is_some();
-        let lists = if page {
-            1
-        } else {
-            self.drawn().spots().count()
-        };
+        let lists = self.drawn().spots().count();
         let mut ring: Vec<Stop> = (0..lists).map(Stop::List).collect();
         if Self::sidebar_takes_keys() {
             ring.push(Stop::Sidebar);
@@ -657,7 +660,10 @@ impl Workspace {
             return false;
         };
         // The Home page's sections are stops of their own.
-        if now == Stop::List(0) && self.home_open() && self.home_tab_section(forward, cx) {
+        if now == Stop::List(self.shown().active())
+            && self.home_open()
+            && self.home_tab_section(forward, cx)
+        {
             return true;
         }
         let ring = self.stops(cx);
@@ -681,7 +687,7 @@ impl Workspace {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
             let next = if forward {
-                Stop::List(0)
+                Stop::List(self.shown().active())
             } else {
                 ring[ring.len() - 1]
             };
@@ -711,16 +717,19 @@ impl Workspace {
     ) {
         match stop {
             Stop::List(pane) => {
-                if self.home_open() {
-                    self.home_enter(forward, cx);
-                }
-                // A page is the only list there is.
-                let on_page = self.page_focus(cx).is_some();
                 match self.drawn().get(pane) {
-                    Some(spot) if !on_page && spot != self.spot_in_use() => {
+                    Some(spot) if spot != self.spot_in_use() => {
                         self.activate_pane(spot.tab, spot.pane, window, cx);
+                        if self.home_open() {
+                            self.home_enter(forward, cx);
+                        }
                     }
-                    _ => self.focus_active(window, cx),
+                    _ => {
+                        if self.home_open() {
+                            self.home_enter(forward, cx);
+                        }
+                        self.focus_active(window, cx);
+                    }
                 }
             }
             Stop::Toolbar => self.focus_region(Region::Toolbar, window, cx),

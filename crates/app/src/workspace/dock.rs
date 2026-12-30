@@ -1633,16 +1633,13 @@ impl Workspace {
 
     /// `Ctrl+Shift+T`: duplicates the active pane's current folder (or home if none) into a new
     /// tab and splits it to the right (`DockZone::Right`) of the active pane using the recursive
-    /// dock tree. Full-window pages (Settings, Recycle Bin, etc.) have nothing to split.
+    /// dock tree. Works from any pane, including Settings and other pages.
     pub(super) fn new_pane_beside(
         &mut self,
         _: &super::NewPaneBeside,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.full_page_shown() {
-            return;
-        }
         let folder = self.current_dir(cx);
         self.fresh_split_tab = None;
         self.split_pane_in_direction(DockAxis::Horizontal, Some(folder), window, cx);
@@ -1650,16 +1647,13 @@ impl Workspace {
 
     /// `Ctrl+Alt+T`: duplicates the active pane's current folder (or home if none) into a new
     /// tab and splits it below (`DockZone::Bottom`) the active pane using the recursive dock tree.
-    /// Full-window pages (Settings, Recycle Bin, etc.) have nothing to split.
+    /// Works from any pane, including Settings and other pages.
     pub(super) fn new_pane_below(
         &mut self,
         _: &super::NewPaneBelow,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.full_page_shown() {
-            return;
-        }
         let folder = self.current_dir(cx);
         self.fresh_split_tab = None;
         self.split_pane_in_direction(DockAxis::Vertical, Some(folder), window, cx);
@@ -1691,7 +1685,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.full_page_shown() || self.dock.is_single_leaf() {
+        if self.dock.is_single_leaf() {
             return;
         }
         let active_leaf = self.dock.active_leaf;
@@ -2353,7 +2347,7 @@ impl Workspace {
                 tab: tab_index,
                 pane: 0,
             };
-            self.render_home_side(leaf_index, spot, window, cx)
+            self.render_page_side(leaf_index, spot, window, cx)
                 .unwrap_or_else(|| self.view_at(spot).clone().into_any_element())
         } else {
             div().flex_1().min_h_0().w_full().into_any_element()

@@ -103,21 +103,6 @@ impl Shown {
     pub(super) const fn active(&self) -> usize {
         self.active
     }
-
-    /// The one in use alone.
-    fn alone(&self) -> Self {
-        self.spots
-            .get(self.active)
-            .or_else(|| self.spots.first())
-            .copied()
-            .map_or_else(
-                || Self {
-                    spots: Vec::new(),
-                    active: 0,
-                },
-                Self::one,
-            )
-    }
 }
 
 /// Where a new tab goes: before `at` of all the tabs.
@@ -154,30 +139,10 @@ impl Workspace {
         })
     }
 
-    /// The panes drawn: all shown panes, or only the active one when it shows a full-window page
-    /// (Settings, Recycle Bin, What's New, Welcome). Home renders inside its docked pane (#1031).
+    /// The panes drawn: always every visible leaf in the dock tree (all pages render inside their
+    /// own docked pane).
     pub(super) fn drawn(&self) -> Shown {
-        let shown = self.shown();
-        let whole_width = |spot| self.takes_whole_width(self.view_at(spot).entity_id());
-        if !shown.is_two() || whole_width(self.spot_in_use()) {
-            shown.alone()
-        } else {
-            shown
-        }
-    }
-
-    /// Whether `view` shows a page nothing is drawn beside (all but Home).
-    fn takes_whole_width(&self, view: EntityId) -> bool {
-        self.page_icon(view).is_some() && self.home_of(view).is_none()
-    }
-
-    /// Whether docking tab `ix` beside the active tab would show both: neither it nor the active
-    /// tab is on a page that takes the whole width (#2659).
-    pub(super) fn can_be_beside(&self, ix: usize) -> bool {
-        [ix, self.active]
-            .into_iter()
-            .filter_map(|ix| self.tabs.get(ix))
-            .all(|tab| !self.takes_whole_width(tab.view().entity_id()))
+        self.shown()
     }
 
     /// Legacy horizontal-split helper (always `None` under always-dock).

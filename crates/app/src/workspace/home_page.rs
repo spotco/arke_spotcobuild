@@ -225,6 +225,11 @@ impl Workspace {
         self.home_here().map(|p| p.view.focus_handle(cx))
     }
 
+    pub(super) fn home_focus_of(&self, view: gpui::EntityId, cx: &App) -> Option<gpui::FocusHandle> {
+        use gpui::Focusable as _;
+        self.home_of(view).map(|p| p.view.focus_handle(cx))
+    }
+
     /// Switches to the tab that already has it open, otherwise opens it in a new or the current tab.
     pub(super) fn open_home(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open_home_as(new_tab, new_tab, window, cx);

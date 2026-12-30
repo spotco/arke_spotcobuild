@@ -190,7 +190,7 @@ pub(super) enum SidebarAction {
     /// The command palette (Ctrl+Shift+P), from a tab's menu with the tabs in the title bar.
     OpenCommandPalette,
     /// Activates the owning pane of a sidebar tab group header (`Pane 1`, `Pane 2`, ...).
-    ActivatePane(PaneTarget),
+    ActivatePane(super::dock::DockLeafId),
     /// Windows "Map network drive" dialog.
     MapDrive,
     /// Windows "Disconnect network drive" dialog.
@@ -464,23 +464,13 @@ impl TabRow {
     }
 }
 
-/// Identifies which pane a sidebar tab group represents, so clicking the pane header or its tabs
-/// routes directly to the owning pane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PaneTarget {
-    /// A leaf in recursive dock mode (`Workspace::dock`).
-    DockLeaf(super::dock::DockLeafId),
-    /// Single-pane fallback.
-    Single,
-}
-
 /// One pane group shown in the sidebar Tabs section (`Pane 1`, `Pane 2`, ...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PaneTabGroup {
     /// 1-based pane number for display (`Pane 1`, `Pane 2`, ...).
     pub(super) number: usize,
-    /// Owning pane target (dock leaf, legacy side, or single pane).
-    pub(super) target: PaneTarget,
+    /// Owning docked leaf pane.
+    pub(super) target: super::dock::DockLeafId,
     /// Whether this pane is the currently active/focused pane in the workspace.
     pub(super) active_pane: bool,
     /// Indices into `TabsSnapshot::rows` belonging to this pane, in exact pane tab order.
@@ -503,8 +493,6 @@ pub(super) struct TabsSnapshot {
     pub(super) beside: Option<usize>,
     /// The tab being dragged (`TabDrag::tab`).
     pub(super) dragged: Option<usize>,
-    /// The window is currently in recursive docked multi-pane mode (`Workspace::dock`).
-    pub(super) docked: bool,
     /// The tabs' slides (`TabDrag::tabs`).
     pub(super) reorder: Rc<crate::reorder::Reorder<u64>>,
     /// Where the tabs are drawn (`Workspace::tab_layout`).
@@ -518,7 +506,6 @@ impl PartialEq for TabsSnapshot {
             && self.active == other.active
             && self.beside == other.beside
             && self.dragged == other.dragged
-            && self.docked == other.docked
             && Rc::ptr_eq(&self.reorder, &other.reorder)
             && Rc::ptr_eq(&self.layout, &other.layout)
     }
@@ -1333,7 +1320,7 @@ impl Workspace {
                     .or_else(|| tabs.first().copied());
                 PaneTabGroup {
                     number: idx + 1,
-                    target: PaneTarget::DockLeaf(leaf_id),
+                    target: leaf_id,
                     active_pane: leaf_id == self.dock.active_leaf,
                     tabs,
                     active_tab,
@@ -1346,7 +1333,6 @@ impl Workspace {
             active: self.active,
             beside: None,
             dragged: self.tab_drag.tab,
-            docked: true,
             reorder: Rc::clone(&self.tab_drag.tabs),
             layout: Rc::clone(&self.tab_layout),
         };

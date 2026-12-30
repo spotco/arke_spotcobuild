@@ -14,9 +14,7 @@
 //!   [`OuterPaddles`]) drive both hit-testing and painting so pointer targets and visuals stay
 //!   pixel-aligned with zero flicker.
 
-use gpui::{
-    AnyElement, App, Bounds, Context, Pixels, Point, Window, div, point, prelude::*, px, size,
-};
+use gpui::{AnyElement, Bounds, Context, Pixels, Point, Window, div, point, prelude::*, px, size};
 use rust_i18n::t;
 
 use super::dock::{DockBoundsCache, DockLeafId, DockZone};
@@ -696,7 +694,7 @@ impl Workspace {
         if self.tabs.get(from).is_none_or(Tab::is_split) {
             return false;
         }
-        self.can_be_beside(from)
+        true
     }
 
     /// Builds the pure [`DockDragContext`] describing the dragged tab's current ownership.
@@ -715,17 +713,11 @@ impl Workspace {
         })
     }
 
-    /// Floating horizontal pin-drop zone is suppressed in always-dock mode so dragging tabs to
-    /// dock or reorder never accidentally pins them.
-    const fn in_floating_pin_zone(&self, _pos: Point<Pixels>, _cx: &App) -> bool {
-        false
-    }
-
     /// Updates the drag-to-dock overlay state from the live pointer coordinates `pos`.
     /// Only triggers a repaint (`cx.notify()`) when the overlay visibility, hovered leaf, or
     /// resolved target actually changes so 120–240 Hz pointer moves stay zero-flicker.
     pub(super) fn update_dock_drag_hover(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self.can_dock_dragged_tab() || self.in_floating_pin_zone(pos, cx) {
+        if !self.can_dock_dragged_tab() {
             self.clear_dock_drag_hover(cx);
             return;
         }

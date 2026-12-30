@@ -516,9 +516,10 @@ pub(crate) struct Workspace {
     menu_suppress_click: Option<sidebar::SidebarMenuTrigger>,
     /// A tab was just split: the new right pane (its view) slides in from the right as it fades in.
     split_cue: (Option<gpui::EntityId>, crate::motion::Cue),
-    /// The window a settings dropdown's list was drawn in last frame, drawn again after this one.
-    /// The Settings page sets it as it draws; it stays here so the list goes once the page does.
-    dropdown_window: Rc<std::cell::Cell<Option<gpui::AnyWindowHandle>>>,
+    /// The windows settings dropdown lists were drawn in last frame, drawn again after this one.
+    /// Each Settings pane pushes its popup window as it draws; kept here so every list goes once
+    /// its pane does, without multiple Settings panes clobbering each other's handles.
+    dropdown_windows: Rc<std::cell::RefCell<Vec<gpui::AnyWindowHandle>>>,
     /// The dividers being dragged: the sidebar's edge and the one between the panes (the line
     /// above the sidebar's tabs is the sidebar's own).
     pub(crate) dividers: Dividers,
@@ -818,7 +819,7 @@ impl Workspace {
             menu_closed_trigger: None,
             menu_suppress_click: None,
             split_cue: (None, crate::motion::Cue::default()),
-            dropdown_window: Rc::default(),
+            dropdown_windows: Rc::default(),
             tab_flash: None,
             opener_run: None,
             palette: PaletteOverlay::default(),

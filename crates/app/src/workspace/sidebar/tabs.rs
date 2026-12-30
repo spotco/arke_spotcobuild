@@ -16,8 +16,9 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{
-    PaneTabGroup, PaneTarget, Sidebar, SidebarAction, TabRow, beside_look, here_layer, here_look,
+    PaneTabGroup, Sidebar, SidebarAction, TabRow, beside_look, here_layer, here_look,
 };
+use crate::workspace::dock::DockLeafId;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
@@ -552,18 +553,11 @@ impl Sidebar {
                 this.run_sidebar_action(SidebarAction::ActivatePane(target), window, cx);
             }))
             .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
-                match target {
-                    PaneTarget::DockLeaf(leaf_id) => {
-                        this.tab_drag.clear_dock();
-                        let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                        this.tab_drag.tabs_origin = None;
-                        if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
-                            this.move_tab_to_dock_leaf(tab_id, leaf_id, None, window, cx);
-                        }
-                    }
-                    PaneTarget::Single => {
-                        this.drop_tab_on_strip(None, true, dragged, window, cx);
-                    }
+                this.tab_drag.clear_dock();
+                let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                this.tab_drag.tabs_origin = None;
+                if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
+                    this.move_tab_to_dock_leaf(tab_id, target, None, window, cx);
                 }
             }))
             .when(active, |d| {
@@ -624,7 +618,7 @@ impl Sidebar {
 
     fn sidebar_tab_presses(
         &self,
-        target: PaneTarget,
+        leaf_id: DockLeafId,
         tab_id: u64,
         el: Stateful<Div>,
     ) -> Stateful<Div> {
@@ -632,25 +626,18 @@ impl Sidebar {
             let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) else {
                 return;
             };
-            match target {
-                PaneTarget::DockLeaf(leaf_id) => {
-                    let first = this.tab_drag.clicked.take();
-                    if e.click_count() == 1 {
-                        this.tab_drag.clicked = Some(tab_id);
-                    }
-                    let pinned = this.tabs.get(ix).is_some_and(|t| t.pinned);
-                    let dbl_closes = crate::settings::SettingsStore::try_global(cx)
-                        .is_some_and(|s| s.read(cx).settings.double_click_closes_tab);
-                    if e.click_count() == 2 && first == Some(tab_id) && !pinned && dbl_closes {
-                        this.close_tab_by_id(tab_id, window, cx);
-                        return;
-                    }
-                    this.activate_dock_tab(leaf_id, tab_id, window, cx);
-                }
-                PaneTarget::Single => {
-                    this.tab_clicked(ix, None, e.click_count(), window, cx);
-                }
+            let first = this.tab_drag.clicked.take();
+            if e.click_count() == 1 {
+                this.tab_drag.clicked = Some(tab_id);
             }
+            let pinned = this.tabs.get(ix).is_some_and(|t| t.pinned);
+            let dbl_closes = crate::settings::SettingsStore::try_global(cx)
+                .is_some_and(|s| s.read(cx).settings.double_click_closes_tab);
+            if e.click_count() == 2 && first == Some(tab_id) && !pinned && dbl_closes {
+                this.close_tab_by_id(tab_id, window, cx);
+                return;
+            }
+            this.activate_dock_tab(leaf_id, tab_id, window, cx);
         }))
         .on_mouse_down(
             MouseButton::Middle,
@@ -673,7 +660,7 @@ impl Sidebar {
     /// nothing between two adjacent sidebar tabs is dead (#2414).
     fn sidebar_with_gap(
         &self,
-        target: PaneTarget,
+        leaf_id: DockLeafId,
         tab_id: u64,
         last: bool,
         tab: AnyElement,
@@ -695,7 +682,7 @@ impl Sidebar {
             .pb(gap)
             .mb(-gap)
             .child(tab)
-            .child(self.sidebar_tab_presses(target, tab_id, space))
+            .child(self.sidebar_tab_presses(leaf_id, tab_id, space))
             .into_any_element()
     }
 
@@ -844,7 +831,7 @@ impl Sidebar {
                 d.child(self.sidebar_tab_pin_button(ix, tab_id))
             })
             .child(close_button);
-        let target = group.target;
+        let leaf_id = group.target;
         let row = self.nav_row(
             row,
             sidebar_tab_key(tab_id),
@@ -853,16 +840,7 @@ impl Sidebar {
                 depth: 1,
                 expanded: None,
                 open: Rc::new(move |this, window, cx| {
-                    match target {
-                        PaneTarget::DockLeaf(leaf_id) => {
-                            this.activate_dock_tab(leaf_id, tab_id, window, cx);
-                        }
-                        PaneTarget::Single => {
-                            if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
-                                this.activate(ix, window, cx);
-                            }
-                        }
-                    }
+                    this.activate_dock_tab(leaf_id, tab_id, window, cx);
                     this.focus_active(window, cx);
                 }),
                 expand: None,
