@@ -261,7 +261,7 @@ fn walk_down(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> 
     let mut seen = Vec::new();
     for _ in 0..40 {
         let Some(at) = cursor(ws, cx) else { break };
-        if seen.last() == Some(&at) {
+        if seen.contains(&at) {
             break;
         }
         seen.push(at);
@@ -997,4 +997,348 @@ fn f2_renames_a_favorite_in_the_sidebar(cx: &mut TestAppContext) {
     );
     assert_eq!(stop(&ws, cx), "sidebar", "the keyboard is back on the row");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(music));
+}
+
+/// Cross-platform fixture with 5 favorite folders (forming a multi-row tile grid), a local drive,
+/// and a remote network drive under Network.
+fn nav_fixture() -> (Arc<FakeFs>, Arc<FakeShell>, PathBuf, PathBuf, Vec<PathBuf>) {
+    let root = if cfg!(windows) {
+        PathBuf::from(r"C:\")
+    } else {
+        PathBuf::from("/")
+    };
+    let net_root = if cfg!(windows) {
+        PathBuf::from(r"Z:\")
+    } else {
+        PathBuf::from("/net-z")
+    };
+    let fav_names = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    let favs: Vec<PathBuf> = fav_names.iter().map(|n| root.join(n)).collect();
+    let fs = FakeFs::new();
+    let mut root_entries: Vec<_> = fav_names.iter().map(|n| dir(n)).collect();
+    root_entries.push(dir("work"));
+    fs.insert_dir(&root, root_entries);
+    for fav in &favs {
+        fs.insert_dir(fav, vec![file("item.txt", 4)]);
+    }
+    let work = root.join("work");
+    fs.insert_dir(&work, vec![file("readme.txt", 10)]);
+    fs.insert_dir(&net_root, Vec::new());
+
+    let shell = Arc::new(FakeShell::default());
+    shell.local_disks.lock().push(root.clone());
+    shell.extra_places.lock().extend([
+        Place {
+            label: "Local Disk (C:)".to_owned(),
+            path: root.clone(),
+            kind: PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        },
+        Place {
+            label: "Network Drive (Z:)".to_owned(),
+            path: net_root.clone(),
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        },
+    ]);
+    (fs, shell, work, net_root, favs)
+}
+
+/// `Ctrl+`` focuses the active tab in the sidebar, restoring a `0 px`-hidden sidebar and expanding
+/// a collapsed Tabs section; `Escape` refocuses the active pane.
+#[gpui::test]
+fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tabs(
+    cx: &mut TestAppContext,
+) {
+    use crate::settings::{SettingsStore, SidebarSection};
+
+    let (fs, shell, work, _net_root, favs) = nav_fixture();
+    let work_str = work.to_string_lossy().into_owned();
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, &work_str);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial load", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    refresh(cx);
+
+    // Open a second tab beside the first pane so we test focusing the active tab across splits.
+    key(cx, "ctrl-shift-t");
+    refresh(cx);
+    let active_tab_id = ws.update(cx, |ws, _| ws.dock().active_tab().expect("active tab"));
+    let expected_key = format!("sidebar-tab-{active_tab_id}");
+
+    // Navigate the active pane to a distinct folder to make sure we stay on its tab.
+    ws.update(cx, |ws, cx| {
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(favs[0].clone(), arke_core::NavKind::New, cx));
+    });
+    let pane2_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &pane2_view, "pane 2 load", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    refresh(cx);
+
+    // Press Ctrl+` from the file list -> sidebar takes focus directly on the active tab row.
+    key(cx, "ctrl-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+
+    // Escape returns focus to the active pane.
+    key(cx, "escape");
+    assert_eq!(region(&ws, cx), "list");
+
+    // Hide the sidebar (`Ctrl+B`, `0 px`) and collapse the Tabs section, then press Ctrl+`.
+    key(cx, "ctrl-b");
+    assert_eq!(crate::theme::sidebar_full_width(), gpui::px(0.));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.toggle_collapsed(SidebarSection::Tabs), cx);
+        });
+    });
+    refresh(cx);
+    assert!(settings(cx).is_collapsed(SidebarSection::Tabs));
+
+    key(cx, "ctrl-`");
+    assert!(
+        crate::theme::sidebar_full_width() > gpui::px(0.),
+        "Ctrl+` restores a 0 px hidden sidebar"
+    );
+    assert!(
+        !settings(cx).is_collapsed(SidebarSection::Tabs),
+        "Ctrl+` expands a collapsed Tabs section"
+    );
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+
+    // Collapse Tabs again while the sidebar is ALREADY focused (keys.rows is non-empty),
+    // move cursor to Home, then press Ctrl+` -> expands Tabs and moves cursor onto active tab.
+    key(cx, "home");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.toggle_collapsed(SidebarSection::Tabs), cx);
+        });
+    });
+    refresh(cx);
+    assert!(settings(cx).is_collapsed(SidebarSection::Tabs));
+    key(cx, "ctrl-`");
+    assert!(!settings(cx).is_collapsed(SidebarSection::Tabs));
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+}
+
+/// Full 4-way sidebar arrow navigation:
+/// - 2D grid navigation on Favorites tiles (Left/Right across columns & rows, Up/Down by column),
+/// - Up from top of Tabs group -> Tabs heading -> bottom of upper panel group (Network Drive),
+/// - Down from last tab -> bottom foot icon row -> cyclical wrap back to top (Home),
+/// - Enter on a tab focuses that tab's pane; Enter on a folder opens it in the current pane;
+/// - Escape refocuses the current pane.
+#[gpui::test]
+fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+
+    let (fs, shell, work, net_root, favs) = nav_fixture();
+    let work_str = work.to_string_lossy().into_owned();
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, &work_str);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial load", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete) && v.places.len() >= 2
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.favorites = Some(favs.clone());
+                    st.sidebar_width = 240.;
+                },
+                cx,
+            );
+        });
+    });
+    crate::theme::set_sidebar_base(240.);
+    refresh(cx);
+
+    // Split beside so we have Pane 1 (tab1) and Pane 2 (tab2, active).
+    let tab1_id = ws.update(cx, |ws, _| ws.dock().active_tab().expect("tab 1"));
+    key(cx, "ctrl-shift-t");
+    refresh(cx);
+    let tab2_id = ws.update(cx, |ws, _| ws.dock().active_tab().expect("tab 2"));
+    assert_ne!(tab1_id, tab2_id);
+    let tab1_key = format!("sidebar-tab-{tab1_id}");
+    let tab2_key = format!("sidebar-tab-{tab2_id}");
+    let net_key = format!("tree-0-{}", net_root.display());
+
+    // 1) Ctrl+` focuses active tab (tab2). Arrow Up walks tab2 -> tab1 -> Tabs heading -> Network Drive (bottom of upper panel).
+    key(cx, "ctrl-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
+
+    key(cx, "up");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
+    key(cx, "up");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some("section-tabs-header"));
+    key(cx, "up");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some(net_key.as_str()),
+        "Up from top of Tabs group reaches bottom of upper panel group (Network Drive)"
+    );
+
+    // 2) Arrow Down from last tab walks into the foot icon row, then wraps cyclically back to top (Home).
+    key(cx, "ctrl-`");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
+    key(cx, "down");
+    let foot_at = cursor(&ws, cx).expect("cursor in foot row");
+    assert_eq!(
+        foot_at, "settings",
+        "Down from last tab enters the bottom foot row"
+    );
+    key(cx, "down");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some("open-home"),
+        "Down from bottom row cycles back to Home at the top"
+    );
+    // Regression guard: sticky `open-home` lives inside `#sidebar` so AccessKit reports it as
+    // the focused active descendant rather than falling back to the tree container.
+    screen::connect(cx);
+    let focused_a11y = screen::Screen::read(cx)
+        .focused()
+        .map(|n| n.label().to_owned());
+    assert_eq!(
+        focused_a11y.as_deref(),
+        Some(t!("home.title").as_ref()),
+        "sticky Home must report as the focused active descendant for screen readers"
+    );
+    // And Up from Home wraps back to the bottom row.
+    key(cx, "up");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(foot_at.as_str()));
+
+    // 3) 4-way arrow navigation on the multi-row Favorites tiles grid.
+    key(cx, "home");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
+    // Step down past Favorites heading onto the first favorite tile (alpha, row 0 col 0).
+    let tile_key = |i: usize| format!("tile-{}", favs[i].display());
+    for _ in 0..5 {
+        if cursor(&ws, cx).as_deref() == Some(tile_key(0).as_str()) {
+            break;
+        }
+        key(cx, "down");
+    }
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tile_key(0).as_str()));
+
+    // Determine how many tiles sit on row 0 by pressing Right until we move to row 1.
+    // With 5 tiles at 240 px sidebar width, there are 2 or 3 columns per row -> at least 2 rows!
+    key(cx, "right");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some(tile_key(1).as_str()),
+        "Right moves across columns in the tile grid"
+    );
+    // Down from row 0 col 1 moves vertically to row 1 col 1 (not back to row 0 or skipping tiles).
+    key(cx, "down");
+    let row1_col1 = cursor(&ws, cx).expect("cursor on row 1 tile");
+    assert!(
+        row1_col1.starts_with("tile-") && row1_col1 != tile_key(0) && row1_col1 != tile_key(1),
+        "Down from row 0 col 1 lands on a tile in row 1: {row1_col1}"
+    );
+    // Left moves horizontally left to row 1 col 0.
+    key(cx, "left");
+    let row1_col0 = cursor(&ws, cx).expect("cursor on row 1 col 0");
+    assert!(
+        row1_col0.starts_with("tile-") && row1_col0 != row1_col1,
+        "Left moves across columns in row 1: {row1_col0}"
+    );
+    // Up from row 1 col 0 moves vertically back up to row 0 col 0 (alpha).
+    key(cx, "up");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some(tile_key(0).as_str()),
+        "Up from row 1 col 0 returns vertically to row 0 col 0"
+    );
+    // Left from row 0 col 0 (first favorite tile) steps up to the Favorites heading.
+    key(cx, "left");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some("section-pin-list-label"),
+        "Left from first tile steps up to the Favorites heading"
+    );
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tile_key(0).as_str()));
+
+    // 4) Enter on a folder (favorite tile beta) opens it in the current pane (Pane 2) and focuses that pane.
+    key(cx, "right");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tile_key(1).as_str()));
+    key(cx, "enter");
+    let pane2_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &pane2_view, "beta opened in active pane", |v| {
+        v.display_path() == Some(favs[1].as_path()) && v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    refresh(cx);
+    assert_eq!(region(&ws, cx), "list");
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().active_tab()), Some(tab2_id));
+
+    // 5) Ctrl+`, Up to tab1, Enter activates & focuses Pane 1 / tab1.
+    key(cx, "ctrl-`");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
+    key(cx, "up");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
+    key(cx, "enter");
+    refresh(cx);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.dock().active_tab()),
+        Some(tab1_id),
+        "Enter on a sidebar tab switches to and focuses that tab's pane"
+    );
+    assert_eq!(region(&ws, cx), "list");
+
+    // 6) Escape from sidebar refocuses the current pane without changing active tab.
+    key(cx, "ctrl-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
+    key(cx, "escape");
+    assert_eq!(region(&ws, cx), "list");
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().active_tab()), Some(tab1_id));
+
+    // 7) Part::Below traversal & hidden Home cyclical wrap: move Network below Tabs and hide Home.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.sidebar_order = ["home", "favorites", "this_pc", "tabs", "network"]
+                        .map(str::to_owned)
+                        .to_vec();
+                    st.hidden_sections = vec![crate::settings::SidebarSection::Home];
+                },
+                cx,
+            );
+        });
+    });
+    refresh(cx);
+    key(cx, "ctrl-`");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
+    key(cx, "down");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some("section-network-header"),
+        "Down from last tab walks into Part::Below sections"
+    );
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(net_key.as_str()));
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(foot_at.as_str()));
+    key(cx, "down");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some("section-pin-list-label"),
+        "Down from foot wraps to the first visible section when Home is hidden"
+    );
 }

@@ -93,15 +93,10 @@ impl super::sidebar::Sidebar {
             .relative()
             .flex_none()
             .h(theme::h_row_side())
-            // Among the places it is one of their rows, inside their padding.
-            .when(!in_list, |d| {
-                d.mt(lead)
-                    // The places and tabs' left edge, so its icon and text line up with theirs
-                    // (#686).
-                    .ml(theme::s_12())
-                    .mr(theme::s_8())
-                    .mb(theme::s_4())
-            })
+            // Sticky Home sits at the top of `#sidebar`, which already provides its horizontal
+            // padding (`pl(s_12)` / `pr(s_8)`) and `gap(s_2)` below; add `mb(s_2)` for the 4 px
+            // separation above the places list.
+            .when(!in_list, |d| d.mt(lead).mb(theme::s_2()))
             .flex()
             .items_center()
             .rounded(theme::r_8())
@@ -136,6 +131,30 @@ impl super::sidebar::Sidebar {
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             );
+        let prev_part = (!in_list).then(|| self.keys.enter(super::sidebar_keys::Part::Home));
+        let row = self.nav_row(
+            row,
+            gpui::SharedString::from("open-home"),
+            open,
+            move || super::sidebar_keys::NavRow {
+                depth: 0,
+                expanded: None,
+                open: std::rc::Rc::new(|this, window, cx| {
+                    this.open_home(false, window, cx);
+                    this.focus_active(window, cx);
+                }),
+                expand: None,
+                menu: Some(std::rc::Rc::new(|_, cx| {
+                    super::sidebar::section_menu(SidebarSection::Home, cx)
+                })),
+                pin: None,
+                section: Some(crate::layout::Item::Home),
+            },
+            self.workspace.clone(),
+        );
+        if let Some(prev) = prev_part {
+            self.keys.enter(prev);
+        }
         Some(row)
     }
 }

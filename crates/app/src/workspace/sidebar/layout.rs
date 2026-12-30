@@ -237,12 +237,6 @@ fn hidden_section_row(item: Item) -> AnyElement {
 }
 
 impl Sidebar {
-    /// Whether the Home row is drawn above the places, still while they scroll (see
-    /// [`SectionRuns`]).
-    pub(in crate::workspace) fn home_sticky(cx: &App) -> bool {
-        SectionRuns::of(cx).sticky_home
-    }
-
     /// The rows of `sections`, in their order, for one of the places' lists. Only the first drawn
     /// has a rule above it, and only under the tabs when they have no line of their own
     /// (`below_tabs`): one line parts the places from the tabs, none parts a place from the next.
@@ -621,9 +615,7 @@ impl Sidebar {
             return div().id("sidebar");
         };
         self.snap_tile_rows();
-        if let Some((row, part)) = self.keys.start_frame() {
-            self.reveal_row(row, part);
-        }
+        self.keys.enter(Part::Above);
         let current = self.here(cx);
         let places = Arc::clone(&view.read(cx).places);
         // Places (pins, This PC, Network) and the sidebar's pane-grouped Tabs list each scroll on
@@ -713,6 +705,10 @@ impl Sidebar {
                 .right(-theme::s_8()),
         );
         let keys_here = self.keys.focused.get();
+        let sticky_home = runs
+            .sticky_home
+            .then(|| self.render_home_button(false, cx))
+            .flatten();
         let sidebar = div().id("sidebar");
         // Where nothing under the pointer takes a drop in the sidebar, the drop policy says so.
         let sidebar = crate::explorer::report_nothing(sidebar, DropTarget::SidebarSpace)
@@ -759,6 +755,9 @@ impl Sidebar {
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             )
+            // Above the places while Home is the first section (R-10), inside `#sidebar` so
+            // `aria_active_descendant()` stays under the focused tree container.
+            .children(sticky_home)
             .when(runs.above_drawn, |d| d.child(places_area));
         if !runs.tabs_drawn {
             let sidebar = if editing {
@@ -803,15 +802,18 @@ impl Sidebar {
         // Too little room for two rows: one card for them all (#318), with their count by the
         // heading.
         let stacked = !tabs_collapsed && self.tabs_stacked(runs.below_drawn);
+        self.keys.enter(Part::TabsHead);
+        let tabs_heading = self.tabs_heading(
+            tabs_collapsed,
+            stacked.then_some(self.props.tabs.rows.len()),
+            cx,
+        );
+        self.keys.enter(Part::Tabs);
         let sidebar = sidebar
             .when(runs.above_drawn && tabs_expanded, |d| {
                 d.child(self.render_places_split(cx))
             })
-            .child(self.tabs_heading(
-                tabs_collapsed,
-                stacked.then_some(self.props.tabs.rows.len()),
-                cx,
-            ));
+            .child(tabs_heading);
         let sidebar = if tabs_collapsed {
             sidebar
         } else if stacked {

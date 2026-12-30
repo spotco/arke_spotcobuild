@@ -33,6 +33,11 @@ const STACK_ARROW: Pixels = px(16.);
 /// wasn't dragged.
 const TABS_LEAD_ROWS: usize = 5;
 
+/// Sidebar keyboard cursor key for tab `tab_id` (`sidebar_keys.rs`).
+pub(in crate::workspace) fn sidebar_tab_key(tab_id: u64) -> gpui::SharedString {
+    gpui::SharedString::from(format!("sidebar-tab-{tab_id}"))
+}
+
 impl Sidebar {
     /// The active tab is scrolled into view in the vertical tab list each time it changes (opened,
     /// switched to with keys), and again when the list changes height. Only as far as needed: a
@@ -1086,6 +1091,39 @@ impl Sidebar {
                 d.child(self.sidebar_tab_pin_button(ix, tab_id))
             })
             .child(close_button);
+        let target = group.target;
+        let row = self.nav_row(
+            row,
+            sidebar_tab_key(tab_id),
+            false,
+            move || crate::workspace::sidebar_keys::NavRow {
+                depth: 1,
+                expanded: None,
+                open: Rc::new(move |this, window, cx| {
+                    match target {
+                        PaneTarget::DockLeaf(leaf_id) => {
+                            this.activate_dock_tab(leaf_id, tab_id, window, cx);
+                        }
+                        PaneTarget::Single => {
+                            if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
+                                this.activate(ix, window, cx);
+                            }
+                        }
+                    }
+                    this.focus_active(window, cx);
+                }),
+                expand: None,
+                menu: Some(Rc::new(move |this, cx| {
+                    this.tabs
+                        .iter()
+                        .position(|t| t.id == tab_id)
+                        .map_or_else(Vec::new, |ix| this.tab_menu(ix, cx))
+                })),
+                pin: None,
+                section: None,
+            },
+            self.workspace.clone(),
+        );
         let shell = self.sidebar_tab_drag_shell(group.target, pos_in_group, tab_id, row);
         let shell = self.sidebar_with_gap(group.target, tab_id, last, shell);
         if indented {

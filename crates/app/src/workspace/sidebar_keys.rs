@@ -45,6 +45,8 @@ actions!(
         FocusNextRegion,
         /// Shift+F6: the previous part.
         FocusPrevRegion,
+        /// Ctrl+`: focuses the current active tab in the sidebar.
+        FocusSidebarTab,
         /// Tab: the keyboard goes to the next stop (see [`Stop`]).
         FocusNextStop,
         /// Shift+Tab: the previous stop.
@@ -170,14 +172,27 @@ pub(super) enum Movable {
     Group(String),
 }
 
+impl NavRow {
+    /// Whether this row is a favorite tile in the 2D tile grid.
+    const fn is_tile(&self) -> bool {
+        matches!(self.pin, Some(Movable::Favorite(_, PinSlot::Tile(_))))
+    }
+}
+
 /// The parts of the sidebar with rows, in the order the keyboard goes through them. Each scrolls
 /// on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Part {
-    /// The places above the tabs, and the tabs' heading.
+    /// Sticky Home button above the scrollable places list.
+    Home,
+    /// The places above the tabs (`places_scroll`).
     #[default]
     Above,
-    /// The sections arranged below the tabs.
+    /// The Tabs section heading (fixed between places and tabs).
+    TabsHead,
+    /// The sidebar tab rows (`tabs_scroll`).
+    Tabs,
+    /// The sections arranged below the tabs (`places_below_scroll`).
     Below,
     /// Always in view: the Shelf's card and under it the bottom row (`sidebar/foot.rs`), whose
     /// buttons are side by side.
@@ -220,21 +235,25 @@ impl SidebarKeys {
     /// and the part it is in.
     pub(super) fn start_frame(&self) -> Option<(Bounds<Pixels>, Part)> {
         self.enter(Part::Above);
-        let reveal = self
-            .reveal
-            .get()
-            .then(|| {
-                // The Shelf's list scrolls to its items itself.
-                let cursor = (self.cursor.borrow().clone())
-                    .filter(|key| !super::shelf_view::is_item(key))?;
-                let rows = self.rows.borrow();
-                let (_, at, part) = rows.get(&cursor)?;
-                Some((at.get()?, *part))
-            })
-            .flatten();
-        // The rows note where they are only once the keyboard is in the sidebar: a cursor that
-        // was put on a row as the keyboard came in is scrolled to a frame later.
-        if reveal.is_some() || !self.rows.borrow().is_empty() {
+        let cursor = self
+            .cursor
+            .borrow()
+            .clone()
+            .filter(|key| !super::shelf_view::is_item(key));
+        let (reveal, cursor_in_rows) = {
+            let rows = self.rows.borrow();
+            let entry = cursor.as_ref().and_then(|key| rows.get(key));
+            let reveal = self
+                .reveal
+                .get()
+                .then(|| entry.and_then(|(_, at, part)| Some((at.get()?, *part))))
+                .flatten();
+            (reveal, entry.is_some())
+        };
+        // Rows note where they are only once drawn while focused; keep `reveal` set until the
+        // cursor's row has appeared in `rows` (e.g., on the first focused frame or right after
+        // expanding a collapsed section).
+        if reveal.is_some() || cursor.is_none() || cursor_in_rows {
             self.reveal.set(false);
         }
         self.rows.borrow_mut().clear();
@@ -259,16 +278,77 @@ impl SidebarKeys {
         self.said.borrow_mut().take();
         self.reveal.set(true);
     }
+}
 
-    /// Rows in the order they were drawn: top to bottom, then left to right. Rows not drawn yet
-    /// come last, in no particular order.
-    fn ordered(&self) -> Vec<(SharedString, NavRow)> {
+struct OrderedRow {
+    key: SharedString,
+    row: NavRow,
+    bounds: Option<Bounds<Pixels>>,
+    part: Part,
+}
+
+/// Groups ordered rows into visual horizontal rows: adjacent items in the same [`Part`] whose
+/// vertical centers lie within `8 px` with increasing `left` coordinates share one visual row
+/// (e.g., favorite tile grid rows and the bottom foot icon row).
+fn group_visual_rows(rows: &[OrderedRow]) -> Vec<Vec<usize>> {
+    let mut visual: Vec<Vec<usize>> = Vec::new();
+    for (ix, item) in rows.iter().enumerate() {
+        let same_line = visual.last().and_then(|line| line.last()).is_some_and(|&prev_ix| {
+            let prev = &rows[prev_ix];
+            prev.part == item.part
+                && matches!((prev.bounds, item.bounds), (Some(a), Some(b))
+                    if (a.center().y - b.center().y).abs() <= gpui::px(8.)
+                        && b.left() > a.left())
+        });
+        if same_line {
+            if let Some(line) = visual.last_mut() {
+                line.push(ix);
+            }
+        } else {
+            visual.push(vec![ix]);
+        }
+    }
+    visual
+}
+
+/// Picks the index in `target_row` closest horizontally to `from` (falling back to `col`).
+fn pick_column(
+    rows: &[OrderedRow],
+    target_row: &[usize],
+    from: Option<Bounds<Pixels>>,
+    col: usize,
+) -> usize {
+    if let Some(from) = from {
+        let x = from.center().x;
+        if let Some(&best) = target_row.iter().min_by(|&&a, &&b| {
+            let da = rows[a]
+                .bounds
+                .map_or(f32::MAX, |bb| f32::from((bb.center().x - x).abs()));
+            let db = rows[b]
+                .bounds
+                .map_or(f32::MAX, |bb| f32::from((bb.center().x - x).abs()));
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            return best;
+        }
+    }
+    target_row[col.min(target_row.len().saturating_sub(1))]
+}
+
+impl SidebarKeys {
+    /// Rows in the order they were drawn: top to bottom, then left to right, with bounds and part.
+    fn ordered_rows(&self) -> Vec<OrderedRow> {
         let rows = self.rows.borrow();
-        let mut out: Vec<_> = rows
+        let mut out: Vec<OrderedRow> = rows
             .iter()
             // The Shelf's list makes its first row to measure it, also when it is scrolled away.
             .filter(|(key, (_, at, _))| at.get().is_some() || !super::shelf_view::is_item(key))
-            .map(|(key, (row, at, part))| (key.clone(), row.clone(), at.get(), *part))
+            .map(|(key, (row, at, part))| OrderedRow {
+                key: key.clone(),
+                row: row.clone(),
+                bounds: at.get(),
+                part: *part,
+            })
             .collect();
         // The parts one after the other, whatever each is scrolled to.
         out.sort_by(|a, b| {
@@ -277,13 +357,22 @@ impl SidebarKeys {
                     (f32::from(b.top()).round(), f32::from(b.left()))
                 })
             };
-            a.3.cmp(&b.3).then_with(|| {
-                key(a.2)
-                    .partial_cmp(&key(b.2))
+            a.part.cmp(&b.part).then_with(|| {
+                key(a.bounds)
+                    .partial_cmp(&key(b.bounds))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         });
-        out.into_iter().map(|(k, r, ..)| (k, r)).collect()
+        out
+    }
+
+    /// Rows in the order they were drawn: top to bottom, then left to right. Rows not drawn yet
+    /// come last, in no particular order.
+    fn ordered(&self) -> Vec<(SharedString, NavRow)> {
+        self.ordered_rows()
+            .into_iter()
+            .map(|r| (r.key, r.row))
+            .collect()
     }
 
     /// Notes that the row `key`, drawn this frame, is a folder above the current one, `depth`
@@ -388,6 +477,54 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.step_region(false, window, cx);
+    }
+
+    /// `Ctrl+``: focuses the current active tab in the sidebar, restoring a `0 px`-hidden sidebar
+    /// and expanding a collapsed Tabs section so the tab row is immediately reachable.
+    pub(super) fn focus_sidebar_tab(
+        &mut self,
+        _: &FocusSidebarTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if theme::sidebar_gone() {
+            return;
+        }
+        if theme::sidebar_full_width() <= gpui::px(0.) {
+            let restore = if self.dividers.sidebar_from > 0. {
+                self.dividers.sidebar_from
+            } else {
+                -1.
+            };
+            theme::set_sidebar_base(restore);
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.sidebar_width = restore, cx);
+            });
+        }
+        let tabs_drawn = super::sidebar::SectionRuns::of(cx).tabs_drawn;
+        if tabs_drawn {
+            let tabs_collapsed = SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_collapsed(crate::settings::SidebarSection::Tabs);
+            if tabs_collapsed {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(
+                        |st| {
+                            st.collapsed_sections
+                                .retain(|sec| *sec != crate::settings::SidebarSection::Tabs);
+                        },
+                        cx,
+                    );
+                });
+            }
+            if let Some(tab_id) = self.tabs.get(self.active).map(|t| t.id) {
+                self.sidebar.read(cx).tabs_revealed.set(None);
+                self.focus_sidebar_row(super::sidebar::sidebar_tab_key(tab_id), window, cx);
+                return;
+            }
+        }
+        self.focus_region(Region::Sidebar, window, cx);
     }
 
     pub(super) fn focus_next_stop(
@@ -672,7 +809,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.focus_region(Region::Sidebar, window, cx);
-        *self.sidebar.read(cx).keys.cursor.borrow_mut() = Some(key);
+        self.sidebar.read(cx).keys.go_to(key);
     }
 
     /// Moves the cursor to the row `pick` chooses from the rows in order and the cursor's place.
@@ -749,30 +886,77 @@ impl Workspace {
         }
     }
 
+    /// Locates the current cursor in `(rows, visual_rows)` as `(row_ix, col_ix)`.
+    fn cursor_grid(
+        keys: &SidebarKeys,
+    ) -> (Vec<OrderedRow>, Vec<Vec<usize>>, Option<(usize, usize)>) {
+        let rows = keys.ordered_rows();
+        let visual = group_visual_rows(&rows);
+        let at = keys.cursor.borrow().as_ref().and_then(|c| {
+            let ix = rows.iter().position(|r| &r.key == c)?;
+            visual
+                .iter()
+                .enumerate()
+                .find_map(|(r, line)| line.iter().position(|&i| i == ix).map(|c| (r, c)))
+        });
+        (rows, visual, at)
+    }
+
     pub(super) fn sidebar_up(&mut self, _: &SidebarUp, _: &mut Window, cx: &mut Context<Self>) {
         if self.step_shelf(false, false, cx) {
             return;
         }
         // The bottom row's buttons are side by side: up from any of them is what is above the row,
         // the last item of the Shelf's card while it is open.
-        if self.cursor_in_foot(cx) {
-            if !self.to_last_on_shelf(cx) {
-                let start = self.foot_start(cx);
-                self.move_sidebar_cursor(|_, _| start?.checked_sub(1), cx);
-            }
+        if self.cursor_in_foot(cx) && self.to_last_on_shelf(cx) {
             return;
         }
-        self.move_sidebar_cursor(|_, at| Some(at.map_or(0, |ix| ix.saturating_sub(1))), cx);
+        let keys = &self.sidebar.read(cx).keys;
+        let (rows, visual, at) = Self::cursor_grid(keys);
+        if visual.is_empty() {
+            return;
+        }
+        let target = match at {
+            None => visual[0][0],
+            Some((0, _)) => visual[visual.len() - 1][0],
+            Some((r, c)) => {
+                let curr = &visual[r];
+                let prev = &visual[r - 1];
+                if curr.len() > 1 && prev.len() > 1 {
+                    pick_column(&rows, prev, rows[curr[c]].bounds, c)
+                } else {
+                    prev[0]
+                }
+            }
+        };
+        keys.go_to(rows[target].key.clone());
+        cx.notify();
     }
 
     pub(super) fn sidebar_down(&mut self, _: &SidebarDown, _: &mut Window, cx: &mut Context<Self>) {
         if self.step_shelf(true, false, cx) {
             return;
         }
-        self.move_sidebar_cursor(
-            |rows, at| Some(at.map_or(0, |ix| (ix + 1).min(rows.len().saturating_sub(1)))),
-            cx,
-        );
+        let keys = &self.sidebar.read(cx).keys;
+        let (rows, visual, at) = Self::cursor_grid(keys);
+        if visual.is_empty() {
+            return;
+        }
+        let target = match at {
+            None => visual[0][0],
+            Some((r, _)) if r + 1 >= visual.len() => visual[0][0],
+            Some((r, c)) => {
+                let curr = &visual[r];
+                let next = &visual[r + 1];
+                if curr.len() > 1 && next.len() > 1 {
+                    pick_column(&rows, next, rows[curr[c]].bounds, c)
+                } else {
+                    next[0]
+                }
+            }
+        };
+        keys.go_to(rows[target].key.clone());
+        cx.notify();
     }
 
     pub(super) fn sidebar_first(
@@ -865,6 +1049,35 @@ impl Workspace {
             );
             return;
         }
+        let tile_next = {
+            let keys = &self.sidebar.read(cx).keys;
+            let (rows, visual, at) = Self::cursor_grid(keys);
+            at.and_then(|(r, c)| {
+                let curr = &visual[r];
+                let item = &rows[curr[c]];
+                if !item.row.is_tile() && curr.len() <= 1 {
+                    return None;
+                }
+                let next_ix = if c + 1 < curr.len() {
+                    Some(curr[c + 1])
+                } else if item.row.is_tile()
+                    && r + 1 < visual.len()
+                    && rows[visual[r + 1][0]].row.is_tile()
+                {
+                    Some(visual[r + 1][0])
+                } else {
+                    None
+                };
+                Some(next_ix.map(|ix| rows[ix].key.clone()))
+            })
+        };
+        if let Some(next_key) = tile_next {
+            if let Some(key) = next_key {
+                self.sidebar.read(cx).keys.go_to(key);
+                cx.notify();
+            }
+            return;
+        }
         let Some(row) = self.sidebar.read(cx).cursor_row() else {
             return;
         };
@@ -892,6 +1105,32 @@ impl Workspace {
             // Not past the first one: the rows above are up, not left.
             let start = self.foot_start(cx);
             self.move_sidebar_cursor(|_, at| Some(at?.saturating_sub(1).max(start?)), cx);
+            return;
+        }
+        let tile_prev = {
+            let keys = &self.sidebar.read(cx).keys;
+            let (rows, visual, at) = Self::cursor_grid(keys);
+            at.and_then(|(r, c)| {
+                let curr = &visual[r];
+                let item = &rows[curr[c]];
+                if !item.row.is_tile() && curr.len() <= 1 {
+                    return None;
+                }
+                if c > 0 {
+                    Some(rows[curr[c - 1]].key.clone())
+                } else if item.row.is_tile()
+                    && r > 0
+                    && rows[visual[r - 1][0]].row.is_tile()
+                {
+                    visual[r - 1].last().map(|&ix| rows[ix].key.clone())
+                } else {
+                    None
+                }
+            })
+        };
+        if let Some(prev_key) = tile_prev {
+            self.sidebar.read(cx).keys.go_to(prev_key);
+            cx.notify();
             return;
         }
         let Some(row) = self.sidebar.read(cx).cursor_row() else {

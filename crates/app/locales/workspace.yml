@@ -3329,6 +3329,24 @@ cmd.focus_prev_region:
   uk: Перейти до попередньої частини вікна
   sk: Prejsť na predchádzajúcu časť okna
   cs: Přejít na předchozí část okna
+cmd.focus_sidebar_tab:
+  en: Focus current tab in sidebar
+  zh-TW: 聚焦側邊欄中的目前分頁
+  zh-CN: 聚焦侧边栏中的当前标签页
+  de: Aktuellen Tab in der Seitenleiste fokussieren
+  es: Enfocar la pestaña actual en la barra lateral
+  pt-BR: Focar a guia atual na barra lateral
+  ja: サイドバーの現在のタブにフォーカス
+  ru: "Фокус на текущей вкладке на боковой панели"
+  fr: "Activer l'onglet actuel dans la barre latérale"
+  ko: "사이드바의 현재 탭에 포커스"
+  th: "โฟกัสแท็บปัจจุบันในแถบด้านข้าง"
+  vi: Tập trung vào thẻ hiện tại trong thanh bên
+  it: Attiva la scheda corrente nella barra laterale
+  pl: Przenieś fokus na bieżącą kartę na pasku bocznym
+  uk: Сфокусувати поточну вкладку на бічній панелі
+  sk: Zamerať aktuálnu kartu v bočnom paneli
+  cs: Zaměřit aktuální kartu v bočním panelu
 cmd.open_workspaces:
   en: Workspaces
   zh-TW: 工作區

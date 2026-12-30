@@ -66,6 +66,7 @@ pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuAt, MenuFor, SidebarMenu, SidebarMenuTrigger, file_menu};
 pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
+pub(super) use tabs::sidebar_tab_key;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::in_this_pc;
 pub(super) use tree::place_default_name;
@@ -791,7 +792,9 @@ impl Sidebar {
     /// frame) is in view.
     pub(super) fn reveal_row(&self, row: Bounds<Pixels>, part: Part) {
         let scroll = match part {
+            Part::Home | Part::TabsHead => return,
             Part::Above => &self.places_scroll,
+            Part::Tabs => &self.tabs_scroll,
             Part::Below => &self.places_below_scroll,
             Part::Foot => {
                 self.reveal_in_foot(row);
@@ -1392,6 +1395,9 @@ impl Sidebar {
 
     /// The full sidebar in its column.
     fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if let Some((row, part)) = self.keys.start_frame() {
+            self.reveal_row(row, part);
+        }
         div()
             .flex_1()
             .min_h_0()
@@ -1400,12 +1406,6 @@ impl Sidebar {
             .flex_col()
             .children(self.render_brand_row(cx))
             .children(self.render_sidebar_op_center(window, cx))
-            // Above the places while it is the first section (R-10); among them otherwise.
-            .children(
-                Self::home_sticky(cx)
-                    .then(|| self.render_home_button(false, cx))
-                    .flatten(),
-            )
             .child(self.render_places_and_tabs(cx))
     }
 }
