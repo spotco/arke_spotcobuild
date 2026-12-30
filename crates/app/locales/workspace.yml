@@ -3347,24 +3347,24 @@ cmd.focus_sidebar_tab:
   uk: Сфокусувати поточну вкладку на бічній панелі
   sk: Zamerať aktuálnu kartu v bočnom paneli
   cs: Zaměřit aktuální kartu v bočním panelu
-cmd.focus_sidebar_home:
-  en: Focus Home in sidebar
-  zh-TW: 聚焦側邊欄中的首頁
-  zh-CN: 聚焦侧边栏中的主页
-  de: Start in der Seitenleiste fokussieren
-  es: Enfocar Inicio en la barra lateral
-  pt-BR: Focar Início na barra lateral
-  ja: サイドバーのホームにフォーカス
-  ru: "Фокус на «Главная» на боковой панели"
-  fr: "Activer Accueil dans la barre latérale"
-  ko: "사이드바의 홈에 포커스"
-  th: "โฟกัสหน้าแรกในแถบด้านข้าง"
-  vi: Tập trung vào Trang chủ trong thanh bên
-  it: Attiva Home nella barra laterale
-  pl: Przenieś fokus na Start na pasku bocznym
-  uk: Сфокусувати Головну на бічній панелі
-  sk: Zamerať Domov v bočnom paneli
-  cs: Zaměřit Domů v bočním panelu
+cmd.focus_sidebar_favorites:
+  en: Focus Favorites in sidebar
+  zh-TW: 聚焦側邊欄中的我的最愛
+  zh-CN: 聚焦侧边栏中的收藏夹
+  de: Favoriten in der Seitenleiste fokussieren
+  es: Enfocar Favoritos en la barra lateral
+  pt-BR: Focar Favoritos na barra lateral
+  ja: サイドバーのお気に入りにフォーカス
+  ru: "Фокус на «Избранное» на боковой панели"
+  fr: "Activer Favoris dans la barre latérale"
+  ko: "사이드바의 즐겨찾기에 포커스"
+  th: "โฟกัสรายการโปรดในแถบด้านข้าง"
+  vi: Tập trung vào Mục yêu thích trong thanh bên
+  it: Attiva Preferiti nella barra laterale
+  pl: Przenieś fokus na Ulubione na pasku bocznym
+  uk: Сфокусувати Обране на бічній панелі
+  sk: Zamerať Obľúbené v bočnom paneli
+  cs: Zaměřit Oblíbené v bočním panelu
 cmd.open_workspaces:
   en: Workspaces
   zh-TW: 工作區

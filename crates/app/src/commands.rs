@@ -317,16 +317,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::sidebar_keys::FocusPrevRegion
     ),
     command!(
-        "focus_sidebar_tab",
+        "focus_sidebar_favorites",
         WORKSPACE,
         ["ctrl-`"],
-        crate::workspace::sidebar_keys::FocusSidebarTab
+        crate::workspace::sidebar_keys::FocusSidebarFavorites
     ),
     command!(
-        "focus_sidebar_home",
+        "focus_sidebar_tab",
         WORKSPACE,
         ["ctrl-~", "ctrl-shift-`"],
-        crate::workspace::sidebar_keys::FocusSidebarHome
+        crate::workspace::sidebar_keys::FocusSidebarTab
     ),
     command!(
         "open_workspaces",
@@ -727,8 +727,8 @@ const MOVES_FOCUS: &[&str] = &[
     "edit_layout",
     "focus_next_region",
     "focus_prev_region",
+    "focus_sidebar_favorites",
     "focus_sidebar_tab",
-    "focus_sidebar_home",
     "focus_path_bar",
     "focus_filter",
     "focus_pane_filter",

@@ -218,11 +218,11 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
-        KeyBinding::new("ctrl-`", sidebar_keys::FocusSidebarTab, ctx),
+        KeyBinding::new("ctrl-`", sidebar_keys::FocusSidebarFavorites, ctx),
         // Windows US layout consumes Shift into `~` for Ctrl+Shift+` (like Ctrl+Shift+= -> ctrl-+);
         // keep `ctrl-shift-`` alongside so layouts that preserve Shift match too.
-        KeyBinding::new("ctrl-~", sidebar_keys::FocusSidebarHome, ctx),
-        KeyBinding::new("ctrl-shift-`", sidebar_keys::FocusSidebarHome, ctx),
+        KeyBinding::new("ctrl-~", sidebar_keys::FocusSidebarTab, ctx),
+        KeyBinding::new("ctrl-shift-`", sidebar_keys::FocusSidebarTab, ctx),
     ]);
     sidebar_keys::bind_keys(cx);
     // Shift+Alt with the arrows moves a favorite or a pinned command, as a drag does (#836).

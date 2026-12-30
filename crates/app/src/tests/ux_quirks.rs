@@ -523,15 +523,18 @@ fn medium_9_10_11_page_shortcuts_go_back_and_refocus(cx: &mut TestAppContext) {
     );
 }
 
-/// Medium #12: When Home is hidden and the sidebar was unfocused, `Ctrl+Shift+\`` defers jumping
-/// to the first visible sidebar row once rows populate instead of landing on the current folder.
+/// Medium #12: When Favorites and Home are hidden and the sidebar was unfocused, `Ctrl+\`` defers
+/// jumping to the first visible sidebar row once rows populate instead of landing on the current folder.
 #[gpui::test]
-fn medium_12_ctrl_shift_backtick_focuses_top_row_when_home_hidden(cx: &mut TestAppContext) {
+fn medium_12_ctrl_backtick_focuses_top_row_when_favorites_and_home_hidden(cx: &mut TestAppContext) {
     let (ws, _view, _fs, _shell, cx) = open_ws(cx);
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
-                |st| st.set_hidden(crate::settings::SidebarSection::Home, true),
+                |st| {
+                    st.set_hidden(crate::settings::SidebarSection::Favorites, true);
+                    st.set_hidden(crate::settings::SidebarSection::Home, true);
+                },
                 cx,
             );
         });
@@ -539,13 +542,13 @@ fn medium_12_ctrl_shift_backtick_focuses_top_row_when_home_hidden(cx: &mut TestA
     settle(cx);
     assert!(!ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()));
 
-    cx.simulate_keystrokes("ctrl-~");
+    cx.simulate_keystrokes("ctrl-`");
     settle(cx);
     assert!(ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()));
     let cursor = ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).cursor());
     assert!(
         cursor.is_some(),
-        "Ctrl+Shift+` with Home hidden must focus the first visible sidebar row"
+        "Ctrl+` with Favorites & Home hidden must focus the first visible sidebar row"
     );
     assert_ne!(cursor.as_deref(), Some("open-home"));
 }

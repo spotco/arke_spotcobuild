@@ -45,10 +45,10 @@ actions!(
         FocusNextRegion,
         /// Shift+F6: the previous part.
         FocusPrevRegion,
-        /// Ctrl+`: focuses the current active tab in the sidebar.
+        /// Ctrl+Shift+`: focuses the current active tab in the sidebar.
         FocusSidebarTab,
-        /// Ctrl+Shift+`: focuses Home at the top of the sidebar.
-        FocusSidebarHome,
+        /// Ctrl+`: focuses Favorites in the sidebar.
+        FocusSidebarFavorites,
         /// Tab: the keyboard goes to the next stop (see [`Stop`]).
         FocusNextStop,
         /// Shift+Tab: the previous stop.
@@ -510,8 +510,8 @@ impl Workspace {
         }
     }
 
-    /// `Ctrl+``: focuses the current active tab in the sidebar, restoring a `0 px`-hidden sidebar
-    /// and expanding a collapsed Tabs section so the tab row is immediately reachable.
+    /// `Ctrl+Shift+``: focuses the current active tab in the sidebar, restoring a `0 px`-hidden
+    /// sidebar and expanding a collapsed Tabs section so the tab row is immediately reachable.
     pub(super) fn focus_sidebar_tab(
         &mut self,
         _: &FocusSidebarTab,
@@ -548,10 +548,12 @@ impl Workspace {
         self.focus_region(Region::Sidebar, window, cx);
     }
 
-    /// `Ctrl+Shift+``: focuses Home at the top of the sidebar, restoring a `0 px`-hidden sidebar.
-    pub(super) fn focus_sidebar_home(
+    /// `Ctrl+``: focuses Favorites in the sidebar (expanding a collapsed Favorites section and
+    /// restoring a `0 px`-hidden sidebar if needed). Falls back to Home or the first visible row
+    /// when Favorites is hidden or empty.
+    pub(super) fn focus_sidebar_favorites(
         &mut self,
-        _: &FocusSidebarHome,
+        _: &FocusSidebarFavorites,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -559,6 +561,43 @@ impl Workspace {
             return;
         }
         self.restore_hidden_sidebar(cx);
+        if !super::sidebar::section_hidden(crate::settings::SidebarSection::Favorites, cx) {
+            let favs_collapsed = SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_collapsed(crate::settings::SidebarSection::Favorites);
+            if favs_collapsed {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(
+                        |st| {
+                            st.collapsed_sections
+                                .retain(|sec| *sec != crate::settings::SidebarSection::Favorites);
+                        },
+                        cx,
+                    );
+                });
+            }
+            let first_tile = self
+                .sidebar
+                .read(cx)
+                .favorites(cx)
+                .into_iter()
+                .next()
+                .map(|(path, ..)| SharedString::from(format!("tile-{}", path.display())));
+            let first_fav = first_tile.or_else(|| {
+                SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .pinned
+                    .first()
+                    .map(|path| SharedString::from(format!("ftree-0-{}", path.display())))
+            });
+            if let Some(target) = first_fav {
+                self.sidebar.read(cx).keys.cursor_to_first.set(false);
+                self.focus_sidebar_row(target, window, cx);
+                return;
+            }
+        }
         if !super::sidebar::section_hidden(crate::settings::SidebarSection::Home, cx) {
             self.sidebar.read(cx).keys.cursor_to_first.set(false);
             self.focus_sidebar_row(SharedString::from("open-home"), window, cx);

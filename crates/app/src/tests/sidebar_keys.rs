@@ -1084,8 +1084,9 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     });
     refresh(cx);
 
-    // Press Ctrl+` from the file list -> sidebar takes focus directly on the active tab row.
-    key(cx, "ctrl-`");
+    // Press Ctrl+Shift+` (`ctrl-~` / `ctrl-shift-``) from the file list -> sidebar takes focus
+    // directly on the active tab row.
+    key(cx, "ctrl-~");
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
 
@@ -1093,7 +1094,7 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     key(cx, "escape");
     assert_eq!(region(&ws, cx), "list");
 
-    // Hide the sidebar (`Ctrl+B`, `0 px`) and collapse the Tabs section, then press Ctrl+`.
+    // Hide the sidebar (`Ctrl+B`, `0 px`) and collapse the Tabs section, then press Ctrl+Shift+`.
     key(cx, "ctrl-b");
     assert_eq!(crate::theme::sidebar_full_width(), gpui::px(0.));
     cx.update(|_, cx| {
@@ -1104,20 +1105,20 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     refresh(cx);
     assert!(settings(cx).is_collapsed(SidebarSection::Tabs));
 
-    key(cx, "ctrl-`");
+    key(cx, "ctrl-shift-`");
     assert!(
         crate::theme::sidebar_full_width() > gpui::px(0.),
-        "Ctrl+` restores a 0 px hidden sidebar"
+        "Ctrl+Shift+` restores a 0 px hidden sidebar"
     );
     assert!(
         !settings(cx).is_collapsed(SidebarSection::Tabs),
-        "Ctrl+` expands a collapsed Tabs section"
+        "Ctrl+Shift+` expands a collapsed Tabs section"
     );
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
 
     // Collapse Tabs again while the sidebar is ALREADY focused (keys.rows is non-empty),
-    // move cursor to Home, then press Ctrl+` -> expands Tabs and moves cursor onto active tab.
+    // move cursor to Home, then press Ctrl+Shift+` -> expands Tabs and moves cursor onto active tab.
     key(cx, "home");
     assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
     cx.update(|_, cx| {
@@ -1127,28 +1128,43 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     });
     refresh(cx);
     assert!(settings(cx).is_collapsed(SidebarSection::Tabs));
-    key(cx, "ctrl-`");
+    key(cx, "ctrl-~");
     assert!(!settings(cx).is_collapsed(SidebarSection::Tabs));
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
 
-    // Ctrl+Shift+` (both `ctrl-~` as Windows sends it and `ctrl-shift-``) jumps directly to Home
-    // at the top of the sidebar, restoring a 0 px hidden sidebar if needed.
+    // Ctrl+` jumps directly to Favorites, restoring a 0 px hidden sidebar and expanding a
+    // collapsed Favorites section if needed.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(favs.clone()), cx);
+        });
+    });
+    refresh(cx);
+    let first_fav_key = format!("tile-{}", favs[0].display());
     key(cx, "escape");
     assert_eq!(region(&ws, cx), "list");
     key(cx, "ctrl-b");
     assert_eq!(crate::theme::sidebar_full_width(), gpui::px(0.));
-    key(cx, "ctrl-~");
-    assert!(crate::theme::sidebar_full_width() > gpui::px(0.));
-    assert_eq!(region(&ws, cx), "sidebar");
-    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
-
-    // Move cursor away to active tab, then test `ctrl-shift-`` jumps back to Home.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.toggle_collapsed(SidebarSection::Favorites), cx);
+        });
+    });
+    refresh(cx);
+    assert!(settings(cx).is_collapsed(SidebarSection::Favorites));
     key(cx, "ctrl-`");
-    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
-    key(cx, "ctrl-shift-`");
+    assert!(crate::theme::sidebar_full_width() > gpui::px(0.));
+    assert!(!settings(cx).is_collapsed(SidebarSection::Favorites));
     assert_eq!(region(&ws, cx), "sidebar");
-    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(first_fav_key.as_str()));
+
+    // Move cursor away to active tab via Ctrl+Shift+`, then Ctrl+` jumps back to Favorites.
+    key(cx, "ctrl-shift-`");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+    key(cx, "ctrl-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(first_fav_key.as_str()));
 }
 
 /// Full 4-way sidebar arrow navigation:
@@ -1193,14 +1209,27 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
     let tab2_key = format!("sidebar-tab-{tab2_id}");
     let net_key = format!("tree-0-{}", net_root.display());
 
-    // 1) Ctrl+` focuses active tab (tab2). Arrow Up walks tab2 -> tab1 -> Tabs heading -> Network Drive (bottom of upper panel).
-    key(cx, "ctrl-`");
+    // 1) Ctrl+Shift+` focuses active tab (tab2). Arrow Up walks tab2 -> Pane 2 header -> tab1
+    //    -> Pane 1 header -> Tabs heading -> Network Drive (bottom of upper panel).
+    key(cx, "ctrl-~");
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
 
     key(cx, "up");
+    if cursor(&ws, cx)
+        .as_deref()
+        .is_some_and(|k| k.starts_with("sidebar-pane-group-"))
+    {
+        key(cx, "up");
+    }
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
     key(cx, "up");
+    if cursor(&ws, cx)
+        .as_deref()
+        .is_some_and(|k| k.starts_with("sidebar-pane-group-"))
+    {
+        key(cx, "up");
+    }
     assert_eq!(cursor(&ws, cx).as_deref(), Some("section-tabs-header"));
     key(cx, "up");
     assert_eq!(
@@ -1210,7 +1239,7 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
     );
 
     // 2) Arrow Down from last tab walks into the foot icon row, then wraps cyclically back to top (Home).
-    key(cx, "ctrl-`");
+    key(cx, "ctrl-~");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
     key(cx, "down");
     let foot_at = cursor(&ws, cx).expect("cursor in foot row");
@@ -1303,10 +1332,16 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
     assert_eq!(region(&ws, cx), "list");
     assert_eq!(ws.update(cx, |ws, _| ws.dock().active_tab()), Some(tab2_id));
 
-    // 5) Ctrl+`, Up to tab1, Enter activates & focuses Pane 1 / tab1.
-    key(cx, "ctrl-`");
+    // 5) Ctrl+Shift+`, Up to tab1, Enter activates & focuses Pane 1 / tab1.
+    key(cx, "ctrl-~");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
     key(cx, "up");
+    if cursor(&ws, cx)
+        .as_deref()
+        .is_some_and(|k| k.starts_with("sidebar-pane-group-"))
+    {
+        key(cx, "up");
+    }
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
     key(cx, "enter");
     refresh(cx);
@@ -1318,7 +1353,7 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
     assert_eq!(region(&ws, cx), "list");
 
     // 6) Escape from sidebar refocuses the current pane without changing active tab.
-    key(cx, "ctrl-`");
+    key(cx, "ctrl-~");
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
     key(cx, "escape");
@@ -1340,9 +1375,15 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
         });
     });
     refresh(cx);
-    key(cx, "ctrl-`");
+    key(cx, "ctrl-~");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab1_key.as_str()));
     key(cx, "down");
+    if cursor(&ws, cx)
+        .as_deref()
+        .is_some_and(|k| k.starts_with("sidebar-pane-group-"))
+    {
+        key(cx, "down");
+    }
     assert_eq!(cursor(&ws, cx).as_deref(), Some(tab2_key.as_str()));
     key(cx, "down");
     assert_eq!(
@@ -1391,8 +1432,8 @@ fn arrow_navigating_tabs_after_ctrl_backtick_centers_tab_scroll(cx: &mut TestApp
         "tabs list must overflow and scroll vertically: max_y={max_y:?}"
     );
 
-    // Focus the last (active) tab with Ctrl+`, then arrow Up to middle tab index 5.
-    key(cx, "ctrl-`");
+    // Focus the last (active) tab with Ctrl+Shift+`, then arrow Up to middle tab index 5.
+    key(cx, "ctrl-~");
     assert_eq!(region(&ws, cx), "sidebar");
     for _ in 0..6 {
         key(cx, "up");
