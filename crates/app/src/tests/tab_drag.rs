@@ -71,7 +71,7 @@ fn start_drag_at(cx: &mut VisualTestContext, at: Point<gpui::Pixels>) {
     cx.update(|_, cx| assert!(cx.has_active_drag(), "the drag should have started"));
 }
 
-fn tab_bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<gpui::Pixels> {
+fn tab_bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
     if let Some(b) = cx.debug_bounds(selector) {
         return b;
     }

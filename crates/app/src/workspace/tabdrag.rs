@@ -645,7 +645,9 @@ impl Sidebar {
                     let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
                     this.tab_drag.tabs_origin = None;
                     if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
-                        if this.dock.leaf_of_tab(dragged_id) != Some(leaf_id) {
+                        if this.dock.leaf_of_tab(dragged_id) == Some(leaf_id) {
+                            cx.notify();
+                        } else {
                             this.move_tab_to_dock_leaf(
                                 dragged_id,
                                 leaf_id,
@@ -653,8 +655,6 @@ impl Sidebar {
                                 window,
                                 cx,
                             );
-                        } else {
-                            cx.notify();
                         }
                     }
                 }),
