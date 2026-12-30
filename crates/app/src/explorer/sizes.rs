@@ -1528,14 +1528,15 @@ impl Explorer {
     }
 
     /// Starts or stops the lightweight Braille spinner timer so it runs only while folder sizes
-    /// are actively computing (zero idle CPU cost).
+    /// are actively computing (zero idle CPU cost). Runs even when Windows decorative animations
+    /// are off because the spinner is functional loading feedback.
     pub(super) fn ensure_size_spinner(&mut self, cx: &mut Context<Self>) {
         let active = self.folder_sizes.computing() || self.asked_sizes.computing();
         if !active {
             self.folder_sizes.spinner_task = None;
             return;
         }
-        if !crate::motion::enabled() || self.folder_sizes.spinner_task.is_some() {
+        if self.folder_sizes.spinner_task.is_some() {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
@@ -1543,8 +1544,8 @@ impl Explorer {
                 cx.background_executor().timer(SPINNER_TICK).await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        let still_active = crate::motion::enabled()
-                            && (this.folder_sizes.computing() || this.asked_sizes.computing());
+                        let still_active =
+                            this.folder_sizes.computing() || this.asked_sizes.computing();
                         if !still_active {
                             this.folder_sizes.spinner_task = None;
                             return false;
@@ -1565,7 +1566,7 @@ impl Explorer {
     }
 
     /// Current Braille spinner glyph for folders still calculating their size.
-    pub(in crate::explorer) fn folder_size_spinner(&self) -> char {
+    pub(crate) fn folder_size_spinner(&self) -> char {
         super::view::cells::SPINNER_FRAMES
             [usize::from(self.folder_sizes.spinner_step) % super::view::cells::SPINNER_FRAMES.len()]
     }

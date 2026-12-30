@@ -300,6 +300,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::sidebar_keys::FocusSidebarTab
     ),
     command!(
+        "focus_sidebar_home",
+        WORKSPACE,
+        ["ctrl-~", "ctrl-shift-`"],
+        crate::workspace::sidebar_keys::FocusSidebarHome
+    ),
+    command!(
         "open_workspaces",
         WORKSPACE,
         [],
@@ -699,6 +705,7 @@ const MOVES_FOCUS: &[&str] = &[
     "focus_next_region",
     "focus_prev_region",
     "focus_sidebar_tab",
+    "focus_sidebar_home",
     "focus_path_bar",
     "focus_filter",
     "focus_pane_filter",

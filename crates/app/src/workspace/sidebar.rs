@@ -576,15 +576,6 @@ pub(crate) struct Sidebar {
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
     pub(super) tabs_revealed: std::cell::Cell<Option<(u64, usize, gpui::Pixels)>>,
-    /// The vertical tabs were drawn as a stack last time (`render_tab_stack`, #318).
-    pub(super) tabs_stacked: std::cell::Cell<bool>,
-    /// The tab the stack shows while the wheel turns its cards; `None` is the active tab.
-    pub(super) tab_peek: std::cell::Cell<Option<usize>>,
-    /// Each turn of the stack's cards (counted, so its animation plays once) and whether the
-    /// new card comes from below (a later tab).
-    pub(super) tab_turn: std::cell::Cell<(u64, bool)>,
-    /// What the wheel has moved over the stack short of a whole card (smooth scrolling).
-    pub(super) tab_wheel: std::cell::Cell<gpui::Pixels>,
     /// The mapped drive or network place being renamed in place.
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite, or the group of them, being renamed in place (#259, #1272).
@@ -700,10 +691,6 @@ impl Sidebar {
             tiles_below: std::cell::Cell::new(false),
             tabs_bar: crate::scrollbar::ScrollbarDrag::default(),
             tabs_revealed: std::cell::Cell::new(None),
-            tabs_stacked: std::cell::Cell::new(false),
-            tab_peek: std::cell::Cell::new(None),
-            tab_turn: std::cell::Cell::new((0, true)),
-            tab_wheel: std::cell::Cell::new(gpui::px(0.)),
             place_rename: None,
             favorite_rename: None,
             tab_rename: None,
@@ -789,7 +776,8 @@ impl Sidebar {
     }
 
     /// Scrolls the `part` of the sidebar the cursor's row is in, so the row (drawn at `row` last
-    /// frame) is in view.
+    /// frame) is in view. For `Part::Tabs`, centers the focused tab vertically within `tabs_scroll`
+    /// (clamped to scroll bounds) so arrow-key tab navigation keeps context above and below.
     pub(super) fn reveal_row(&self, row: Bounds<Pixels>, part: Part) {
         let scroll = match part {
             Part::Home | Part::TabsHead => return,
@@ -802,8 +790,15 @@ impl Sidebar {
             }
         };
         let view = scroll.bounds();
+        if view.size.height <= Pixels::ZERO {
+            self.keys.reveal.set(true);
+            self.frame_wanted.set(true);
+            return;
+        }
         let offset = scroll.offset();
-        let shift = if row.top() < view.top() {
+        let shift = if part == Part::Tabs {
+            view.center().y - row.center().y
+        } else if row.top() < view.top() {
             view.top() - row.top()
         } else if row.bottom() > view.bottom() {
             view.bottom() - row.bottom()
@@ -938,11 +933,6 @@ impl Sidebar {
     /// Where the active tab's highlight is travelling from, while it travels (#605).
     pub(crate) fn tab_glide(&self) -> Option<Bounds<Pixels>> {
         self.tabs_glide[0].moving_from()
-    }
-
-    /// Where the sidebar tab list's active highlight is travelling from, while it travels (#605).
-    pub(crate) fn sidebar_tab_glide(&self) -> Option<Bounds<Pixels>> {
-        self.sidebar_tabs_glide.moving_from()
     }
 
     /// Scrolls the places `y` down from the top.

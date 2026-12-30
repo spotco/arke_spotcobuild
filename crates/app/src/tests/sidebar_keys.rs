@@ -1130,6 +1130,24 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     assert!(!settings(cx).is_collapsed(SidebarSection::Tabs));
     assert_eq!(region(&ws, cx), "sidebar");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+
+    // Ctrl+Shift+` (both `ctrl-~` as Windows sends it and `ctrl-shift-``) jumps directly to Home
+    // at the top of the sidebar, restoring a 0 px hidden sidebar if needed.
+    key(cx, "escape");
+    assert_eq!(region(&ws, cx), "list");
+    key(cx, "ctrl-b");
+    assert_eq!(crate::theme::sidebar_full_width(), gpui::px(0.));
+    key(cx, "ctrl-~");
+    assert!(crate::theme::sidebar_full_width() > gpui::px(0.));
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
+
+    // Move cursor away to active tab, then test `ctrl-shift-`` jumps back to Home.
+    key(cx, "ctrl-`");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(expected_key.as_str()));
+    key(cx, "ctrl-shift-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some("open-home"));
 }
 
 /// Full 4-way sidebar arrow navigation:
@@ -1340,5 +1358,67 @@ fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppCont
         cursor(&ws, cx).as_deref(),
         Some("section-pin-list-label"),
         "Down from foot wraps to the first visible section when Home is hidden"
+    );
+}
+
+/// Following `Ctrl+``, arrow-navigating a vertically scrolling sidebar tabs list centers the
+/// scroll viewport on the focused tab (clamped at top/bottom), and tabs never collapse into a
+/// stack even when the panel is short.
+#[gpui::test]
+fn arrow_navigating_tabs_after_ctrl_backtick_centers_tab_scroll(cx: &mut TestAppContext) {
+    let (fs, shell, work, _net_root, _favs) = nav_fixture();
+    let work_str = work.to_string_lossy().into_owned();
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, &work_str);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial load", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    // Open 12 tabs total and make the window short enough that the tabs list scrolls vertically.
+    for _ in 0..11 {
+        key(cx, "ctrl-t");
+    }
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(480.)));
+    refresh(cx);
+
+    assert!(
+        cx.debug_bounds("tab-stack").is_none(),
+        "tabs must never collapse into a stack when the panel is short"
+    );
+    let (max_y, _) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert!(
+        max_y > gpui::px(0.),
+        "tabs list must overflow and scroll vertically: max_y={max_y:?}"
+    );
+
+    // Focus the last (active) tab with Ctrl+`, then arrow Up to middle tab index 5.
+    key(cx, "ctrl-`");
+    assert_eq!(region(&ws, cx), "sidebar");
+    for _ in 0..6 {
+        key(cx, "up");
+    }
+    // Let one extra frame settle if needed, then verify tab 5 is centered in sidebar-tabs-frame.
+    refresh(cx);
+    let frame = cx
+        .debug_bounds("sidebar-tabs-frame")
+        .expect("sidebar-tabs-frame drawn");
+    let row = cx
+        .debug_bounds("sidebar-tab-5")
+        .expect("focused middle tab drawn");
+    let delta = (row.center().y - frame.center().y).abs();
+    assert!(
+        delta <= gpui::px(3.),
+        "focused tab should be centered in sidebar-tabs-frame: row={row:?} frame={frame:?} delta={delta:?}"
+    );
+
+    // Arrow Down one tab to tab 6 -> scroll shifts so tab 6 is centered too.
+    key(cx, "down");
+    refresh(cx);
+    let row6 = cx
+        .debug_bounds("sidebar-tab-6")
+        .expect("focused tab 6 drawn");
+    let delta6 = (row6.center().y - frame.center().y).abs();
+    assert!(
+        delta6 <= gpui::px(3.),
+        "arrowing Down to tab 6 keeps it centered: row={row6:?} frame={frame:?} delta={delta6:?}"
     );
 }

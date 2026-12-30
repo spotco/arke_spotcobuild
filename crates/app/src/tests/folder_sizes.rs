@@ -683,6 +683,17 @@ fn live_progress_streams_and_ctrl_shift_r_hard_refreshes_cached_sizes(cx: &mut T
         v.folder_size("big") == FolderSize::Estimating(1024)
     });
     assert!(view.read_with(cx, |v, _| v.folder_sizes_computing()));
+    // Braille spinner must advance while computing even when decorative animations are disabled.
+    assert!(!crate::motion::enabled());
+    let g0 = view.read_with(cx, |v, _| v.folder_size_spinner());
+    cx.executor().advance_clock(Duration::from_millis(95));
+    cx.run_until_parked();
+    let g1 = view.read_with(cx, |v, _| v.folder_size_spinner());
+    cx.executor().advance_clock(Duration::from_millis(95));
+    cx.run_until_parked();
+    let g2 = view.read_with(cx, |v, _| v.folder_size_spinner());
+    assert_ne!(g0, g1, "spinner must advance on tick 1: {g0} vs {g1}");
+    assert_ne!(g1, g2, "spinner must advance on tick 2: {g1} vs {g2}");
 
     // Release `deep`: walk completes to 3072 B.
     fs.release_all();

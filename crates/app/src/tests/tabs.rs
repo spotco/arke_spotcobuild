@@ -2649,26 +2649,23 @@ fn many_tabs_leave_the_places_alone(cx: &mut TestAppContext) {
     assert!(!tab_shown(cx, 19), "the rest scroll");
 }
 
-/// A short window: the tabs give way first, down to a stack of them with the active one on top
-/// (#318), so the places keep as much of their room as they can.
+/// A short window: the tabs give way first, staying a vertically scrollable list instead of
+/// collapsing into a card stack.
 #[gpui::test]
-fn a_short_window_stacks_the_tabs_before_the_places_shrink(cx: &mut TestAppContext) {
+fn a_short_window_scrolls_the_tabs_vertically_instead_of_stacking(cx: &mut TestAppContext) {
     let (ws, cx) = sidebar_with_tabs(cx, 20, 520.);
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("tab-stack").is_some(),
-        "the tabs are stacked"
+        cx.debug_bounds("tab-stack").is_none(),
+        "tabs must never collapse into a stack"
     );
-    let active = ws.update(cx, |ws, _| ws.active);
-    let card: &'static str = Box::leak(format!("tab-{active}").into_boxed_str());
-    assert!(cx.debug_bounds(card).is_some(), "the active tab is on top");
-    let stack = cx.debug_bounds("tab-stack").unwrap().size.height;
-    let three = (crate::theme::h_row_side() + crate::theme::s_2()) * 3.;
     assert!(
-        stack < three,
-        "less room than the three tabs once kept: {stack:?} < {three:?}"
+        cx.debug_bounds("sidebar-tabs-frame").is_some(),
+        "tabs stay a vertically scrollable list"
     );
+    let (max_y, _) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert!(max_y > gpui::px(0.), "tabs list scrolls vertically");
 }
 
 /// Few tabs: nothing scrolls and nothing is cut.

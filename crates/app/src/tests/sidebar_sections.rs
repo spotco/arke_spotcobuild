@@ -531,150 +531,37 @@ fn the_line_under_the_first_tabs_sets_their_height(cx: &mut TestAppContext) {
     );
 }
 
-/// The wheel turned `notches` over the tab stack (up is positive: earlier tabs).
-fn wheel_on_stack(cx: &mut VisualTestContext, notches: f32) {
-    let at = bounds(cx, "tab-stack").center();
-    cx.simulate_event(gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Lines(point(0., notches)),
-        ..gpui::ScrollEvent::default()
-    });
-    cx.run_until_parked();
-    refresh(cx);
-}
-
-/// With too little room for two tabs, the vertical tabs become a stack (#318): one card, the
-/// count by the heading, so the places above keep their room. The wheel over it turns the
-/// cards without switching; a click on the card switches to the tab it shows; leaving it shows
-/// the active tab again; its arrow lists every tab. With room again the list comes back.
+/// Even when the sidebar is short or full of pinned folders, the vertical tabs never collapse
+/// into a card stack: they stay a vertically scrollable list (`sidebar-tabs-frame`).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 6);
-    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active);
-    assert_eq!(active(cx), 6);
-    assert!(!drawn(cx, "tab-stack"), "room for all of them");
-    assert!(!drawn(cx, "tabs-count"));
-
-    // Shorter and shorter, until the tabs have less room than two rows.
-    let mut height = 900.;
-    while !drawn(cx, "tab-stack") {
-        height -= 20.;
-        assert!(
-            height > 200.,
-            "the tabs stack before the window is this short"
-        );
-        cx.simulate_resize(gpui::size(px(1200.), px(height)));
+fn short_sidebar_scrolls_tabs_vertically_without_collapsing_into_stack(cx: &mut TestAppContext) {
+    let root = if cfg!(windows) { r"C:\w" } else { "/w" };
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(root));
+    for _ in 0..8 {
+        cx.simulate_keystrokes("ctrl-t");
         refresh(cx);
     }
-    assert!(drawn(cx, "tabs-count"), "the count is by the heading");
-    assert!(drawn(cx, "sidebar-tab-6"), "the card is the active tab");
-    assert!(!drawn(cx, "sidebar-tab-5"), "and the only one drawn");
-
-    // The wheel up two notches: two tabs back, without switching.
-    wheel_on_stack(cx, 1.);
-    wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "sidebar-tab-4"));
-    assert_eq!(active(cx), 6, "only turned, not switched");
-    // Down past the last: it stops there.
-    for _ in 0..4 {
-        wheel_on_stack(cx, -1.);
-    }
-    assert!(drawn(cx, "sidebar-tab-6"));
-
-    // Leaving puts the active tab back on top.
-    wheel_on_stack(cx, 1.);
-    assert!(drawn(cx, "sidebar-tab-5"));
-    let away = bounds(cx, "sidebar-places-frame").center();
-    cx.simulate_mouse_move(away, None, Modifiers::none());
+    cx.simulate_resize(gpui::size(px(1200.), px(420.)));
     refresh(cx);
-    assert!(drawn(cx, "sidebar-tab-6"), "the active tab again");
-
-    // A click on the card shown switches to it.
-    wheel_on_stack(cx, 1.);
-    wheel_on_stack(cx, 1.);
-    let card = bounds(cx, "sidebar-tab-4");
-    click(cx, point(card.left() + px(30.), card.center().y));
-    assert_eq!(active(cx), 4, "switched to the tab the card showed");
-    assert!(drawn(cx, "sidebar-tab-4"));
-
-    // The arrow lists them all.
-    let more = bounds(cx, "tab-stack-more").center();
-    click(cx, more);
-    assert_eq!(labels(cx).map(|l| l.len()), Some(7), "every tab");
-    cx.simulate_keystrokes("escape");
-    refresh(cx);
-
-    // Room again: the list is back.
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    refresh(cx);
-    assert!(!drawn(cx, "tab-stack"));
+    assert!(
+        !drawn(cx, "tab-stack"),
+        "tabs must never collapse into a stack"
+    );
     assert!(!drawn(cx, "tabs-count"));
-    assert!(tab_shown(cx, 4));
-}
-
-/// The sidebar gets short (a smaller window, places that come in as Arke starts) while the active
-/// tab's highlight is on its way to a tab just switched to: on the stack's card it is there at
-/// once, or the card would have none from then on (#1588).
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn tabs_stacked_while_the_highlight_moves_keep_it(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 1);
-    let mut height = 900.;
-    while !drawn(cx, "tab-stack") {
-        height -= 20.;
-        assert!(height > 200., "the tabs stack before that");
-        cx.simulate_resize(gpui::size(px(1200.), px(height)));
-        refresh(cx);
-    }
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    refresh(cx);
-    assert!(!drawn(cx, "tab-stack"));
-
-    crate::motion::force_for_test(true);
-    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    cx.run_until_parked();
-    cx.simulate_resize(gpui::size(px(1200.), px(height)));
-    refresh(cx);
-    let glide = ws.update(cx, |ws, cx| ws.sidebar().read(cx).sidebar_tab_glide());
-    crate::motion::force_for_test(false);
-    assert!(drawn(cx, "tab-stack"));
-    assert_eq!(glide, None, "the highlight is on the card");
-}
-
-/// The places give the tabs their room back (a section folded, the layout editor closed) with
-/// nothing else to draw after it: the tabs are listed again in the frames Arke asks for itself.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn the_tabs_unstack_by_themselves(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    open_tabs(&ws, cx, 2);
-    change(cx, |st| {
-        st.pinned = (0..30).map(|i| p(&format!("p{i:02}"))).collect();
-    });
-    refresh(cx);
-    assert!(drawn(cx, "tab-stack"), "the favorites take the room");
-
-    // The frames asked for, until the window is at rest.
-    let rest = |cx: &mut VisualTestContext| {
-        let mut frames = 0;
-        while cx.update(gpui::Window::simulate_next_frame) > 0 {
-            frames += 1;
-            assert!(frames < 30, "the window comes to rest");
-        }
-    };
-    // Those the test's own drawing left over first.
-    rest(cx);
-    cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.toggle_collapsed(SidebarSection::Favorites), cx);
-        });
-    });
-    rest(cx);
-    assert!(!drawn(cx, "tab-stack"));
-    assert!(tab_shown(cx, 2));
+    assert!(
+        drawn(cx, "sidebar-tabs-frame"),
+        "tabs remain a vertically scrollable list"
+    );
+    let (max_y, _) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert!(
+        max_y > px(0.),
+        "tabs list scrolls vertically when panel is not tall enough: max_y={max_y:?}"
+    );
 }
 
 fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {

@@ -436,12 +436,7 @@ impl Sidebar {
     /// A section of its own, which Shift+Alt with Up and Down and its menu move among the others
     /// (R-10), and which collapses or hides cleanly via `collapsed_sections` / `hidden_sections`.
     /// `count`: how many tabs there are, shown after the title while they are stacked.
-    fn tabs_heading(
-        &self,
-        collapsed: bool,
-        count: Option<usize>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn tabs_heading(&self, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
         let layout = &self.props.tabs.layout;
         let lists = crate::saved_workspaces::WorkspaceStore::try_global(cx)
             .is_some_and(|store| !store.read(cx).workspaces().list().is_empty());
@@ -527,17 +522,6 @@ impl Sidebar {
                             .child(self.heading_workspace(cx).unwrap_or_else(|| {
                                 section_label("tabs-header", Icon::TabsSide, t!("sidebar.tabs"))
                                     .into_any_element()
-                            }))
-                            .children(count.map(|n| {
-                                div()
-                                    .debug_selector(|| "tabs-count".to_owned())
-                                    .ml(theme::s_4())
-                                    .px(theme::s_6())
-                                    .rounded(theme::R_FULL)
-                                    .bg(theme::wash_strong())
-                                    .text_size(theme::fs_12())
-                                    .text_color(theme::text_subtle())
-                                    .child(n.to_string())
                             }))
                             .child(
                                 div()
@@ -799,15 +783,8 @@ impl Sidebar {
                 .child(div().debug_selector(|| "sidebar-space".to_owned()).flex_1())
                 .children(foot);
         }
-        // Too little room for two rows: one card for them all (#318), with their count by the
-        // heading.
-        let stacked = !tabs_collapsed && self.tabs_stacked(runs.below_drawn);
         self.keys.enter(Part::TabsHead);
-        let tabs_heading = self.tabs_heading(
-            tabs_collapsed,
-            stacked.then_some(self.props.tabs.rows.len()),
-            cx,
-        );
+        let tabs_heading = self.tabs_heading(tabs_collapsed, cx);
         self.keys.enter(Part::Tabs);
         let sidebar = sidebar
             .when(runs.above_drawn && tabs_expanded, |d| {
@@ -816,8 +793,6 @@ impl Sidebar {
             .child(tabs_heading);
         let sidebar = if tabs_collapsed {
             sidebar
-        } else if stacked {
-            sidebar.child(self.render_tab_stack(cx))
         } else {
             let active_id = self
                 .props
@@ -905,19 +880,14 @@ impl Sidebar {
                     // line is as close to the last tab as it is to the places when the tabs are last
                     // (#2267).
                     .when(lead, |d| d.mb(-(theme::s_12() + theme::s_2())))
-                    // Stacked, a tab dropped on the stack goes to the end already: this space gives
-                    // its least height to the places (it only grows once they have all of theirs).
-                    // The same while the tabs scroll (#1631): a tab let go over the last one lands
-                    // last, and the gaps between rows take drops too.
+                    // While the tabs scroll (#1631), the empty strip shrinks to zero so it doesn't
+                    // cut the last row; a tab dropped over the last one lands last, and the gaps
+                    // between rows take drops too.
                     .when(!runs.below_drawn, |d| {
                         let room = self.props.tabs.layout.borrow().list_room();
-                        let least = if stacked {
-                            px(0.)
-                        } else {
-                            Self::end_strip_least(self.sidebar_tab_row_count(), room)
-                        };
+                        let least = Self::end_strip_least(self.sidebar_tab_row_count(), room);
                         // After the recorder above, whose room it reads.
-                        d.flex_1().min_h(least).child(self.room_check(stacked))
+                        d.flex_1().min_h(least).child(self.room_check())
                     })
                     .on_drop(self.on_window(Workspace::drop_tab_at_end)),
             )

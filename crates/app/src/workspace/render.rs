@@ -185,6 +185,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_sidebar_tab))
+            .on_action(cx.listener(Self::focus_sidebar_home))
             .on_action(cx.listener(Self::focus_next_stop))
             .on_action(cx.listener(Self::focus_prev_stop))
             .on_action(cx.listener(Self::open_palette))

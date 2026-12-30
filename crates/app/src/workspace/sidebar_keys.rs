@@ -47,6 +47,8 @@ actions!(
         FocusPrevRegion,
         /// Ctrl+`: focuses the current active tab in the sidebar.
         FocusSidebarTab,
+        /// Ctrl+Shift+`: focuses Home at the top of the sidebar.
+        FocusSidebarHome,
         /// Tab: the keyboard goes to the next stop (see [`Stop`]).
         FocusNextStop,
         /// Shift+Tab: the previous stop.
@@ -223,7 +225,7 @@ pub(super) struct SidebarKeys {
     /// drawn ancestor, with how deep that folder is: the deepest one wins.
     nearest: RefCell<Option<(usize, SharedString)>>,
     /// Scroll the cursor's row into view once it has been drawn.
-    reveal: Cell<bool>,
+    pub(super) reveal: Cell<bool>,
     /// Where the favorite under the cursor was just moved with the keyboard, as screen readers
     /// are told it ("2 of 6", #836), until the cursor moves.
     said: RefCell<Option<String>>,
@@ -479,17 +481,8 @@ impl Workspace {
         self.step_region(false, window, cx);
     }
 
-    /// `Ctrl+``: focuses the current active tab in the sidebar, restoring a `0 px`-hidden sidebar
-    /// and expanding a collapsed Tabs section so the tab row is immediately reachable.
-    pub(super) fn focus_sidebar_tab(
-        &mut self,
-        _: &FocusSidebarTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if theme::sidebar_gone() {
-            return;
-        }
+    /// Restores the sidebar from `0 px` hidden width back to its saved width.
+    fn restore_hidden_sidebar(&mut self, cx: &mut Context<Self>) {
         if theme::sidebar_full_width() <= gpui::px(0.) {
             let restore = if self.dividers.sidebar_from > 0. {
                 self.dividers.sidebar_from
@@ -501,6 +494,20 @@ impl Workspace {
                 s.update(|st| st.sidebar_width = restore, cx);
             });
         }
+    }
+
+    /// `Ctrl+``: focuses the current active tab in the sidebar, restoring a `0 px`-hidden sidebar
+    /// and expanding a collapsed Tabs section so the tab row is immediately reachable.
+    pub(super) fn focus_sidebar_tab(
+        &mut self,
+        _: &FocusSidebarTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if theme::sidebar_gone() {
+            return;
+        }
+        self.restore_hidden_sidebar(cx);
         let tabs_drawn = super::sidebar::SectionRuns::of(cx).tabs_drawn;
         if tabs_drawn {
             let tabs_collapsed = SettingsStore::global(cx)
@@ -525,6 +532,27 @@ impl Workspace {
             }
         }
         self.focus_region(Region::Sidebar, window, cx);
+    }
+
+    /// `Ctrl+Shift+``: focuses Home at the top of the sidebar, restoring a `0 px`-hidden sidebar.
+    pub(super) fn focus_sidebar_home(
+        &mut self,
+        _: &FocusSidebarHome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if theme::sidebar_gone() {
+            return;
+        }
+        self.restore_hidden_sidebar(cx);
+        if !super::sidebar::section_hidden(crate::settings::SidebarSection::Home, cx) {
+            self.focus_sidebar_row(SharedString::from("open-home"), window, cx);
+            return;
+        }
+        self.focus_region(Region::Sidebar, window, cx);
+        if let Some((first, _)) = self.sidebar.read(cx).keys.ordered().into_iter().next() {
+            self.sidebar.read(cx).keys.go_to(first);
+        }
     }
 
     pub(super) fn focus_next_stop(
