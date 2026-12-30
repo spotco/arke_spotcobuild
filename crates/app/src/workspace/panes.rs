@@ -376,34 +376,32 @@ impl Workspace {
     /// (#1031).
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = Self::compact_chrome(cx);
-        let home_row = self.home_title_row(window, cx);
-        let title_row = home_row.or_else(|| {
-            if Self::tabs_in_title(cx) && self.dock.is_single_leaf() {
-                return None;
+        let title_row = if Self::tabs_in_title(cx) && self.dock.is_single_leaf() {
+            None
+        } else if compact {
+            // When the sidebar is completely hidden in compact chrome, keep a slim lead bar
+            // with the Arke icon, settings, workspaces, operation history, and drag handle.
+            if theme::sidebar_gone() {
+                let ops = self
+                    .active_view()
+                    .clone()
+                    .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
+                Some(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(theme::h_bar())
+                        .pr(theme::s_8())
+                        .child(self.window_lead(cx))
+                        .child(super::drag_area("dock-lead-drag", cx).flex_1().h_full())
+                        .children(ops)
+                        .into_any_element(),
+                )
+            } else {
+                None
             }
-            if compact {
-                // When the sidebar is completely hidden in compact chrome, keep a slim lead bar
-                // with the Arke icon, settings, workspaces, operation history, and drag handle.
-                if theme::sidebar_gone() {
-                    let ops = self
-                        .active_view()
-                        .clone()
-                        .update(cx, |e, cx| e.render_title_ops(true, true, window, cx));
-                    return Some(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(theme::h_bar())
-                            .pr(theme::s_8())
-                            .child(self.window_lead(cx))
-                            .child(super::drag_area("dock-lead-drag", cx).flex_1().h_full())
-                            .children(ops)
-                            .into_any_element(),
-                    );
-                }
-                return None;
-            }
+        } else {
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
             let include_ops = theme::sidebar_gone();
@@ -412,19 +410,20 @@ impl Workspace {
             });
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
-            if !theme::sidebar_gone() {
-                return Some(row);
+            if theme::sidebar_gone() {
+                Some(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .child(self.window_lead(cx))
+                        .child(div().flex_1().min_w_0().child(row))
+                        .into_any_element(),
+                )
+            } else {
+                Some(row)
             }
-            Some(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .child(self.window_lead(cx))
-                    .child(div().flex_1().min_w_0().child(row))
-                    .into_any_element(),
-            )
-        });
+        };
         div()
             .flex()
             .flex_col()

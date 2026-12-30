@@ -45,11 +45,9 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::Role;
 use crate::explorer::enter::{as_folder, opens_here};
-use crate::explorer::scope::Scope;
 use crate::explorer::{DropPlace, TakesDrops as _, path_icon, shown_file_name, spawn_thread};
 use crate::key_reorder::KeyMove;
 use crate::layout::places::arranged;
-use crate::page_filter::{FilterPage, FilterTarget, SearchBox, SearchBoxEvent};
 use crate::press_guard::is_double_click;
 use crate::settings::{HomePart, SettingsStore};
 use crate::shell::{Place, PlaceKind, Shell};
@@ -432,8 +430,6 @@ pub(crate) enum HomeEvent {
     /// A favorite card dragged over another: the favorite goes to slot `to` of the favorites, as
     /// a tile dragged in the sidebar (Home shows the same favorites).
     MoveFavorite { path: PathBuf, to: usize },
-    /// Something was typed in Home's search box: the tab searches `scope` for it (#559).
-    Search { scope: Scope, text: String },
     /// The page with every part hidden asks for the setting that shows them (#1551).
     OpenSettings,
 }
@@ -569,9 +565,6 @@ pub(crate) struct HomePage {
     reveal: Rc<Cell<bool>>,
     /// Shift+Tab brought the keyboard in: pick the first card of the last section once drawn.
     enter_last: bool,
-    /// The search box in the page's title row (#559).
-    search: Entity<SearchBox>,
-    _search: gpui::Subscription,
     /// Redraws when the settings change: the sections shown (favorites, network, the Recycle
     /// Bin) follow the sidebar's.
     _redraw: Vec<gpui::Subscription>,
@@ -588,28 +581,6 @@ pub(crate) struct HomePage {
 }
 
 impl EventEmitter<HomeEvent> for HomePage {}
-
-/// Home has nothing to filter: its search box searches this PC, the scope of what it lists.
-impl FilterPage for HomePage {
-    fn filter_target(&self) -> Option<FilterTarget> {
-        Some(FilterTarget::Search(Scope::Computer))
-    }
-
-    fn search_scope(&self) -> (Icon, SharedString) {
-        (
-            Scope::Computer.icon(),
-            Scope::Computer.label().into_owned().into(),
-        )
-    }
-
-    fn search_placeholder(&self, _: &App) -> SharedString {
-        t!("filter.computer_placeholder").into_owned().into()
-    }
-
-    fn search_box(&self) -> Option<Entity<SearchBox>> {
-        Some(self.search.clone())
-    }
-}
 
 impl Focusable for HomePage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -710,9 +681,7 @@ impl HomePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let page = cx.weak_entity();
-        let search = cx.new(|cx| SearchBox::new(page, window, cx));
-        let searched = cx.subscribe_in(&search, window, Self::on_search);
+        let _ = window;
         let mut this = Self {
             shell,
             recent: None,
@@ -735,8 +704,6 @@ impl HomePage {
             ring: Ring::Off,
             enter_last: false,
             reveal: Rc::new(Cell::new(false)),
-            search,
-            _search: searched,
             _redraw: crate::redraw::follow(
                 crate::redraw::Stores::SETTINGS | crate::redraw::Stores::DRIVES,
                 cx,
@@ -771,32 +738,6 @@ impl HomePage {
     /// list, and a drag resting on a card opens the folder in it.
     pub(crate) fn set_drop_tab(&mut self, tab: crate::spring::Target) {
         self.drop_tab = Some(tab);
-    }
-
-    /// Typing in Home's box hands the text on to the tab's search (the workspace does that);
-    /// Esc, × or Down bring the keyboard back to the page.
-    fn on_search(
-        &mut self,
-        search: &Entity<SearchBox>,
-        event: &SearchBoxEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            SearchBoxEvent::Changed | SearchBoxEvent::Confirm => {
-                let text = search.read(cx).query(cx);
-                if text.trim().is_empty() {
-                    return;
-                }
-                if let Some(FilterTarget::Search(scope)) = self.filter_target() {
-                    cx.emit(HomeEvent::Search { scope, text });
-                }
-            }
-            SearchBoxEvent::ToList { .. } => {
-                window.focus(&self.focus, cx);
-                cx.notify();
-            }
-        }
     }
 
     /// Reloads the recent files when Windows' list changed since this page read it, or when that
@@ -1390,6 +1331,8 @@ impl HomePage {
         };
         let card_id = format!("home-quick-{}", path.display());
         let selected = self.selected_card.as_deref() == Some(card_id.as_str());
+        let name = self.card_name(path, label.to_owned());
+        let editing = matches!(name, CardName::Editing(_));
         // Known by its folder, not its place: after a reorder the card under the pointer is
         // another one, and its hover and tooltip must not carry over.
         let card = div()
@@ -1417,19 +1360,28 @@ impl HomePage {
                     .into_any_element(),
                 None => crate::assets::place_visual(path, icon, card_icon(), theme::text_muted()),
             })
-            .child(
-                div()
+            .child(match name {
+                CardName::Editing(input) => div()
+                    .flex()
+                    .w_full()
+                    .px(theme::s_6())
+                    .child(crate::place_names::rename_box(input))
+                    .into_any_element(),
+                CardName::Text(text) => div()
                     .max_w_full()
                     .px(theme::s_8())
                     .truncate()
                     .text_size(theme::fs_13())
                     .debug_selector({
-                        let label = label.to_owned();
+                        let label = text.clone();
                         move || format!("home-favorite {label}")
                     })
-                    .child(label.to_owned()),
-            )
-            .tooltip(crate::workspace::tooltip(label.to_owned()));
+                    .child(text)
+                    .into_any_element(),
+            })
+            .when(!editing, |d| {
+                d.tooltip(crate::workspace::tooltip(label.to_owned()))
+            });
         // Files dropped on a card go into its folder, as on any folder (the drop policy).
         let card = match &self.drop_tab {
             Some(tab) => {

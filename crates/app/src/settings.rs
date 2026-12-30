@@ -185,13 +185,16 @@ const BACKDROP_ACRYLIC: &str = "acrylic";
 /// for Acrylic, and a kept one would bring Acrylic back after it was turned off (or be written
 /// twice); the old switches the migrations read are dropped on the next save, as before; the
 /// export marker belongs in backups only.
-const HANDLED_KEYS: [&str; 6] = [
+const HANDLED_KEYS: [&str; 8] = [
     BACKDROP_KEY,
     OLD_TAB_SWITCH,
     OLD_THIS_PC_COLLAPSED,
     // Read by `legacy_tools::migrate` (Windows only).
     "use_teracopy",
     "space_quicklook",
+    // Retired collapsed sidebar rail & hover-peek flags.
+    "sidebar_collapsed",
+    "sidebar_peek",
     EXPORT_MARK,
 ];
 
@@ -1226,14 +1229,10 @@ pub(crate) struct Settings {
     pub(crate) dark_shade: DarkShade,
     /// Whose icons files, folders and drives have.
     pub(crate) file_icons: FileIcons,
-    /// The sidebar is collapsed to a column of icons (Ctrl+B).
-    pub(crate) sidebar_collapsed: bool,
     /// Hide the standalone title bar and persistent Minimize/Maximize/Close controls to give
     /// folder panes more vertical room (#380). On by default; off restores the conventional
     /// title bar and caption buttons.
     pub(crate) compact_chrome: bool,
-    /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
-    pub(crate) sidebar_peek: bool,
     /// This PC's tree opens down to the current folder and scrolls to it (#241); off, the tree
     /// only opens where the user opens it (#299). Off for new installs, as in File Explorer
     /// (#416); a settings file that stores a value keeps it.
@@ -1625,9 +1624,7 @@ impl Default for Settings {
             material: Material::default(),
             dark_shade: DarkShade::default(),
             file_icons: FileIcons::default(),
-            sidebar_collapsed: false,
             compact_chrome: true,
-            sidebar_peek: false,
             sidebar_follow: false,
             collapsed_sections: Vec::new(),
             hidden_sections: Vec::new(),
@@ -2947,15 +2944,11 @@ impl Settings {
         }
     }
 
-    /// Version 5 to 6: collapsed icon-rail mode is retired and `sidebar_width` can now be dragged
+    /// Version 5 to 6: collapsed icon-rail mode is removed and `sidebar_width` can be dragged
     /// smoothly down to `0.0` (hidden), using `-1.0` for the default `248 px` width. Pre-v6 files
-    /// unconditionally serialized `0.0` for the default width, so migrate `0.0` to `-1.0` unless
-    /// the legacy `sidebar_collapsed` flag was set (in which case hide the sidebar at `0.0`).
+    /// unconditionally serialized `0.0` for the default width, so migrate `0.0` to `-1.0`.
     fn migrate_to_6(&mut self, _bytes: &[u8]) {
-        if self.sidebar_collapsed {
-            self.sidebar_width = 0.;
-            self.sidebar_collapsed = false;
-        } else if self.sidebar_width == 0. {
+        if self.sidebar_width == 0. {
             self.sidebar_width = -1.;
         }
     }

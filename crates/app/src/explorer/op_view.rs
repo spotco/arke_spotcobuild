@@ -161,9 +161,8 @@ pub(crate) enum OpButtonStyle {
     /// Compact icon button in the title bar / window lead (fallback when sidebar is hidden, and
     /// standalone `PaneHost` tests).
     TitleBar,
-    /// Full-width row immediately below the Arke top row in the expanded sidebar (`peek`: drawn
-    /// inside the collapsed-sidebar hover peek overlay, using a distinct element ID).
-    SidebarRow { peek: bool },
+    /// Full-width row immediately below the Arke top row in the sidebar.
+    SidebarRow,
 }
 
 impl Explorer {
@@ -243,35 +242,25 @@ impl Explorer {
     /// Top bar button plus its open list, with the line a screen reader is told of the jobs
     /// ([`crate::op_news`]).
     pub(super) fn render_op_center(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        self.render_sidebar_op_center(OpButtonStyle::TitleBar, true, window, cx)
+        self.render_sidebar_op_center(OpButtonStyle::TitleBar, window, cx)
     }
 
-    /// Operation history trigger button and its flyout list, rendered in the sidebar (expanded row
-    /// or collapsed rail icon) or title-bar fallback, always visible even with zero jobs.
-    /// When `draw_flyout` is `false` (the hidden collapsed rail underneath an open `peek`
-    /// overlay), only the button itself is rendered so flyout/scrim/row IDs never duplicate.
+    /// Operation history trigger button and its flyout list, rendered in the sidebar or title-bar
+    /// fallback, always visible even with zero jobs.
     pub(crate) fn render_sidebar_op_center(
         &self,
         style: OpButtonStyle,
-        draw_flyout: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let button = self.op_center_and_list(style, draw_flyout, window, cx);
-        if !draw_flyout {
-            return button;
-        }
+        let button = self.op_center_and_list(style, window, cx);
         let (turn, line) = OpCenter::news(cx).unzip();
-        let news_id = match style {
-            OpButtonStyle::SidebarRow { peek: true } => "peek-op-news",
-            _ => "op-news",
-        };
         div()
-            .id(news_id)
+            .id("op-news")
             // For the line to be in: the button and the list have names of their own.
             .role(gpui::Role::Group)
             .flex_none()
-            .when(matches!(style, OpButtonStyle::SidebarRow { .. }), gpui::Styled::w_full)
+            .when(matches!(style, OpButtonStyle::SidebarRow), gpui::Styled::w_full)
             .a11y_announce_each(turn.unwrap_or(0), || line)
             .child(button)
             .into_any_element()
@@ -280,7 +269,6 @@ impl Explorer {
     fn op_center_and_list(
         &self,
         style: OpButtonStyle,
-        draw_flyout: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -316,15 +304,12 @@ impl Explorer {
             .find_map(crate::op_center::Job::speed_text);
         let ring = busy.then(|| self.header_ring(&running, overall, cx));
         let button = button(style, ring, indicator, open, tip, speed, cx);
-        if !draw_flyout {
-            return button.into_any_element();
-        }
         let viewport = window.viewport_size();
         // A short window: the list ends above the window's edge (and scrolls) rather than being
         // pushed up over its own button.
         let top = match style {
             OpButtonStyle::TitleBar => (theme::h_bar() + theme::h_ctl()) / 2. + theme::s_4(),
-            OpButtonStyle::SidebarRow { .. } => theme::h_bar() + theme::h_row_side() + theme::s_8(),
+            OpButtonStyle::SidebarRow => theme::h_bar() + theme::h_row_side() + theme::s_8(),
         };
         let width = panel_w(viewport.width);
         let max_h = panel_max_h()
@@ -406,7 +391,7 @@ impl Explorer {
                     .top(theme::h_ctl() + theme::s_4())
                     .right_0(),
             ),
-            OpButtonStyle::SidebarRow { .. } => (
+            OpButtonStyle::SidebarRow => (
                 gpui::Anchor::TopLeft,
                 div()
                     .absolute()
@@ -425,7 +410,7 @@ impl Explorer {
             .relative()
             .flex_none()
             .when(
-                matches!(style, OpButtonStyle::SidebarRow { .. }),
+                matches!(style, OpButtonStyle::SidebarRow),
                 gpui::Styled::w_full,
             )
             .child(button)
@@ -497,14 +482,9 @@ fn panel_scrim(viewport: gpui::Size<Pixels>, cx: &mut Context<Explorer>) -> gpui
 
 /// Indicator dot on the operation center button (only for unseen failures or pending admin
 /// prompts; never drawn for routine completed operations).
-fn unseen_dot(failed: bool, peek: bool) -> gpui::Div {
-    let selector = if peek {
-        "peek-op-center-unseen-dot"
-    } else {
-        "op-center-unseen-dot"
-    };
+fn unseen_dot(failed: bool) -> gpui::Div {
     div()
-        .debug_selector(move || selector.to_owned())
+        .debug_selector(|| "op-center-unseen-dot".to_owned())
         .size(theme::s_6())
         .flex_none()
         .rounded(theme::R_FULL)
@@ -547,13 +527,9 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let busy = ring.is_some();
     let glyph = trigger_glyph(ring, open);
-    let (id, selector): (&'static str, &'static str) = match style {
-        OpButtonStyle::SidebarRow { peek: true } => ("peek-op-center", "peek-op-center"),
-        _ => ("op-center", "op-center"),
-    };
     let base = div()
-        .id(id)
-        .debug_selector(move || selector.to_owned())
+        .id("op-center")
+        .debug_selector(|| "op-center".to_owned())
         .a11y_button(tip.clone())
         .a11y_open_close(open, cx.entity().downgrade(), |this, _, cx| {
             this.toggle_ops(cx);
@@ -574,15 +550,14 @@ fn button(
             .text_color(theme::text_muted())
             .child(speed)
     });
-    let peek = matches!(style, OpButtonStyle::SidebarRow { peek: true });
     let corner_dot = move |failed: bool| {
-        unseen_dot(failed, peek)
+        unseen_dot(failed)
             .absolute()
             .top(theme::s_4())
             .right(theme::s_4())
     };
     match style {
-        OpButtonStyle::SidebarRow { .. } => base
+        OpButtonStyle::SidebarRow => base
             .mx(theme::s_8())
             .ml(theme::s_12())
             .h(theme::h_row_side())
@@ -605,11 +580,7 @@ fn button(
                     .child(tip),
             )
             .children(speed_el)
-            .children(
-                unseen
-                    .filter(|_| !open)
-                    .map(|failed| unseen_dot(failed, peek)),
-            ),
+            .children(unseen.filter(|_| !open).map(unseen_dot)),
         OpButtonStyle::TitleBar => base
             .h(theme::h_ctl())
             .min_w(theme::h_ctl())

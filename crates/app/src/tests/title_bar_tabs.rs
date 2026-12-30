@@ -340,14 +340,15 @@ fn the_pages_search_under_the_title_row(cx: &mut TestAppContext) {
     close_settings(cx);
     settle(cx);
     open_home(cx, false);
-    let search = under(cx, "page-search", "Home");
+    settle(cx);
+    assert!(
+        !drawn(cx, "page-search"),
+        "Home must not render a 'Search this PC' box"
+    );
     let home_path = bounds(cx, "path-bar");
     assert!(
-        near(home_path.left(), path.left(), 2.)
-            && near(search.center().y, home_path.center().y, 1.)
-            && search.left() >= home_path.right(),
-        "Home: one row, the path box where a folder's is and the search after it: \
-         {path:?}, {home_path:?}, {search:?}"
+        near(home_path.left(), path.left(), 2.),
+        "Home: path box aligns where a folder's is: {path:?}, {home_path:?}"
     );
     super::recycle_bin::read_bin(cx);
     open_recycle(cx);
@@ -398,8 +399,20 @@ fn the_pages_search_in_their_own_title_row(cx: &mut TestAppContext) {
     check(cx, "settings-search", "Settings");
     close_settings(cx);
     settle(cx);
+    super::recycle_bin::read_bin(cx);
+    open_recycle(cx);
+    settle(cx);
+    let bin_search = bounds(cx, "page-search");
+    assert!(
+        bin_search.top() < theme::h_bar(),
+        "Recycle Bin: search sits in title row, got {bin_search:?}"
+    );
     open_home(cx, false);
-    check(cx, "page-search", "Home");
+    settle(cx);
+    assert!(
+        !drawn(cx, "page-search") && !drawn(cx, "home-drag"),
+        "Home has no top title/search bar"
+    );
 }
 
 /// A press at the middle of what `selector` draws, a move by `by` with the button down, and the
@@ -423,12 +436,13 @@ fn page_searching(cx: &mut VisualTestContext) -> bool {
         .is_some_and(|n| n.label().starts_with("Search"))
 }
 
-/// Home's search box in the window's title row moves the window when dragged, as a folder's
-/// does there; a small move is still a click into it.
+/// Recycle Bin's search box in the window's title row moves the window when dragged, as a
+/// folder's does there; a small move is still a click into it.
 #[gpui::test]
-fn dragging_homes_search_box_moves_the_window(cx: &mut TestAppContext) {
+fn dragging_recycle_search_box_moves_the_window(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1500.);
-    open_home(cx, false);
+    super::recycle_bin::read_bin(cx);
+    open_recycle(cx);
     settle(cx);
     drag_by(cx, "page-search", 20.);
     assert_eq!(cx.window_moves(), 1);
@@ -459,26 +473,28 @@ fn dragging_settings_search_box_moves_the_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_page_search_box_under_the_title_row_does_not_move_the_window(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    open_home(cx, false);
+    super::recycle_bin::read_bin(cx);
+    open_recycle(cx);
     settle(cx);
     drag_by(cx, "page-search", 20.);
     assert_eq!(cx.window_moves(), 0);
 }
 
-/// A window resized on Home keeps Home's search box centered in the resized title row.
+/// A window resized on Recycle Bin keeps its search box centered in the resized title row.
 #[gpui::test]
 fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx, 1200.);
     settle(cx);
-    open_home(cx, false);
+    super::recycle_bin::read_bin(cx);
+    open_recycle(cx);
     settle(cx);
     let before = bounds(cx, "page-search");
     cx.simulate_resize(size(px(1800.), px(900.)));
     settle(cx);
-    let home = bounds(cx, "page-search");
+    let after = bounds(cx, "page-search");
     assert!(
-        home.left() > before.left() && home.size.width >= before.size.width,
-        "Home's search box followed the wider window: {before:?} -> {home:?}"
+        after.left() > before.left() && after.size.width >= before.size.width,
+        "Recycle Bin's search box followed the wider window: {before:?} -> {after:?}"
     );
 }
 

@@ -173,9 +173,6 @@ impl Workspace {
         if !self.sidebar.read(cx).shelf_open {
             self.toggle_shelf(cx);
         }
-        if Self::sidebar_is_rail() {
-            self.hold_peek(super::rail::Held::ForKeys, cx);
-        }
         self.focus_sidebar_row(SHELF_ROW.into(), window, cx);
         // On its first item: they are above its button in the bottom row, below its row in the
         // list.

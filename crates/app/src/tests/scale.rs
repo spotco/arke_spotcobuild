@@ -87,13 +87,12 @@ fn interface_scale_and_sidebar_width_persist() {
     .unwrap();
     assert_eq!(old.ui_scale, 100);
     assert!(old.sidebar_width < 0., "omitted sidebar_width uses default sentinel");
-    assert!(old.sidebar_collapsed, "legacy key deserializes cleanly");
-    assert!(old.sidebar_peek, "legacy key deserializes cleanly");
 
     // Legacy v5 settings.json with default `"sidebar_width": 0.0` migrates to `-1.0` (default
-    // 248 px) so upgrading users do not lose their sidebar.
+    // 248 px) so upgrading users do not lose their sidebar; retired `sidebar_collapsed` /
+    // `sidebar_peek` flags are ignored cleanly and never collapse the sidebar.
     let (migrated_default, unread) = crate::settings::decode_noting(
-        br#"{"version":5,"sidebar_width":0.0,"sidebar_collapsed":false}"#,
+        br#"{"version":5,"sidebar_width":0.0,"sidebar_collapsed":false,"sidebar_peek":true}"#,
     )
     .unwrap();
     assert!(unread.is_empty(), "{unread:?}");
@@ -103,14 +102,15 @@ fn interface_scale_and_sidebar_width_persist() {
         migrated_default.sidebar_width
     );
 
-    // Legacy v5 settings.json with `"sidebar_collapsed": true` migrates to `0.0` (hidden).
     let (migrated_collapsed, unread) = crate::settings::decode_noting(
         br#"{"version":5,"sidebar_width":0.0,"sidebar_collapsed":true}"#,
     )
     .unwrap();
     assert!(unread.is_empty(), "{unread:?}");
-    assert_eq!(migrated_collapsed.sidebar_width, 0.);
-    assert!(!migrated_collapsed.sidebar_collapsed);
+    assert!(
+        migrated_collapsed.sidebar_width < 0.,
+        "retired sidebar_collapsed flag never collapses sidebar"
+    );
 
     // Explicit v6 `sidebar_width: 0.0` is preserved (not overwritten back to `-1.0`).
     let (v6_zero, unread) =
@@ -252,13 +252,11 @@ fn sidebar_edge_drag_resizes_and_double_click_resets(cx: &mut TestAppContext) {
     drag_to(cx, 130.);
     assert_eq!(theme::sidebar_full_width(), px(130.));
     assert_eq!(theme::sidebar_width(), px(130.));
-    assert!(!theme::sidebar_collapsed());
 
     // Very narrow (60 px) and all the way down to 0 px: never collapses to a rail.
     drag_to(cx, 60.);
     assert_eq!(theme::sidebar_full_width(), px(60.));
     assert!((saved(cx) - 60.).abs() < 1e-3);
-    assert!(!theme::sidebar_collapsed());
 
     drag_to(cx, 0.);
     assert_eq!(theme::sidebar_full_width(), px(0.));

@@ -26,7 +26,6 @@ use gpui::{
 use rust_i18n::t;
 
 use crate::assets::Icon;
-use crate::explorer::scope::Scope;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -50,9 +49,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) enum FilterTarget {
     /// Filters the page's own items ([`FilterItems`]).
     Items,
-    /// The page has nothing to filter: what is typed searches from the folder under it, with this
-    /// scope.
-    Search(Scope),
 }
 
 /// A page the search box works on. The box, its keys and the matching are shared; the page only
@@ -84,7 +80,6 @@ pub(crate) enum SearchBoxEvent {
 
 /// What the box says, as its page answered on this frame.
 struct Labels {
-    target: FilterTarget,
     icon: Icon,
     scope: SharedString,
     placeholder: SharedString,
@@ -139,8 +134,8 @@ impl SearchBox {
             let entity = page.upgrade()?;
             let page = entity.read(cx);
             let (icon, scope) = page.search_scope();
+            let _ = page.filter_target()?;
             Some(Labels {
-                target: page.filter_target()?,
                 icon,
                 scope,
                 placeholder: page.search_placeholder(cx),
@@ -238,10 +233,8 @@ impl SearchBox {
         cx.notify();
     }
 
-    /// The scope on the right of the box: always while typing searches elsewhere (This PC), as
-    /// the folder's box shows a scope other than "this folder"; otherwise while there is text.
+    /// The scope on the right of the box, shown while there is text.
     fn scope_chip(labels: &Labels) -> AnyElement {
-        let elsewhere = matches!(labels.target, FilterTarget::Search(_));
         div()
             .debug_selector(|| "page-search-scope".to_owned())
             .h(theme::s_20())
@@ -252,20 +245,13 @@ impl SearchBox {
             .gap(theme::s_4())
             .rounded(theme::r_4())
             .text_size(theme::fs_12())
-            .when(elsewhere, |d| {
-                d.bg(theme::signal_wash()).text_color(theme::text())
-            })
-            .when(!elsewhere, |d| d.text_color(theme::text_muted()))
+            .text_color(theme::text_muted())
             .child(
                 svg()
                     .path(labels.icon.path())
                     .size(theme::icon_sm())
                     .flex_none()
-                    .text_color(if elsewhere {
-                        theme::signal()
-                    } else {
-                        theme::text_subtle()
-                    }),
+                    .text_color(theme::text_subtle()),
             )
             .child(labels.scope.clone())
             .into_any_element()
@@ -311,12 +297,9 @@ impl Render for SearchBox {
             .focus_handle(cx)
             .contains_focused(window, cx);
         let text = !self.input.read(cx).text().is_empty();
-        let elsewhere = labels
-            .as_ref()
-            .is_some_and(|l| matches!(l.target, FilterTarget::Search(_)));
         let chip = labels
             .as_ref()
-            .filter(|_| elsewhere || (focused && text))
+            .filter(|_| focused && text)
             .map(Self::scope_chip);
         crate::components::search_frame(focused, text)
             .id("page-search")
@@ -364,7 +347,7 @@ impl Render for SearchBox {
                     .path(Icon::Search.path())
                     .size(theme::icon())
                     .flex_none()
-                    .text_color(if text || elsewhere {
+                    .text_color(if text {
                         theme::text_muted()
                     } else {
                         theme::text_subtle()

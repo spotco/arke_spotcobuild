@@ -448,8 +448,6 @@ pub fn sidebar_full_width() -> Pixels {
         f32::from_bits(bits)
     })
 }
-// Legacy rail width kept only for backwards-compatible layout helpers.
-line_box!(rail_w, 52.);
 
 // --- Gaps around the paper (#429) ---
 
@@ -552,16 +550,6 @@ pub fn r_photo() -> Pixels {
 /// Height of the photo wall's timeline bar (the month shown and the years to jump to).
 pub fn h_photo_timeline() -> Pixels {
     height_for_text(for_room(34., 40., 44.), 1., 14.)
-}
-
-/// Collapsed rail mode is retired; sidebar resizing smoothly covers all widths down to `0 px`.
-pub const fn set_sidebar_collapsed(_collapsed: bool) -> bool {
-    false
-}
-
-/// Collapsed rail mode is retired; always `false`.
-pub const fn sidebar_collapsed() -> bool {
-    false
 }
 
 static SIDEBAR_GONE: AtomicBool = AtomicBool::new(false);

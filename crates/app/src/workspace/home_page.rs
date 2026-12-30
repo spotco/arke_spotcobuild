@@ -18,7 +18,6 @@ use super::tabdrag::PinSnapshot;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::home::{Favorite, HomeEvent, HomePage, MenuOf};
-use crate::page_filter::FilterPage as _;
 use crate::settings::SettingsStore;
 use crate::theme;
 
@@ -200,35 +199,6 @@ impl Workspace {
         if let Some(p) = self.home_here() {
             p.view.update(cx, |home, cx| home.enter(forward, cx));
         }
-    }
-
-    /// The Home page the active tab shows, as the search box's interface sees it.
-    pub(super) fn home_filter_page<'a>(
-        &'a self,
-        cx: &'a App,
-    ) -> Option<&'a dyn crate::page_filter::FilterPage> {
-        let page = self.home_here()?;
-        Some(page.view.read(cx) as &dyn crate::page_filter::FilterPage)
-    }
-
-    /// Something was typed in Home's search box: Home gives way in this tab, even one opened for
-    /// it (results show where the search began, as on File Explorer's Home), and the folder under
-    /// it searches `scope` with the keyboard in its box to go on typing (#559). Back returns to
-    /// Home.
-    fn search_from_home(
-        &mut self,
-        scope: crate::explorer::scope::Scope,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.take_home_here().is_none() {
-            return;
-        }
-        self.focus_active(window, cx);
-        let view = self.active_view().clone();
-        view.update(cx, |e, cx| e.search_from_page(scope, text, window, cx));
-        cx.notify();
     }
 
     pub(super) fn home_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
@@ -468,10 +438,6 @@ impl Workspace {
                 self.move_favorite_on_home(path, *to, cx);
                 return;
             }
-            HomeEvent::Search { scope, text } => {
-                self.search_from_home(*scope, text.clone(), window, cx);
-                return;
-            }
             HomeEvent::OpenSettings => {
                 self.open_settings_for_home(window, cx);
                 return;
@@ -539,8 +505,7 @@ impl Workspace {
             | HomeEvent::PartMenu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
-            | HomeEvent::OpenSettings
-            | HomeEvent::Search { .. } => {}
+            | HomeEvent::OpenSettings => {}
             HomeEvent::Reveal(path) => {
                 let Some((parent, name)) = arke_core::path::folder_and_name(path) else {
                     return;
@@ -591,8 +556,7 @@ impl Workspace {
             | HomeEvent::PartMenu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
-            | HomeEvent::OpenSettings
-            | HomeEvent::Search { .. } => {
+            | HomeEvent::OpenSettings => {
                 return false;
             }
         };
@@ -658,12 +622,12 @@ impl Workspace {
             return;
         };
         let places = Arc::clone(&self.active_view().read(cx).places);
-        let rename = self
-            .sidebar
-            .read(cx)
+        let sidebar = self.sidebar.read(cx);
+        let rename = sidebar
             .place_rename
             .as_ref()
-            .map(|r| (r.path.clone(), r.input.clone()));
+            .map(|r| (r.path.clone(), r.input.clone()))
+            .or_else(|| sidebar.favorite_rename_for_home());
         let favorites = sidebar_favorites(&places, cx);
         // This runs on every frame Home is shown: the settings are lent, not copied.
         page.view.update(cx, |home, cx| {
@@ -815,42 +779,6 @@ impl Workspace {
         self.pages.homes.iter().find(|p| p.owner.view == view)
     }
 
-    /// Home's own title row while the active side shows it and the tabs aren't in the title bar
-    /// (which has them then): Home's name, its search box where a folder's is (#559), and the
-    /// window's buttons.
-    pub(super) fn home_title_row(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if Self::tabs_in_title(cx) {
-            return None;
-        }
-        let search = self.home_here()?.view.read(cx).search_box();
-        let middle = Self::page_title_middle(
-            t!("home.title").into_owned(),
-            Icon::KfHome,
-            search.map(IntoElement::into_any_element),
-            ["home-drag", "home-drag-end"],
-            &cx.entity().downgrade(),
-            window,
-            cx,
-        );
-        Some(
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
-                .children(self.page_lead(cx))
-                .children(middle)
-                .children(self.page_caption(window, cx))
-                .into_any_element(),
-        )
-    }
-
     /// Home's paper over the pane `view`: the pane's path row, the page, and the pane's notices.
     fn home_paper(
         page: &HomeView,
@@ -859,21 +787,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use gpui::Focusable as _;
-        // Tabs in the title bar: no title row of the page's own (the window's has the tabs); the
-        // search box ends the path row, after the path box, as in File Explorer.
-        let in_title = Self::tabs_in_title(cx);
-        let in_row = page
-            .view
-            .read(cx)
-            .search_box()
-            .filter(|_| in_title)
-            .map(IntoElement::into_any_element);
         // The path bar, where a folder's is (#479): the pane under Home draws it, and gives the
         // keyboard back to the page when done.
         let focus = page.view.focus_handle(cx);
-        let path_row = view.update(cx, |e, cx| {
-            e.render_home_path_row(focus, in_row, window, cx)
-        });
+        let path_row = view.update(cx, |e, cx| e.render_home_path_row(focus, window, cx));
         // The pane's notices, which Home covers: one about a drive ejected from its card, a
         // favorite taken off, or anything else done from here shows on Home too.
         let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));

@@ -62,10 +62,6 @@ impl Render for Workspace {
             let sidebar = self.sidebar.read(cx);
             let focused = sidebar.focus.is_focused(window);
             sidebar.keys.focused.set(focused);
-            // The keyboard left the sidebar that "Show shelf" opened over the content.
-            if !focused && sidebar.peek.held_for_keys() {
-                cx.defer_in(window, |this, _, cx| this.end_rename_peek(cx));
-            }
         }
         // The settings dropdown's list shown last frame draws again after this one: with the rows
         // the page draws now, or not at all once its dropdown (or the page) closed, and its window
@@ -190,9 +186,6 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_next_stop))
             .on_action(cx.listener(Self::focus_prev_stop))
-            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                this.peek_pointer_moved(e, cx);
-            }))
             .on_action(cx.listener(Self::open_palette))
             .on_action(cx.listener(Self::open_command_palette))
             .on_action(cx.listener(Self::open_new_item_palette))
@@ -363,7 +356,6 @@ impl Render for Workspace {
                 crate::explorer::keys_changed_mid_drag(window, cx);
             })
             .child(body)
-            .child(Self::watch_pointer_exit(cx))
             .children(self.render_dock_overlay(cx))
             .children(self.render_drag_out_watch(cx))
             .children(Self::render_drag_end_watch(cx))

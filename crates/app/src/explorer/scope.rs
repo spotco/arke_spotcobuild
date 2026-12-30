@@ -1213,19 +1213,6 @@ impl Explorer {
         })
     }
 
-    /// A search Home started: this pane searches `scope` for `text`, with the keyboard in its
-    /// popup search box to go on typing (#559).
-    pub(crate) fn search_from_page(
-        &mut self,
-        scope: Scope,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_scope(scope, cx);
-        self.write_query(text, None, true, window, cx);
-    }
-
     /// The name of the folder this pane shows ([`Self::path_label`]: a drive's full path, a known
     /// folder's own name wherever it was moved), or the shelf's.
     pub(super) fn folder_label(&self) -> Option<String> {

@@ -3515,24 +3515,6 @@ settings.portable:
   uk: "Портативний режим: усе зберігається в папці data поруч з arke.exe, тому параметри, що пишуть у Windows (меню «Пуск», автозапуск, обробка папок, служба пошуку), вимкнено."
   sk: "Prenosný režim: všetko zostáva v priečinku data vedľa arke.exe, preto sú vypnuté možnosti, ktoré by zapisovali do Windows (ponuka Štart, spúšťanie, spracovanie priečinkov, služba vyhľadávania)."
   cs: "Přenosný režim: vše zůstává ve složce data vedle arke.exe, proto jsou volby, které by zapisovaly do Windows (nabídka Start, spouštění, zpracování složek, vyhledávací služba), vypnuty."
-settings.sidebar_peek:
-  en: Open the collapsed sidebar when the pointer rests at the window's left edge
-  zh-TW: 滑鼠停在視窗左緣時展開收起的側邊欄
-  zh-CN: 鼠标停在窗口左边缘时展开收起的侧边栏
-  de: Eingeklappte Seitenleiste öffnen, wenn der Zeiger am linken Fensterrand verweilt
-  es: Abrir la barra lateral contraída al dejar el puntero en el borde izquierdo de la ventana
-  pt-BR: Abrir a barra lateral recolhida ao pausar o ponteiro na borda esquerda da janela
-  ja: ポインターをウィンドウの左端に置いたときに折りたたんだサイドバーを開く
-  ru: "Открывать свернутую боковую панель, когда указатель у левого края окна"
-  fr: "Ouvrir la barre latérale réduite quand le pointeur reste au bord gauche de la fenêtre"
-  ko: "포인터를 창 왼쪽 가장자리에 두면 접힌 사이드바 열기"
-  th: "เปิดแถบด้านข้างที่ยุบไว้เมื่อวางเมาส์ค้างที่ขอบซ้ายของหน้าต่าง"
-  vi: Mở thanh bên đã thu gọn khi con trỏ dừng ở cạnh trái cửa sổ
-  it: Apri la barra laterale compressa quando il puntatore si ferma sul bordo sinistro della finestra
-  pl: Otwórz zwinięty pasek boczny, gdy wskaźnik spoczywa przy lewej krawędzi okna
-  uk: Розгортати згорнуту бічну панель, коли вказівник зупиняється біля лівого краю вікна
-  sk: Otvoriť zbalený bočný panel, keď ukazovateľ zostane pri ľavom okraji okna
-  cs: Otevřít sbalený boční panel, když ukazatel spočine u levého okraje okna
 settings.sidebar_follow:
   en: Open This PC to the current folder
   zh-TW: 此電腦跟著目前資料夾展開

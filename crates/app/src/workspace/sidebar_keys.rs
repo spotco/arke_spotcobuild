@@ -462,10 +462,14 @@ impl Workspace {
         // aren't in the round either (see `step_stop`).
         if !page {
             ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
-        } else if !Self::sidebar_takes_keys() && self.shown_page_search(cx).is_some() {
-            // With the sidebar collapsed the page would be the only stop and Tab would go
-            // nowhere: its search box is in the round then (#795).
-            ring.push(Stop::Search);
+        } else if !Self::sidebar_takes_keys() {
+            // With the sidebar hidden the page would be the only stop and Tab would go nowhere:
+            // include its search box (Recycle Bin) or Home's path bar in the round (#795).
+            if self.shown_page_search(cx).is_some() {
+                ring.push(Stop::Search);
+            } else if self.home_open() {
+                ring.push(Stop::PathBar);
+            }
         }
         ring
     }

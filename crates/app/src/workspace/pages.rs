@@ -212,7 +212,6 @@ impl Workspace {
         cx: &'a App,
     ) -> Option<&'a dyn crate::page_filter::FilterPage> {
         self.recycle_filter_page(cx)
-            .or_else(|| self.home_filter_page(cx))
     }
 
     /// The search box of the page the active tab shows, while the page can be searched.

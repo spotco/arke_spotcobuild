@@ -612,8 +612,28 @@ impl Sidebar {
         .into_any_element()
     }
 
+    /// Whether a favorite rename is drawn inline on Home instead of in the hidden sidebar.
+    fn favorite_rename_on_home(&self) -> bool {
+        self.props.home_open
+            && (theme::sidebar_full_width() <= gpui::px(0.) || theme::sidebar_gone())
+    }
+
+    /// The favorite currently being renamed when Home renders the input inline (sidebar hidden).
+    pub(in crate::workspace) fn favorite_rename_for_home(&self) -> Option<(PathBuf, Entity<TextInput>)> {
+        if !self.favorite_rename_on_home() {
+            return None;
+        }
+        self.favorite_rename.as_ref().and_then(|r| match &r.what {
+            Renamed::Favorite { path, .. } => Some((path.clone(), r.input.clone())),
+            Renamed::Group(_) => None,
+        })
+    }
+
     /// The box to draw for `path` while it is the favorite being renamed.
     pub(crate) fn favorite_rename_box(&self, path: &Path) -> Option<Entity<TextInput>> {
+        if self.favorite_rename_on_home() {
+            return None;
+        }
         self.favorite_rename
             .as_ref()
             .filter(|r| matches!(&r.what, Renamed::Favorite { path: p, .. } if p == path))
@@ -880,9 +900,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The box is drawn in the full sidebar, so it has to show: collapsed, it opens over the
-        // content for the rename (Rename in Home's menu, #795).
-        let peek = Self::sidebar_is_rail() && !self.sidebar.read(cx).peek.is_open();
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             input.set_text(text, cx);
@@ -913,9 +930,6 @@ impl Workspace {
                 _subscriptions: subscriptions,
             });
         });
-        if peek {
-            self.rename_peek(cx);
-        }
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -924,7 +938,6 @@ impl Workspace {
         let Some(rename) = self.sidebar.update(cx, |s, _| s.favorite_rename.take()) else {
             return;
         };
-        self.end_rename_peek(cx);
         let typed = rename.input.read(cx).committed_text();
         match &rename.what {
             Renamed::Favorite { path, default } => {
@@ -940,7 +953,6 @@ impl Workspace {
 
     fn cancel_favorite_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(rename) = self.sidebar.update(cx, |s, _| s.favorite_rename.take()) {
-            self.end_rename_peek(cx);
             self.focus_back(rename.back.as_ref(), window, cx);
             cx.notify();
         }

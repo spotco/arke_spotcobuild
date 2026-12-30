@@ -39,10 +39,6 @@ impl Workspace {
     ) {
         let store = SettingsStore::global(cx).read(cx);
         let settings = &store.settings;
-        // The box is drawn in the sidebar or on Home, so one of them has to show.
-        if Self::sidebar_is_rail() && !self.home_open() {
-            return;
-        }
         let places = std::sync::Arc::clone(&self.active_view().read(cx).places);
         let shares = store.state.get().net_places.clone();
         let Some(default) = super::sidebar::place_default_name(settings, &shares, &places, path)
@@ -65,11 +61,6 @@ impl Workspace {
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             return;
         };
-        // The tree is drawn in the full sidebar, which is open over the content while it is
-        // collapsed: it stays until the name is in.
-        if Self::sidebar_is_rail() {
-            self.rename_peek(cx);
-        }
         self.open_place_box(path, name.clone(), name, true, window, cx);
     }
 
@@ -158,7 +149,6 @@ impl Workspace {
             renamed
         });
         if renamed.is_ok() {
-            self.end_rename_peek(cx);
             self.focus_active(window, cx);
         } else {
             window.focus(&rename.input.read(cx).focus_handle(cx), cx);
@@ -173,7 +163,6 @@ impl Workspace {
             .sidebar
             .update(cx, |s, _| s.place_rename.take().is_some())
         {
-            self.end_rename_peek(cx);
             self.focus_active(window, cx);
             cx.notify();
         }

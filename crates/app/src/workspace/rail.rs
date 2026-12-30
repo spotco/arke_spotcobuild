@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Sidebar top brand row, sidebar width toggle (`Ctrl+B`), and legacy peek state helpers.
+//! Sidebar top brand row and sidebar width toggle (`Ctrl+B`).
 //!
-//! Collapsed icon-rail mode is retired: the sidebar resizes smoothly to any width down to `0 px`,
-//! and `Ctrl+B` toggles between `0 px` and the previous/default width.
-
-use std::time::Duration;
+//! The sidebar resizes smoothly to any width down to `0 px`, and `Ctrl+B` toggles between `0 px`
+//! and the previous/default width.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, DispatchPhase, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px,
+    svg,
 };
 use rust_i18n::t;
 
@@ -23,66 +21,6 @@ use crate::explorer::Explorer;
 use crate::layout::marks::{self, Mark};
 use crate::settings::SettingsStore;
 use crate::theme;
-
-/// Legacy hover-peek state kept for rename/keyboard hold hooks.
-#[derive(Default)]
-pub(super) struct Peek {
-    /// Whether the legacy peek overlay is open.
-    open: bool,
-    /// Bumped by every hover change, so a pending close drops.
-    hover: u64,
-    /// A close is pending.
-    closing: bool,
-    /// What holds the peek open, if anything.
-    held: Held,
-    /// Serial for leaving animation.
-    ghost: Option<u64>,
-    ghost_task: Option<gpui::Task<()>>,
-}
-
-/// What holds the sidebar open for rename/keyboard actions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Held {
-    #[default]
-    No,
-    /// A favorite's rename box, until the rename ends (#795).
-    ForRename,
-    /// The keyboard, until it leaves the sidebar ("Show shelf", #2203).
-    ForKeys,
-}
-
-impl Peek {
-    /// Whether the peek overlay is open.
-    pub(super) const fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Open for the keyboard, until it leaves the sidebar.
-    pub(super) const fn held_for_keys(&self) -> bool {
-        matches!(self.held, Held::ForKeys)
-    }
-
-    /// Something holds it open whatever the pointer does.
-    const fn is_held(&self) -> bool {
-        !matches!(self.held, Held::No)
-    }
-
-    /// A hover change: a pending open or close from before it drops.
-    const fn bump(&mut self) -> u64 {
-        self.hover += 1;
-        self.hover
-    }
-
-    /// No hover change came after the one that gave `ticket`.
-    const fn is_current(&self, ticket: u64) -> bool {
-        self.hover == ticket
-    }
-}
-
-/// Delay constant reused by settings hover previews.
-pub(super) const PEEK_OPEN: Duration = Duration::from_millis(250);
-/// Delay constant reused by settings hover previews.
-pub(super) const PEEK_CLOSE: Duration = Duration::from_millis(200);
 
 fn icon(icon: Icon, selected: bool) -> AnyElement {
     svg()
@@ -130,46 +68,6 @@ impl Workspace {
             });
         }
         cx.notify();
-    }
-
-    /// Collapsed icon rail mode is retired; always `false`.
-    pub(crate) const fn sidebar_is_rail() -> bool {
-        false
-    }
-
-    /// Opens the full sidebar over the collapsed one for a favorite's rename box (#795).
-    pub(super) fn rename_peek(&mut self, cx: &mut Context<Self>) {
-        self.hold_peek(Held::ForRename, cx);
-    }
-
-    /// Holds peek open until [`Self::end_rename_peek`].
-    pub(super) fn hold_peek(&self, held: Held, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |s, _| {
-            s.peek.bump();
-            s.peek.open = true;
-            s.peek.held = held;
-        });
-        cx.notify();
-    }
-
-    /// The rename ended: release any peek hold.
-    pub(super) fn end_rename_peek(&mut self, cx: &mut Context<Self>) {
-        let held = self
-            .sidebar
-            .update(cx, |s, _| std::mem::take(&mut s.peek.held));
-        if held != Held::No && self.sidebar.read(cx).peek.open {
-            self.sidebar.update(cx, |s, _| {
-                s.peek.bump();
-                s.peek.open = false;
-            });
-            self.fade_out_peek(cx);
-            cx.notify();
-        }
-    }
-
-    /// How far the full sidebar travels when expanding.
-    pub(super) fn drawer_travel() -> f32 {
-        f32::from(theme::sidebar_full_width() - theme::rail_w())
     }
 
     /// The button that hides or shows the sidebar of window `ws`.
@@ -231,80 +129,6 @@ impl Workspace {
             crate::layout::is_hidden(crate::layout::Item::SidebarToggle, &s.read(cx).settings)
         })
     }
-
-    /// Hover-peek is retired along with collapsed rail mode.
-    pub(super) const fn peek_pointer_moved(&mut self, _: &MouseMoveEvent, _: &mut Context<Self>) {}
-
-    /// The pointer left the window (#841).
-    pub(super) fn peek_pointer_left(&mut self, cx: &mut Context<Self>) {
-        let sidebar = self.sidebar.read(cx);
-        if !sidebar.peek.open || sidebar.peek.is_held() || sidebar.favorite_drag.pin_dragging {
-            return;
-        }
-        self.close_peek_soon(cx);
-    }
-
-    /// Close the open peek after [`PEEK_CLOSE`], unless a hover change comes first.
-    fn close_peek_soon(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).peek.closing {
-            return;
-        }
-        self.sidebar.update(cx, |s, _| s.peek.closing = true);
-        let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PEEK_CLOSE).await;
-            let _ = this.update(cx, |this, cx| {
-                this.sidebar.update(cx, |s, _| s.peek.closing = false);
-                if this.sidebar.read(cx).peek.is_current(ticket) {
-                    this.sidebar.update(cx, |s, _| s.peek.open = false);
-                    this.fade_out_peek(cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Window-wide listener for the pointer leaving the window, for [`Self::peek_pointer_left`].
-    pub(super) fn watch_pointer_exit(cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.weak_entity();
-        canvas(
-            |_, _, _| (),
-            move |_, (), window, _| {
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble {
-                        let _ = this.update(cx, Self::peek_pointer_left);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
-        .into_any_element()
-    }
-
-    /// Cleans up the leaving ghost after `motion::EXIT`.
-    fn fade_out_peek(&mut self, cx: &mut Context<Self>) {
-        if !crate::motion::enabled() {
-            return;
-        }
-        let serial = self.sidebar.read(cx).peek.ghost.unwrap_or(0) + 1;
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::motion::EXIT + Duration::from_millis(20))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.sidebar.read(cx).peek.ghost == Some(serial) {
-                    this.sidebar.update(cx, |s, _| s.peek.ghost = None);
-                    cx.notify();
-                }
-            });
-        });
-        self.sidebar.update(cx, |s, _| {
-            s.peek.ghost = Some(serial);
-            s.peek.ghost_task = Some(task);
-        });
-    }
 }
 
 /// The title row of the sidebar and its operation-center button: drawn by the sidebar, what they
@@ -341,26 +165,18 @@ impl Sidebar {
 
     /// Clickable Arke winged-folder icon at the top-left of the sidebar: opens the window menu
     /// (Restore/Maximize, Move, Resize, Minimize, Close) on left-click or right-click.
-    fn render_brand_mark(&self, peek: bool) -> AnyElement {
+    fn render_brand_mark(&self) -> AnyElement {
         let open = self.props.arke_menu_open;
         let tip = t!("window.menu_tip").into_owned();
-        let (id, selector) = if peek {
-            ("peek-arke-menu-button", "peek-arke-menu-button")
-        } else {
-            ("arke-menu-button", "arke-menu-button")
-        };
         let brand_at = self.brand_at.clone();
         let brand_at_right = self.brand_at.clone();
         let brand_at_a11y = self.brand_at.clone();
         div()
-            .id(id)
-            .debug_selector(move || selector.to_owned())
+            .id("arke-menu-button")
+            .debug_selector(|| "arke-menu-button".to_owned())
             .a11y_button(tip.clone())
             .a11y_open_close(open, self.workspace.clone(), move |this, window, cx| {
-                let from = (!peek)
-                    .then(|| brand_at_a11y.get())
-                    .flatten()
-                    .map(super::sidebar::MenuAt::Below);
+                let from = brand_at_a11y.get().map(super::sidebar::MenuAt::Below);
                 this.open_arke_window_menu(
                     from,
                     gpui::point(theme::s_12(), theme::h_bar()),
@@ -377,7 +193,7 @@ impl Sidebar {
             .cursor_pointer()
             .when(open, |d| d.bg(theme::wash_strong()))
             .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
-            .when(!peek, |d| d.child(self.brand_at.noted()))
+            .child(self.brand_at.noted())
             .child(crate::brand::sidebar_mark())
             .when(!open, |d| d.tooltip_below(tip))
             .on_mouse_down(
@@ -394,10 +210,7 @@ impl Sidebar {
                 {
                     return;
                 }
-                let from = (!peek)
-                    .then(|| brand_at.get())
-                    .flatten()
-                    .map(super::sidebar::MenuAt::Below);
+                let from = brand_at.get().map(super::sidebar::MenuAt::Below);
                 this.open_arke_window_menu(from, e.position(), window, cx);
             }))
             .on_mouse_down(
@@ -409,10 +222,7 @@ impl Sidebar {
                     }).is_some() {
                         return;
                     }
-                    let from = (!peek)
-                        .then(|| brand_at_right.get())
-                        .flatten()
-                        .map(super::sidebar::MenuAt::Below);
+                    let from = brand_at_right.get().map(super::sidebar::MenuAt::Below);
                     this.open_arke_window_menu(from, e.position, window, cx);
                 }),
             )
@@ -421,50 +231,38 @@ impl Sidebar {
 
     /// Leading top-left window drag area (#1116) paired with the clickable Arke icon (as siblings,
     /// so the drag region never intercepts clicks on `arke-menu-button`).
-    fn render_brand_lead(&self, peek: bool) -> gpui::Div {
-        let lead_id = if peek {
-            "peek-brand-lead"
-        } else {
-            "brand-lead"
-        };
+    fn render_brand_lead(&self) -> gpui::Div {
         div()
             .h_full()
             .flex()
             .flex_none()
             .items_center()
             .child(
-                super::drag_area_of(lead_id, self.workspace.clone())
-                    .debug_selector(move || lead_id.to_owned())
+                super::drag_area_of("brand-lead", self.workspace.clone())
+                    .debug_selector(|| "brand-lead".to_owned())
                     .w(theme::s_12())
                     .h_full()
                     .flex_none(),
             )
-            .child(self.render_brand_mark(peek))
+            .child(self.render_brand_mark())
     }
 
     /// Operation history row immediately below the Arke top row in the sidebar.
     pub(super) fn render_sidebar_op_center(
         &self,
-        peek: bool,
-        draw_flyout: bool,
         window: &Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let view = self.props.view.clone()?;
         Some(view.update(cx, |e, cx| {
-            e.render_sidebar_op_center(
-                crate::explorer::OpButtonStyle::SidebarRow { peek },
-                draw_flyout,
-                window,
-                cx,
-            )
+            e.render_sidebar_op_center(crate::explorer::OpButtonStyle::SidebarRow, window, cx)
         }))
     }
 
     /// The sidebar top row has the Arke mark (which opens the window menu), then back, forward and
     /// refresh for the active pane, optional admin shield in compact chrome, and trailing window
     /// drag area.
-    pub(super) fn render_brand_row(&self, peek: bool, cx: &App) -> Option<gpui::Div> {
+    pub(super) fn render_brand_row(&self, cx: &App) -> Option<gpui::Div> {
         use crate::explorer::{GoForward, Refresh, ghost_button, ghost_button_signal};
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
@@ -541,13 +339,7 @@ impl Sidebar {
         });
         let admin = (Workspace::compact_chrome(cx)
             && cx.has_global::<crate::explorer::AdminAlone>())
-        .then(|| {
-            crate::explorer::admin_mark_id(if peek {
-                "peek-admin-mark"
-            } else {
-                "admin-mark"
-            })
-        });
+        .then(|| crate::explorer::admin_mark_id("admin-mark"));
         // Keep the brand row even when every top-left button is hidden so the Arke mark, top-left
         // window drag area (#1116), and sidebar alignment with the pane top edge stay intact.
         Some(
@@ -558,7 +350,7 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                .child(self.render_brand_lead(peek))
+                .child(self.render_brand_lead())
                 .children(buttons)
                 .children(toggle)
                 .children(admin)

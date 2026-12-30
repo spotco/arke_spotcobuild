@@ -546,8 +546,6 @@ pub(crate) struct Sidebar {
     _stores_watch: Vec<Subscription>,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
-    /// The full sidebar open over the collapsed one (`rail.rs` keeps it).
-    pub(super) peek: super::rail::Peek,
     /// The sidebar has the keyboard (F6, `sidebar_keys`).
     pub(super) focus: gpui::FocusHandle,
     /// Where dragged folders would be added to the sidebar, as of this frame (`pindrop.rs` keeps
@@ -563,11 +561,7 @@ pub(crate) struct Sidebar {
     pub(super) shelf_open: bool,
     /// The card that shows them: which are selected, and how far it is scrolled.
     pub(super) shelf: super::shelf_view::ShelfPanel,
-    /// Ctrl+B or the button just expanded the sidebar: it slides out from the column of icons
-    /// (see `Sidebar::render_full_sidebar`).
-    pub(super) expand_cue: crate::motion::Cue,
-    /// The lists that scroll on their own: places (pins, This PC, Network) and tabs, in the full
-    /// sidebar and in the column of icons.
+    /// The lists that scroll on their own: places (pins, This PC, Network) and tabs.
     pub(super) places_scroll: gpui::ScrollHandle,
     pub(super) tabs_scroll: gpui::ScrollHandle,
     /// The places list's scrollbar (#427): the tab list's, on the list above it.
@@ -691,14 +685,12 @@ impl Sidebar {
                 cx,
             ),
             tree: Tree::default(),
-            peek: super::rail::Peek::default(),
             focus,
             pin_target: pindrop::PinTarget::default(),
             places_divider: None,
             favorite_drag: super::tabdrag::FavoriteDrag::default(),
             shelf_open: false,
             shelf: super::shelf_view::ShelfPanel::new(cx),
-            expand_cue: crate::motion::Cue::default(),
             places_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             places_bar: crate::scrollbar::ScrollbarDrag::default(),
@@ -1398,32 +1390,23 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
-    /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
-    /// icons was (its right edge starting at the column's) while it fades in; it is in place and
-    /// takes clicks from the first frame.
+    /// The full sidebar in its column.
     fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let body = div()
+        div()
             .flex_1()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
-            .children(self.render_brand_row(false, cx))
-            .children(self.render_sidebar_op_center(false, true, window, cx))
+            .children(self.render_brand_row(cx))
+            .children(self.render_sidebar_op_center(window, cx))
             // Above the places while it is the first section (R-10); among them otherwise.
             .children(
                 Self::home_sticky(cx)
                     .then(|| self.render_home_button(false, cx))
                     .flatten(),
             )
-            .child(self.render_places_and_tabs(cx));
-        self.expand_cue.slide(
-            body,
-            window,
-            crate::motion::ease_out_soft,
-            -Workspace::drawer_travel(),
-            0.,
-        )
+            .child(self.render_places_and_tabs(cx))
     }
 }
 

@@ -169,60 +169,57 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     wait_screen(cx, "filter cleared", |cx| bin_count(cx) == count as u64);
 }
 
-/// #559: Home's search box names this PC, as Home lists places from all over it. Ctrl+F there
-/// stays on Home; what is typed goes on as a search of this PC in the same tab, even a tab opened
-/// for Home, with the keyboard in the tab's box to go on typing.
+/// Home no longer has a top "Search this PC" bar pushing elements down; Home's paper sits flush
+/// at the top without a title row or embedded "Search this PC" input, while Ctrl+K and Alt+F
+/// remain available for computer-wide search.
 #[gpui::test]
-fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
+fn home_has_no_top_search_this_pc_bar(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\t", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    read_bin(cx);
-    let home = Some(t!("home.title").into_owned());
 
-    for new_tab in [false, true] {
-        open_home(cx, new_tab);
-        cx.run_until_parked();
-        let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
-        let tab = ws.update(cx, |ws, _| ws.active_view().clone());
-        cx.simulate_keystrokes("ctrl-f");
-        cx.run_until_parked();
-        assert_eq!(shown_page(cx), home);
-        assert!(
-            in_page_box(cx, &t!("filter.computer_placeholder")),
-            "Ctrl+F is in Home's box, which names this PC"
-        );
+    let folder_top = cx
+        .debug_bounds("path-bar")
+        .expect("folder path bar drawn")
+        .top();
 
-        let section = t!("scope.section").into_owned();
-        let strip_shown = |cx: &mut VisualTestContext| {
-            screen::Screen::read(cx)
-                .with_role("RadioGroup")
-                .any(|n| n.label() == section)
-        };
-        cx.simulate_input("a");
-        cx.run_until_parked();
-        assert_eq!(shown_page(cx), None);
-        assert_eq!(
-            ws.update(cx, |ws, _| ws.tab_views().count()),
-            tabs,
-            "same tab"
-        );
-        let active = ws.update(cx, |ws, _| ws.active_view().clone());
-        assert_eq!(active.entity_id(), tab.entity_id());
-        tab.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-        assert!(super::search::in_search_box(cx));
-        assert!(
-            strip_shown(cx),
-            "typing in Home's box opens the floating search popup"
-        );
-        cx.simulate_input("bc");
-        let input = tab.update(cx, |v, _| v.filter_input_for_test());
-        assert_eq!(input.update(cx, |i, _| i.committed_text()), "abc");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-    }
+    open_home(cx, false);
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
+
+    // No top title bar pushing Home down: Home's path bar aligns at the same vertical position as
+    // a folder pane's path bar.
+    assert!(
+        cx.debug_bounds("home-drag").is_none(),
+        "Home must not render a top title bar"
+    );
+    let home_top = cx
+        .debug_bounds("path-bar")
+        .expect("home path bar drawn")
+        .top();
+    assert!(
+        (home_top - folder_top).abs() <= gpui::px(2.),
+        "Home must not be pushed down relative to a folder pane (folder={folder_top:?}, home={home_top:?})"
+    );
+
+    // No "Search this PC" input rendered on Home.
+    screen::connect(cx);
+    let pc_label = t!("filter.computer_placeholder").into_owned();
+    assert!(
+        !screen::Screen::read(cx)
+            .with_role("TextInput")
+            .any(|n| n.label() == pc_label),
+        "Home must not render a 'Search this PC' input"
+    );
+
+    // Ctrl+K from Home still opens computer-wide search on the underlying pane.
+    cx.simulate_keystrokes("ctrl-k");
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), None);
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    active.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
 }
 
 /// Pages without a box of their own are as before: Settings keeps its own search, and the

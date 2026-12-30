@@ -39,7 +39,6 @@ fn a_narrow_window_keeps_the_sidebar_expanded(cx: &mut TestAppContext) {
         cx.debug_bounds("sidebar-edge").is_some(),
         "edge stays usable"
     );
-    assert!(!settings(cx).sidebar_collapsed);
 
     // Dragging the sidebar edge works in a narrow window too.
     let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
@@ -57,7 +56,6 @@ fn a_narrow_window_keeps_the_sidebar_expanded(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert_eq!(width(cx), gpui::px(180.));
-    assert!(!settings(cx).sidebar_collapsed);
 
     // Dragging smoothly below 100 px and all the way to 0 px never snaps to a rail.
     let edge = cx.debug_bounds("sidebar-edge").unwrap().center();

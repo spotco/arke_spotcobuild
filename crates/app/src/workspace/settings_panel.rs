@@ -1418,7 +1418,9 @@ impl SettingsPanel {
             return;
         }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(super::rail::PEEK_OPEN).await;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.nav_flyout.rest == ticket {
                     this.nav_flyout.open = true;
@@ -1448,7 +1450,7 @@ impl SettingsPanel {
         let ticket = flyout.close;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(super::rail::PEEK_CLOSE)
+                .timer(std::time::Duration::from_millis(200))
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let flyout = &mut this.nav_flyout;

@@ -750,10 +750,6 @@ impl Workspace {
         let (at, plus) = self.card_place(window, cx);
         // Now, or it would give the keyboard back to what the last one was opened from.
         self.saved.card_return = self.keys_before_menu(window, cx);
-        // The full sidebar open over the collapsed one stays, with what the card is at.
-        if self.sidebar.read(cx).peek.is_open() {
-            self.rename_peek(cx);
-        }
         let opening = Opening {
             at,
             opener: plus.filter(|_| what == For::New),
@@ -799,7 +795,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.saved.drop_card(card);
-        self.end_rename_peek(cx);
         let back = self.saved.card_return.take();
         if card.read(cx).has_keys(window, cx) || window.focused(cx).is_none() {
             let sidebar = self.sidebar.read(cx).focus.clone();
