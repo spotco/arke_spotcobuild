@@ -1691,7 +1691,7 @@ impl Explorer {
 
     #[cfg(test)]
     pub(crate) fn folder_sizes_computing(&self) -> bool {
-        self.folder_sizes.computing()
+        self.folder_sizes.computing() || (self.folder_sizes.stale && self.pending.is_some())
     }
 
     /// How many subfolders were handed to the worker and are not computed yet.

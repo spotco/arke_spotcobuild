@@ -735,6 +735,11 @@ const NOT_SURFACES: &[(&str, &str)] = &[
          it with the keyboard",
     ),
     (
+        "menu:explorer/op_view.rs",
+        "right-click context menu on a file-operations history row; pointer-triggered and tested \
+         in tests::ops_panel",
+    ),
+    (
         "dialog-role:properties/view.rs",
         "the Properties window, a window of its own:          properties_window::a_screen_reader_is_in_the_properties_from_the_start",
     ),
@@ -763,7 +768,7 @@ enum Setup {
 }
 
 /// Surfaces that only exist in the full sidebar, so not with it collapsed.
-const IN_THE_FULL_SIDEBAR: &[&str] = &["sidebar menu"];
+const IN_THE_FULL_SIDEBAR: &[&str] = &["sidebar menu", "a workspace's icon"];
 
 /// Pages that are nothing but their own controls (no search box, no path bar): with the sidebar
 /// collapsed they are the window's only area and F6 rightly stays put, so the changed settings

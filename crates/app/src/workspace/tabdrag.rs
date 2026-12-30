@@ -641,13 +641,17 @@ impl Sidebar {
                     let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
                     this.tab_drag.tabs_origin = None;
                     if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
-                        this.move_tab_to_dock_leaf(
-                            dragged_id,
-                            leaf_id,
-                            Some(pos_in_group),
-                            window,
-                            cx,
-                        );
+                        if this.dock.leaf_of_tab(dragged_id) != Some(leaf_id) {
+                            this.move_tab_to_dock_leaf(
+                                dragged_id,
+                                leaf_id,
+                                Some(pos_in_group),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            cx.notify();
+                        }
                     }
                 }),
             )

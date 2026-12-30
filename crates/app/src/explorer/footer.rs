@@ -2096,11 +2096,8 @@ impl Explorer {
     ) -> AnyElement {
         let open = self.footer.view_menu_open;
         let mode_label = active_view_label(self.view_mode);
-        let tip = crate::commands::with_key(
-            t!("footer.view_mode_tip", mode = mode_label),
-            "toggle_view_menu",
-            cx,
-        );
+        let a11y_label = t!("footer.view_mode_tip", mode = mode_label).into_owned();
+        let tip = crate::commands::with_key(&a11y_label, "toggle_view_menu", cx);
         let key_hint = crate::commands::key_now("toggle_view_menu", cx);
         let chevron = svg()
             .path(Icon::ChevronRight.path())
@@ -2119,7 +2116,7 @@ impl Explorer {
         let trigger = div()
             .id("footer-view-mode")
             .debug_selector(|| "footer-view-mode".to_owned())
-            .a11y_button(tip.clone())
+            .a11y_button(a11y_label)
             .when_some(
                 key_hint,
                 gpui::StatefulInteractiveElement::aria_keyshortcuts,

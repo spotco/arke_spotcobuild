@@ -790,7 +790,8 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
 
     // 1) Single-pane -> 2-pane via overlay Right edge drag.
     let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
-    begin_drag(cx, "tab-1".to_owned());
+    let tab1_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[1]);
+    begin_drag(cx, format!("dock-tab-{tab1_id}"));
     let right_pt = point(area.right() - px(60.), area.center().y);
     move_drag(cx, right_pt);
     assert!(cx.debug_bounds("split-drop-zone").is_some());
@@ -1151,7 +1152,8 @@ fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
 
     // Round 1: split right from single pane.
     let area = ws.update(cx, |ws, _| ws.dock_bounds().borrow().area().unwrap());
-    begin_drag(cx, "tab-1".to_owned());
+    let tab1_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[1]);
+    begin_drag(cx, format!("dock-tab-{tab1_id}"));
     drop_drag(cx, point(area.right() - px(40.), area.center().y));
     assert_dock_invariants(&ws, cx);
     assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
@@ -2166,25 +2168,28 @@ fn tab_tooltip_shows_full_path_and_copy_full_path_menu_action(cx: &mut TestAppCo
     let copy_label = t!("sidebar.copy_full_path").into_owned();
 
     // 1. Single-pane horizontal tab: hover shows full path tooltip, right-click copies full path.
+    let tab0_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[0]);
+    let tab0_sel = format!("dock-tab-{tab0_id}");
     assert_eq!(
         ws.read_with(cx, |ws, cx| ws.tab_tip(0, cx)),
         Some(deep.to_owned())
     );
-    assert_hover_tooltip(cx, "tab-0".to_owned(), deep);
-    assert_copy_full_path(cx, &shell, "tab-0", &copy_label, deep);
+    assert_hover_tooltip(cx, tab0_sel.clone(), deep);
+    assert_copy_full_path(cx, &shell, &tab0_sel, &copy_label, deep);
 
     set_copy_path_style(cx, crate::settings::CopyPathStyle::Quoted);
-    assert_copy_full_path(cx, &shell, "tab-0", &copy_label, &format!("\"{deep}\""));
+    assert_copy_full_path(cx, &shell, &tab0_sel, &copy_label, &format!("\"{deep}\""));
 
     // Non-folder page (Home): tooltip shows page title, right-click omits "Copy full path".
     set_copy_path_style(cx, crate::settings::CopyPathStyle::Plain);
     open_home(cx, true);
     settle(cx);
+    let tab1_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[1]);
     assert_eq!(
         ws.read_with(cx, |ws, cx| ws.tab_tip(1, cx)),
         Some(t!("home.title").into_owned())
     );
-    side_menus::right_click(cx, "tab-1");
+    side_menus::right_click(cx, leak_selector(format!("dock-tab-{tab1_id}")));
     let home_labels = side_menus::labels(cx).expect("home tab menu opens");
     assert!(
         !home_labels.contains(&copy_label),
@@ -2249,10 +2254,15 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
 
     // 1. Single-pane horizontal strip: pin tab 0 and verify its `×` button stays visible & closes it.
     open_more_tabs(&ws, cx, &[long_dir]);
+    let tab0_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[0]);
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     settle(cx);
-    assert_close_inside_tab(cx, "tab-0".to_owned(), "tab-close-0".to_owned());
-    let pinned_close_b = bounds_of(cx, "tab-close-0".to_owned());
+    assert_close_inside_tab(
+        cx,
+        format!("dock-tab-{tab0_id}"),
+        format!("dock-tab-close-{tab0_id}"),
+    );
+    let pinned_close_b = bounds_of(cx, format!("dock-tab-close-{tab0_id}"));
     cx.simulate_click(pinned_close_b.center(), Modifiers::none());
     settle(cx);
     assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 1);
@@ -2432,8 +2442,12 @@ fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &m
         "pinned docked tab must expose `{pinned_label}` in aria_description"
     );
 
-    // Clicking `×` on the first pinned tab closes it cleanly.
+    // Activate the first pinned tab so the scrollable strip reveals it, then clicking `×` closes it.
     let first_id = left_tabs[0];
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_tab(left, first_id, window, cx);
+    });
+    settle(cx);
     let first_close = bounds_of(cx, format!("dock-tab-close-{first_id}"));
     cx.simulate_click(first_close.center(), Modifiers::none());
     settle(cx);

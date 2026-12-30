@@ -3192,13 +3192,11 @@ fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
         gpui::Modifiers::none()
     };
     cx.run_until_parked();
-    // The sidebar collapsed to its column of icons has Home as a button there.
+    // When the sidebar is hidden (0 px), there is no open-home row; use GoHome directly.
     if cx.debug_bounds("open-home").is_none() {
-        assert!(
-            !new_tab,
-            "a new tab from the column of icons isn't needed yet"
-        );
-        press_as(cx, "Button", &t!("home.title"));
+        assert!(!new_tab, "new-tab Home click requires a visible sidebar");
+        cx.dispatch_action(crate::workspace::GoHome);
+        cx.run_until_parked();
         return;
     }
     click_drawn_with(cx, "open-home", modifiers);

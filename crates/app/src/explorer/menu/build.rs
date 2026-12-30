@@ -243,6 +243,11 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.context_menu.open.as_ref().is_some_and(|m| m.pane_menu) {
+            self.close_menu(window, cx);
+            self.context_menu.pane_menu_closed_serial = None;
+            return;
+        }
         let at = self
             .context_menu
             .pane_menu_bounds
@@ -256,7 +261,8 @@ impl Explorer {
                     crate::theme::h_bar() + crate::theme::h_ctx(),
                 )
             });
-        self.toggle_pane_menu(at, window, cx);
+        let from_toolbar = self.toolbar.focus.is_focused(window);
+        self.open_pane_menu_with(at, true, from_toolbar, window, cx);
     }
 
     pub(crate) fn toggle_pane_menu(
@@ -273,7 +279,7 @@ impl Explorer {
         if self.context_menu.pane_menu_closed_serial.take().is_some() {
             return;
         }
-        self.open_pane_menu_with(position, true, window, cx);
+        self.open_pane_menu_with(position, true, true, window, cx);
     }
 
     /// Opens the pane bar's compact hamburger menu at `position`, exposing every action
@@ -286,20 +292,20 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_pane_menu_with(position, false, window, cx);
+        self.open_pane_menu_with(position, false, false, window, cx);
     }
 
     fn open_pane_menu_with(
         &mut self,
         position: Point<Pixels>,
         by_key: bool,
+        from_toolbar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_footer_view_menu(None, cx);
         self.close_search_popup(cx);
         self.close_ops(cx);
-        let from_toolbar = self.toolbar.focus.is_focused(window);
         self.cancel_early_menu();
         self.context_menu.pane_menu_closed_serial = None;
         self.context_menu.pane_menu_suppress_click = false;

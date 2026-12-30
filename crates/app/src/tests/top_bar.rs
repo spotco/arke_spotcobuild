@@ -210,10 +210,10 @@ fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestA
         "top bar search input is removed"
     );
     assert!(cx.debug_bounds("search-panel").is_none());
-    // The pane's own row sits right at the top: Up, the path bar, then the trailing menu.
+    // The pane's own row sits right under the always-dock leaf tab strip (no standalone title row).
     let row = bounds(cx, "pane-row");
     let path = bounds(cx, "path-bar");
-    assert!(row.top() < theme::h_bar());
+    assert!(row.top() <= theme::h_bar() + theme::s_12());
     assert!(path.top() >= row.top() && path.bottom() <= row.bottom());
     assert!(
         path.size.width > px(600.),

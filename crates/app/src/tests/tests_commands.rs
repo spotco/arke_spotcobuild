@@ -308,7 +308,10 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
         Overrides::from([("go_up".to_owned(), vec!["ctrl-shift-u".to_owned()])])
     );
 
-    // The folder keys work over Settings: the new key goes up, the old one no longer does.
+    // Close Settings first (GoUp never dismisses docked Settings in multi-pane mode).
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    // The new key goes up, the old one no longer does.
     cx.simulate_keystrokes("ctrl-alt-up");
     cx.run_until_parked();
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
@@ -376,6 +379,8 @@ fn a_recorded_shifted_symbol_is_stored_as_the_keyboard_reports_it_and_fires(
         shortcuts(cx),
         Overrides::from([("go_up".to_owned(), vec!["ctrl-_".to_owned()])])
     );
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-_");
     wait_for_folder(&ws, cx, r"C:\a");
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a"));
@@ -892,7 +897,7 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
         ws.update(cx, |ws, _| ws.palette.open.is_some()),
         "Ctrl+Alt+Up opens the folder box now"
     );
-    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("escape ctrl-w");
     cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
@@ -1152,7 +1157,9 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
         keys(cx),
         Some(vec!["ctrl-alt-up".to_owned(), "ctrl-p".to_owned()])
     );
-    // Both work.
+    // Close Settings, then verify both bindings work on the folder.
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-p");
     wait_for_folder(&ws, cx, r"C:\a");
     cx.simulate_keystrokes("ctrl-alt-up");

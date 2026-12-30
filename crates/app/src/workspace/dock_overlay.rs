@@ -305,7 +305,7 @@ pub(crate) fn hit_test_dock_target(
         if let Some(paddles) = OuterPaddles::in_area(area)
             && let Some(zone) = paddles.zone_at(pos)
             && DockDragContext::allows_root_zone(zone)
-            && (!over_strip || (zone == DockZone::Top && top_edge_sliver))
+            && (!over_strip || zone != DockZone::Top || top_edge_sliver)
         {
             return Some(DockDropTarget::Root { zone });
         }
