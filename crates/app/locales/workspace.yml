@@ -3815,6 +3815,96 @@ cmd.cycle_folder_order:
   uk: Перемкнути порядок папок
   sk: Prepnúť poradie priečinkov
   cs: Přepnout pořadí složek
+cmd.toggle_preview_pane:
+  en: Toggle preview pane
+  zh-TW: 切換預覽窗格
+  zh-CN: 切换预览窗格
+  de: Vorschaubereich umschalten
+  es: Alternar panel de vista previa
+  pt-BR: Alternar painel de visualização
+  ja: プレビュー ウィンドウを切り替え
+  ru: "Переключить область просмотра"
+  fr: "Afficher ou masquer le volet d’aperçu"
+  ko: "미리 보기 창 전환"
+  th: "สลับบานหน้าต่างแสดงตัวอย่าง"
+  vi: Bật/tắt khung xem trước
+  it: Mostra o nascondi riquadro anteprima
+  pl: Przełącz okienko podglądu
+  uk: Перемкнути панель перегляду
+  sk: Prepnúť panel ukážky
+  cs: Přepnout podokno náhledu
+cmd.toggle_operations:
+  en: Toggle file operations
+  zh-TW: 切換檔案操作紀錄
+  zh-CN: 切换文件操作记录
+  de: Dateivorgänge umschalten
+  es: Alternar operaciones de archivos
+  pt-BR: Alternar operações de arquivos
+  ja: ファイル操作履歴を切り替え
+  ru: "Переключить операции с файлами"
+  fr: "Afficher ou masquer les opérations sur les fichiers"
+  ko: "파일 작업 기록 전환"
+  th: "สลับรายการการทำงานของไฟล์"
+  vi: Bật/tắt lịch sử thao tác tệp
+  it: Mostra o nascondi operazioni sui file
+  pl: Przełącz operacje na plikach
+  uk: Перемкнути операції з файлами
+  sk: Prepnúť operácie so súbormi
+  cs: Přepnout operace se soubory
+cmd.toggle_keep_pane_filter:
+  en: Keep pane filter when navigating
+  zh-TW: 導覽時保留窗格篩選
+  zh-CN: 导航时保留窗格筛选
+  de: Fensterfilter beim Navigieren beibehalten
+  es: Mantener filtro del panel al navegar
+  pt-BR: Manter filtro do painel ao navegar
+  ja: 移動時にペインのフィルターを維持
+  ru: "Сохранять фильтр панели при переходе"
+  fr: "Conserver le filtre du volet lors de la navigation"
+  ko: "이동 시 창 필터 유지"
+  th: "คงตัวกรองบานหน้าต่างไว้เมื่อนำทาง"
+  vi: Giữ bộ lọc ngăn khi điều hướng
+  it: Mantieni il filtro del riquadro durante la navigazione
+  pl: Zachowaj filtr panelu podczas nawigacji
+  uk: Зберігати фільтр панелі під час навігації
+  sk: Ponechať filter panela pri navigácii
+  cs: Zachovat filtr panelu při navigaci
+cmd.toggle_view_menu:
+  en: Open view mode menu
+  zh-TW: 開啟檢視模式選單
+  zh-CN: 打开视图模式菜单
+  de: Ansichtsmodus-Menü öffnen
+  es: Abrir menú de modo de vista
+  pt-BR: Abrir menu de modo de exibição
+  ja: 表示モードメニューを開く
+  ru: "Открыть меню режима просмотра"
+  fr: "Ouvrir le menu du mode d’affichage"
+  ko: "보기 모드 메뉴 열기"
+  th: "เปิดเมนูโหมดมุมมอง"
+  vi: Mở menu chế độ xem
+  it: Apri menu modalità di visualizzazione
+  pl: Otwórz menu trybu widoku
+  uk: Відкрити меню режиму перегляду
+  sk: Otvoriť ponuku režimu zobrazenia
+  cs: Otevřít nabídku režimu zobrazení
+cmd.toggle_pane_menu:
+  en: Open pane menu
+  zh-TW: 開啟窗格選單
+  zh-CN: 打开窗格菜单
+  de: Fenstermenü öffnen
+  es: Abrir menú del panel
+  pt-BR: Abrir menu do painel
+  ja: ペインメニューを開く
+  ru: "Открыть меню панели"
+  fr: "Ouvrir le menu du volet"
+  ko: "창 메뉴 열기"
+  th: "เปิดเมนูบานหน้าต่าง"
+  vi: Mở menu ngăn
+  it: Apri menu del riquadro
+  pl: Otwórz menu panelu
+  uk: Відкрити меню панелі
+  sk: Otvoriť ponuku panela
+  cs: Otevřít nabídku panelu
 cmd.focus_search:
   en: Search subfolders
   zh-TW: 搜尋子資料夾

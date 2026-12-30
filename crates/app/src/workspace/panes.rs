@@ -307,6 +307,16 @@ impl Workspace {
             };
             view.update(cx, |e, cx| e.set_pane_info(info, cx));
         }
+        // Operations history is window-wide; dismiss any open flyout on inactive panes/tabs so
+        // switching away and back never resurrects a stale flyout.
+        let active_id = self.active_view().entity_id();
+        for tab in &self.tabs {
+            for pane in &tab.panes {
+                if pane.view.entity_id() != active_id && pane.view.read(cx).ops_is_open() {
+                    pane.view.update(cx, |e, _| e.dismiss_ops_immediately());
+                }
+            }
+        }
         self.shared_preview = shared;
         self.note_panes_drawn(cx);
     }

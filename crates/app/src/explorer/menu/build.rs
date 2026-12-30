@@ -236,6 +236,29 @@ impl Explorer {
 
     /// Toggles the pane bar's compact hamburger menu (keyboard / screen reader activation):
     /// closes it if already open, otherwise opens it at `position`.
+    /// Action handler for `TogglePaneMenu` (`Alt+E`).
+    pub(in crate::explorer) fn toggle_pane_menu_action(
+        &mut self,
+        _: &super::super::TogglePaneMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .context_menu
+            .pane_menu_bounds
+            .get()
+            .map(|b| gpui::point(b.left(), b.bottom()))
+            .or_else(|| self.toolbar_button_anchor())
+            .unwrap_or_else(|| {
+                let size = window.viewport_size();
+                gpui::point(
+                    size.width - crate::theme::s_12(),
+                    crate::theme::h_bar() + crate::theme::h_ctx(),
+                )
+            });
+        self.toggle_pane_menu(at, window, cx);
+    }
+
     pub(crate) fn toggle_pane_menu(
         &mut self,
         position: Point<Pixels>,
@@ -274,6 +297,9 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.close_footer_view_menu(None, cx);
+        self.close_search_popup(cx);
+        self.close_ops(cx);
+        let from_toolbar = self.toolbar.focus.is_focused(window);
         self.cancel_early_menu();
         self.context_menu.pane_menu_closed_serial = None;
         self.context_menu.pane_menu_suppress_click = false;
@@ -289,7 +315,11 @@ impl Explorer {
         let mut menu = ContextMenu::new(position, entries, focus, targets, Some(&**cx));
         menu.pane_menu = true;
         if by_key {
-            menu.back = Some(self.toolbar.focus.clone());
+            menu.back = Some(if from_toolbar {
+                self.toolbar.focus.clone()
+            } else {
+                self.list_focus.clone()
+            });
             menu.highlighted = menu.entries.iter().position(MenuEntry::selectable);
             menu.keyboard = true;
             menu.cues = Cues::opened(true, menu.cues.shown());
@@ -318,7 +348,7 @@ impl Explorer {
         entries.push(MenuEntry::Separator);
         entries.push(checked_item(
             t!("settings.preview"),
-            None,
+            KEYED,
             C::TogglePreview,
             self.display.preview_pane,
         ));
@@ -448,7 +478,7 @@ impl Explorer {
             if self.view_mode == ViewMode::Details {
                 children.push(checked_item(
                     t!("settings.details_tree"),
-                    None,
+                    KEYED,
                     C::ToggleDetailsTree,
                     details_tree,
                 ));

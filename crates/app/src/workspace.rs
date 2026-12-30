@@ -162,8 +162,12 @@ actions!(
         SelectDifferences,
         /// The list of the saved workspaces.
         OpenWorkspaces,
-        /// Collapses the sidebar to a column of icons, or expands it (Ctrl+B, #91).
+        /// Hides or shows the sidebar (Ctrl+B, #91).
         ToggleSidebar,
+        /// Alt+P: toggles the preview pane (shared across panes in multi-pane mode).
+        TogglePreviewPane,
+        /// Alt+O: toggles the File Operations history flyout.
+        ToggleOperations,
         /// The welcome page (`workspace/welcome.rs`), again, in a tab of its own.
         OpenSetupGuide,
         /// "Open folders in Arke", on or off, as the notification area icon's menu has it (#2491).
@@ -210,12 +214,15 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-down", FocusPaneDown, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),
+        KeyBinding::new("ctrl-alt-shift-t", ReopenClosedTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
         KeyBinding::new("ctrl-shift-tab", PrevTab, ctx),
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
+        KeyBinding::new("alt-p", TogglePreviewPane, ctx),
+        KeyBinding::new("alt-o", ToggleOperations, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
         KeyBinding::new("ctrl-`", sidebar_keys::FocusSidebarFavorites, ctx),

@@ -1667,12 +1667,12 @@ fn spotco_default_hotkeys_fire_expected_actions(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     crate::instance::take_new_windows();
 
-    // Unbound commands by default.
-    assert!(
+    // Reopen closed tab uses Ctrl+Alt+Shift+T; new_folder stays unbound (Ctrl+N opens New Item picker).
+    assert_eq!(
         crate::commands::find("reopen_closed_tab")
             .unwrap()
-            .default_keys()
-            .is_empty()
+            .default_keys(),
+        &["ctrl-alt-shift-t"]
     );
     assert!(
         crate::commands::find("new_folder")

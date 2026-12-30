@@ -193,8 +193,8 @@ impl Explorer {
         (start, sweep)
     }
 
-    /// Opens or closes the list from its button; closing it there fades it out.
-    fn toggle_ops(&mut self, cx: &mut Context<Self>) {
+    /// Opens or closes the list from its button or shortcut; closing it fades it out.
+    pub(crate) fn toggle_ops(&mut self, cx: &mut Context<Self>) {
         if !self.close_ops(cx) {
             self.open_ops(cx);
         }
@@ -225,6 +225,19 @@ impl Explorer {
             cx.notify();
         }
         live
+    }
+
+    /// Whether the operations flyout is open or fading out (used when switching panes/tabs).
+    pub(crate) const fn ops_is_open(&self) -> bool {
+        self.ops_list.open || self.ops_list.closing.is_some()
+    }
+
+    /// Closes the operations flyout immediately without a leave fade (used when another pane or
+    /// tab becomes active so the flyout never resurrects when switching back).
+    pub(crate) fn dismiss_ops_immediately(&mut self) {
+        self.ops_list.open = false;
+        self.ops_list.closing = None;
+        self.ops_list.context_menu = None;
     }
 
     /// Dismisses the list (its button or a click outside): it fades out. Returns whether it was
@@ -290,11 +303,12 @@ impl Explorer {
             .filter(|failed| *failed)
             .or_else(|| OpCenter::asking_admin(cx).then_some(false));
         let open = self.ops_list.is_open();
-        let tip = if running.is_empty() {
-            t!("ops.center_title").into_owned()
+        let base_tip = if running.is_empty() {
+            t!("ops.center_title")
         } else {
-            t!("ops.center_running", count = running.len()).into_owned()
+            t!("ops.center_running", count = running.len())
         };
+        let tip = crate::commands::with_key(base_tip, "toggle_operations", cx);
         let busy = !running.is_empty();
         // Speed next to the ring (first running job with a known speed)
         let speed = jobs
@@ -527,10 +541,15 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let busy = ring.is_some();
     let glyph = trigger_glyph(ring, open);
+    let key_hint = crate::commands::key_now("toggle_operations", cx);
     let base = div()
         .id("op-center")
         .debug_selector(|| "op-center".to_owned())
         .a11y_button(tip.clone())
+        .when_some(
+            key_hint,
+            gpui::StatefulInteractiveElement::aria_keyshortcuts,
+        )
         .a11y_open_close(open, cx.entity().downgrade(), |this, _, cx| {
             this.toggle_ops(cx);
         })

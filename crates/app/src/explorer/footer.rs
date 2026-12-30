@@ -35,9 +35,9 @@ use rust_i18n::t;
 
 use super::{
     ApplyPaneFilter, CycleFolderSortOrder, Explorer, FocusPaneFilter, FocusPaneSubfolders,
-    IconSize, ToggleShowFiles, ToggleShowFolders, ToggleSubfolders, ViewColumns, ViewDetails,
-    ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewList, ViewMode,
-    ViewPhotos, same_folder,
+    IconSize, ToggleKeepPaneFilter, ToggleShowFiles, ToggleShowFolders, ToggleSubfolders,
+    ToggleViewMenu, ViewColumns, ViewDetails, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium,
+    ViewIconsSmall, ViewList, ViewMode, ViewPhotos, same_folder,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -1089,12 +1089,18 @@ impl Explorer {
 
         let pin_item = (show_filter_actions && (expanded || !ultra_compact)).then(|| {
             let pinned = self.footer.keep_filter_on_nav;
-            let tip = if pinned {
+            let state_tip = if pinned {
                 t!("footer.filter_retain")
             } else {
                 t!("footer.filter_reset")
-            }
-            .into_owned();
+            };
+            let cmd_tip = crate::commands::with_key(
+                t!("cmd.toggle_keep_pane_filter"),
+                "toggle_keep_pane_filter",
+                cx,
+            );
+            let tip = format!("{state_tip}\n{cmd_tip}");
+            let key_hint = crate::commands::key_now("toggle_keep_pane_filter", cx);
             let weak = cx.entity().downgrade();
             let entity = cx.entity();
             Self::render_filter_action_item_with_tooltip(
@@ -1103,12 +1109,19 @@ impl Explorer {
                 pinned,
                 Some(pinned),
                 tip,
-                crate::workspace::live_tooltip(entity, |this, _| {
-                    if this.footer.keep_filter_on_nav {
-                        t!("footer.filter_retain").into_owned().into()
+                key_hint,
+                crate::workspace::live_tooltip(entity, |this, cx| {
+                    let state_tip = if this.footer.keep_filter_on_nav {
+                        t!("footer.filter_retain")
                     } else {
-                        t!("footer.filter_reset").into_owned().into()
-                    }
+                        t!("footer.filter_reset")
+                    };
+                    let cmd_tip = crate::commands::with_key(
+                        t!("cmd.toggle_keep_pane_filter"),
+                        "toggle_keep_pane_filter",
+                        cx,
+                    );
+                    format!("{state_tip}\n{cmd_tip}").into()
                 }),
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1232,6 +1245,7 @@ impl Explorer {
             accent,
             toggled,
             tip,
+            None,
             tooltip_builder,
             on_click,
             on_a11y_click,
@@ -1248,6 +1262,7 @@ impl Explorer {
         accent: bool,
         toggled: Option<bool>,
         tip: String,
+        key_hint: Option<String>,
         tooltip_builder: impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -1256,6 +1271,10 @@ impl Explorer {
             .id(id)
             .debug_selector(|| id.to_owned())
             .a11y(gpui::Role::Button, tip)
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .a11y_on_click(on_a11y_click)
             .h(theme::s_20())
             .w(theme::s_20())
@@ -1423,24 +1442,68 @@ impl Explorer {
         Some((folders, entries.len() - folders))
     }
 
-    /// Action handler for `ToggleShowFiles` (`Ctrl+Shift+S`).
+    /// Whether the footer category toggles (Folders / Files) are currently available on screen.
+    fn category_toggles_shown(&self) -> bool {
+        let blank_disc = !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty());
+        self.display.status_chip && (self.search.mode || self.failed.is_none()) && !blank_disc
+    }
+
+    /// Action handler for `ToggleShowFiles` (`Ctrl+Shift+I`).
     pub(super) fn toggle_show_files_action(
         &mut self,
         _: &ToggleShowFiles,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.category_toggles_shown() {
+            return;
+        }
         self.toggle_show_files(cx);
     }
 
-    /// Action handler for `ToggleShowFolders` (`Ctrl+Alt+Shift+S`).
+    /// Action handler for `ToggleShowFolders` (`Ctrl+I`).
     pub(super) fn toggle_show_folders_action(
         &mut self,
         _: &ToggleShowFolders,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.category_toggles_shown() {
+            return;
+        }
         self.toggle_show_folders(cx);
+    }
+
+    /// Action handler for `ToggleKeepPaneFilter` (`Alt+K`).
+    pub(super) fn toggle_keep_filter_action(
+        &mut self,
+        _: &ToggleKeepPaneFilter,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pane_filter_shown() {
+            return;
+        }
+        self.toggle_keep_filter_on_nav(cx);
+    }
+
+    /// Action handler for `ToggleViewMenu` (`Alt+V`).
+    pub(super) fn toggle_view_menu_action(
+        &mut self,
+        _: &ToggleViewMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.footer.view_menu_open {
+            self.close_footer_view_menu(Some(window), cx);
+            return;
+        }
+        if !self.category_toggles_shown() || self.search.mode {
+            return;
+        }
+        self.toggle_footer_view_menu(true, window, cx);
     }
 
     /// Toggles visibility of folder rows in this pane only.
@@ -1586,6 +1649,8 @@ impl Explorer {
         }
         self.close_view_options(cx);
         self.close_sort_options(cx);
+        self.close_search_popup(cx);
+        self.close_ops(cx);
         self.footer.view_menu_open = true;
         self.footer.view_menu_closing = None;
         self.footer.view_menu_keyboard = by_key;
@@ -1743,12 +1808,15 @@ impl Explorer {
                 }
                 None => format_count(folders),
             };
-            let tip = if active {
+            let state_tip = if active {
                 t!("footer.folders_shown", count = count_text)
             } else {
                 t!("footer.folders_hidden", count = count_text)
-            }
-            .into_owned();
+            };
+            let cmd_tip =
+                crate::commands::with_key(t!("cmd.toggle_show_folders"), "toggle_show_folders", cx);
+            let tip = format!("{state_tip}\n{cmd_tip}");
+            let key_hint = crate::commands::key_now("toggle_show_folders", cx);
             let weak = cx.entity().downgrade();
             let entity = cx.entity();
             Self::render_category_item(
@@ -1762,7 +1830,8 @@ impl Explorer {
                 active,
                 ultra_compact,
                 tip,
-                crate::workspace::live_tooltip(entity, |this, _| {
+                key_hint,
+                crate::workspace::live_tooltip(entity, |this, cx| {
                     let count_text = this
                         .category_counts()
                         .map(|(folders, _)| {
@@ -1779,15 +1848,17 @@ impl Explorer {
                             }
                         })
                         .unwrap_or_default();
-                    if this.footer.show_folders {
+                    let state_tip = if this.footer.show_folders {
                         t!("footer.folders_shown", count = count_text)
-                            .into_owned()
-                            .into()
                     } else {
                         t!("footer.folders_hidden", count = count_text)
-                            .into_owned()
-                            .into()
-                    }
+                    };
+                    let cmd_tip = crate::commands::with_key(
+                        t!("cmd.toggle_show_folders"),
+                        "toggle_show_folders",
+                        cx,
+                    );
+                    format!("{state_tip}\n{cmd_tip}").into()
                 }),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_folders(cx)),
                 move |_, cx| {
@@ -1804,12 +1875,15 @@ impl Explorer {
                 }
                 None => format_count(files),
             };
-            let tip = if active {
+            let state_tip = if active {
                 t!("footer.files_shown", count = count_text)
             } else {
                 t!("footer.files_hidden", count = count_text)
-            }
-            .into_owned();
+            };
+            let cmd_tip =
+                crate::commands::with_key(t!("cmd.toggle_show_files"), "toggle_show_files", cx);
+            let tip = format!("{state_tip}\n{cmd_tip}");
+            let key_hint = crate::commands::key_now("toggle_show_files", cx);
             let weak = cx.entity().downgrade();
             let entity = cx.entity();
             Self::render_category_item(
@@ -1823,7 +1897,8 @@ impl Explorer {
                 active,
                 ultra_compact,
                 tip,
-                crate::workspace::live_tooltip(entity, |this, _| {
+                key_hint,
+                crate::workspace::live_tooltip(entity, |this, cx| {
                     let count_text = this
                         .category_counts()
                         .map(|(_, files)| {
@@ -1838,15 +1913,17 @@ impl Explorer {
                             }
                         })
                         .unwrap_or_default();
-                    if this.footer.show_files {
+                    let state_tip = if this.footer.show_files {
                         t!("footer.files_shown", count = count_text)
-                            .into_owned()
-                            .into()
                     } else {
                         t!("footer.files_hidden", count = count_text)
-                            .into_owned()
-                            .into()
-                    }
+                    };
+                    let cmd_tip = crate::commands::with_key(
+                        t!("cmd.toggle_show_files"),
+                        "toggle_show_files",
+                        cx,
+                    );
+                    format!("{state_tip}\n{cmd_tip}").into()
                 }),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_files(cx)),
                 move |_, cx| {
@@ -1952,6 +2029,7 @@ impl Explorer {
         active: bool,
         ultra_compact: bool,
         tip: String,
+        key_hint: Option<String>,
         tooltip_builder: impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -1966,6 +2044,10 @@ impl Explorer {
             .debug_selector(|| id.to_owned())
             .a11y(gpui::Role::Button, tip)
             .aria_toggled(crate::a11y::toggled(active))
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .a11y_on_click(on_a11y_click)
             .h(theme::s_20())
             .px(if ultra_compact {
@@ -2018,7 +2100,12 @@ impl Explorer {
     ) -> AnyElement {
         let open = self.footer.view_menu_open;
         let mode_label = active_view_label(self.view_mode);
-        let tip = t!("footer.view_mode_tip", mode = mode_label).into_owned();
+        let tip = crate::commands::with_key(
+            t!("footer.view_mode_tip", mode = mode_label),
+            "toggle_view_menu",
+            cx,
+        );
+        let key_hint = crate::commands::key_now("toggle_view_menu", cx);
         let chevron = svg()
             .path(Icon::ChevronRight.path())
             .size(theme::icon_sm())
@@ -2037,6 +2124,10 @@ impl Explorer {
             .id("footer-view-mode")
             .debug_selector(|| "footer-view-mode".to_owned())
             .a11y_button(tip.clone())
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .a11y_open_close(open, cx.entity().downgrade(), |this, window, cx| {
                 this.toggle_footer_view_menu(true, window, cx);
             })

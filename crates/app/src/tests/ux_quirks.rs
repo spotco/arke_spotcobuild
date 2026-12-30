@@ -1038,3 +1038,243 @@ fn qa_8d_nested_folder_sizes_compute_under_ctrl_e_subfolders(cx: &mut TestAppCon
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// All spotcobuild features have unique configurable default keybinds that fire cleanly and
+/// handle edge cases:
+/// - `Ctrl+I` (toggle folders), `Ctrl+Shift+I` (toggle files), `Ctrl+Alt+Shift+I` (cycle folder order),
+/// - `Alt+K` (keep pane filter — including while typing in pane filter), `Alt+V` (open view mode
+///   flyout — closing any open `Alt+F` search popup), `Alt+E` (open pane menu, Escape returns to list),
+/// - `Ctrl+I` / `Ctrl+Shift+I` / `Alt+K` / `Alt+V` no-op when the status bar is hidden,
+/// - `Alt+P` (toggle preview pane in single and 2-pane split), `Alt+O` (toggle file operations on
+///   folder, Settings, hidden sidebar, Escape dismissal, and no resurrection across pane switches),
+/// - `Ctrl+Alt+Shift+T` (reopen closed tab).
+#[gpui::test]
+fn spotcobuild_new_feature_keybinds_are_unique_and_fire(cx: &mut TestAppContext) {
+    let (ws, view, _fs, _shell, cx) = open_ws(cx);
+
+    // Ctrl+I toggles folders; Ctrl+Shift+I toggles files.
+    assert!(view.read_with(cx, |v, _| v.footer.show_folders && v.footer.show_files));
+    cx.simulate_keystrokes("ctrl-i");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| !v.footer.show_folders && v.footer.show_files));
+    cx.simulate_keystrokes("ctrl-i");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.show_folders));
+
+    cx.simulate_keystrokes("ctrl-shift-i");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.show_folders && !v.footer.show_files));
+    cx.simulate_keystrokes("ctrl-shift-i");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.show_files));
+
+    // Ctrl+Alt+Shift+I cycles folder sort order.
+    screen::connect(cx);
+    let sort_label = |cx: &mut VisualTestContext| {
+        screen::Screen::read(cx)
+            .with_role("Button")
+            .find(|n| {
+                n.json()["element_id"]
+                    .as_str()
+                    .is_some_and(|id| id.contains("footer-folder-order"))
+            })
+            .map(|n| n.label().to_owned())
+            .expect("footer-folder-order in a11y tree")
+    };
+    let before = sort_label(cx);
+    cx.simulate_keystrokes("ctrl-alt-shift-i");
+    settle(cx);
+    assert_ne!(
+        sort_label(cx),
+        before,
+        "Ctrl+Alt+Shift+I must cycle folder sort order"
+    );
+
+    // Alt+K toggles keep_filter_on_nav from both the list and while focused inside pane-filter-box.
+    assert!(!view.read_with(cx, |v, _| v.footer.keep_filter_on_nav));
+    cx.simulate_keystrokes("alt-k");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.footer.keep_filter_on_nav));
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    assert!(
+        cx.update(|w, cx| {
+            view.read(cx)
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(w)
+        }),
+        "Ctrl+F focuses pane-filter-box"
+    );
+    cx.simulate_keystrokes("alt-k");
+    settle(cx);
+    assert!(
+        !view.read_with(cx, |v, _| v.footer.keep_filter_on_nav),
+        "Alt+K inside pane-filter-box must toggle keep_filter_on_nav"
+    );
+    assert!(
+        cx.update(|w, cx| {
+            view.read(cx)
+                .footer
+                .filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(w)
+        }),
+        "Alt+K must keep focus inside pane-filter-box"
+    );
+
+    // Alt+V opens view mode flyout from focused pane-filter-box and dismisses cleanly on Escape.
+    assert!(cx.debug_bounds("footer-view-menu").is_none());
+    cx.simulate_keystrokes("alt-v");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_some(),
+        "Alt+V opens view mode flyout from pane-filter-box"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-view-menu").is_none());
+
+    // Alt+V closes an open Alt+F search popup rather than stacking over it.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("search-panel").is_some(),
+        "Alt+F must open search-panel"
+    );
+    cx.simulate_keystrokes("alt-v");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("footer-view-menu").is_some(),
+        "Alt+V opens view mode flyout"
+    );
+    assert!(
+        cx.debug_bounds("search-panel").is_none(),
+        "Alt+V must close an open Alt+F search popup"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("footer-view-menu").is_none());
+
+    // Alt+E opens the pane hamburger menu and Escape returns focus to the file list.
+    cx.simulate_keystrokes("alt-e");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.context_menu.open.is_some()),
+        "Alt+E must open pane menu"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.context_menu.open.is_none()),
+        "Escape must close pane menu"
+    );
+    assert!(
+        cx.update(|w, cx| view.read(cx).focus_handle(cx).is_focused(w)),
+        "Escape from Alt+E pane menu must return focus to file list"
+    );
+
+    // Footer shortcuts no-op when the status bar (`status_chip`) is turned off.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-i ctrl-shift-i alt-k alt-v");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| {
+            v.footer.show_folders
+                && v.footer.show_files
+                && !v.footer.keep_filter_on_nav
+                && !v.footer.view_menu_open
+        }),
+        "Footer shortcuts must no-op when status_chip is hidden"
+    );
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = true, cx));
+    });
+    settle(cx);
+
+    // Alt+O toggles File Operations via Alt+O and Escape, works on Settings and hidden sidebar.
+    assert!(!view.read_with(cx, |v, _| v.ops_list.is_open()));
+    cx.simulate_keystrokes("alt-o");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.ops_list.is_open()),
+        "Alt+O must open File Operations"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(
+        !view.read_with(cx, |v, _| v.ops_list.is_open()),
+        "Escape must dismiss File Operations"
+    );
+
+    // Alt+O works on Settings and with sidebar hidden (Ctrl+B).
+    cx.simulate_keystrokes("ctrl-b alt-o");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.ops_list.is_open()),
+        "Alt+O must open File Operations with sidebar hidden"
+    );
+    cx.simulate_keystrokes("alt-o ctrl-b");
+    settle(cx);
+    assert!(!view.read_with(cx, |v, _| v.ops_list.is_open()));
+
+    cx.simulate_keystrokes("ctrl-, alt-o");
+    settle(cx);
+    assert!(
+        ws.read_with(cx, |ws, cx| ws.active_view().read(cx).ops_list.is_open()),
+        "Alt+O must open File Operations on Settings page"
+    );
+    cx.simulate_keystrokes("escape ctrl-w");
+    settle(cx);
+
+    // Split beside (Ctrl+Shift+T): Alt+P toggles shared preview, and Alt+O does not resurrect
+    // across split-pane switches.
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    let preview_before =
+        cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.preview_pane);
+    cx.simulate_keystrokes("alt-p");
+    settle(cx);
+    let preview_after = cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.preview_pane);
+    assert_ne!(
+        preview_before, preview_after,
+        "Alt+P must toggle preview_pane in split view"
+    );
+    cx.simulate_keystrokes("alt-p");
+    settle(cx);
+
+    cx.simulate_keystrokes("alt-o");
+    settle(cx);
+    assert!(ws.read_with(cx, |ws, cx| ws.active_view().read(cx).ops_list.is_open()));
+    // Switch to left pane, then back to right pane: operations flyout must stay closed.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert!(
+        !ws.read_with(cx, |ws, cx| ws.active_view().read(cx).ops_list.is_open()),
+        "Switching panes and back must not resurrect a closed/abandoned File Operations flyout"
+    );
+
+    // Close the split pane, then Ctrl+Alt+Shift+T reopens the closed tab.
+    let count_before_close = ws.read_with(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("ctrl-w");
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.tab_views().count()),
+        count_before_close - 1
+    );
+    cx.simulate_keystrokes("ctrl-alt-shift-t");
+    settle(cx);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.tab_views().count()),
+        count_before_close,
+        "Ctrl+Alt+Shift+T must reopen the closed tab"
+    );
+}

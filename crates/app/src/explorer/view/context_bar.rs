@@ -332,12 +332,18 @@ impl Explorer {
     ) -> AnyElement {
         let open = self.context_menu.open.as_ref().is_some_and(|m| m.pane_menu);
         let probe = Rc::clone(&self.context_menu.pane_menu_bounds);
-        crate::components::IconButton::new("pane-menu", Icon::Hamburger, t!("sel.more"))
+        let tip = crate::commands::with_key(t!("sel.more"), "toggle_pane_menu", cx);
+        let key_hint = crate::commands::key_now("toggle_pane_menu", cx);
+        crate::components::IconButton::new("pane-menu", Icon::Hamburger, tip.clone())
             .size(crate::components::IconButtonSize::Medium)
             .quiet()
             .into_div()
             .debug_selector(|| "pane-menu".to_owned())
-            .when(!open, |d| d.tooltip_below(t!("sel.more").to_string()))
+            .when_some(
+                key_hint,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
+            .when(!open, |d| d.tooltip_below(tip))
             .child(
                 gpui::canvas(
                     move |bounds, _, _| probe.set(Some(bounds)),
@@ -1264,13 +1270,22 @@ fn action_button(
 /// Toggle the side preview pane (setting shared by all tabs).
 fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
     use crate::settings::SettingsStore;
-    // Names the key of Quick Look as it is now; with none, only the pane.
-    let tip = match crate::commands::key_now("quick_look", cx) {
-        Some(shortcut) => t!("ctx.preview", shortcut = shortcut).into_owned(),
-        None => t!("settings.preview").into_owned(),
+    let preview_tip = crate::commands::with_key(t!("settings.preview"), "toggle_preview_pane", cx);
+    let tip = if crate::commands::key_now("quick_look", cx).is_some() {
+        format!(
+            "{preview_tip}\n{}",
+            crate::commands::with_key(t!("cmd.quick_look"), "quick_look", cx)
+        )
+    } else {
+        preview_tip
     };
+    let key_hint = crate::commands::key_now("toggle_preview_pane", cx);
     crate::components::Toggle::new("toggle-preview", Icon::Preview, tip.clone(), on)
         .into_div()
+        .when_some(
+            key_hint,
+            gpui::StatefulInteractiveElement::aria_keyshortcuts,
+        )
         .toolbar_button(
             "toggle-preview",
             cx.listener(move |_, _: &ClickEvent, _, cx| {

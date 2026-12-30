@@ -225,7 +225,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "reopen_closed_tab",
         WORKSPACE,
-        [],
+        ["ctrl-alt-shift-t"],
         crate::workspace::ReopenClosedTab
     ),
     command!(
@@ -303,6 +303,18 @@ pub(crate) static COMMANDS: &[Command] = &[
         WORKSPACE,
         ["ctrl-b"],
         crate::workspace::ToggleSidebar
+    ),
+    command!(
+        "toggle_preview_pane",
+        WORKSPACE,
+        ["alt-p"],
+        crate::workspace::TogglePreviewPane
+    ),
+    command!(
+        "toggle_operations",
+        WORKSPACE,
+        ["alt-o"],
+        crate::workspace::ToggleOperations
     ),
     command!(
         "focus_next_region",
@@ -435,22 +447,40 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::ToggleSubfolders
     ),
     command!(
-        "toggle_show_files",
-        EXPLORER,
-        ["ctrl-shift-s"],
-        crate::explorer::ToggleShowFiles
-    ),
-    command!(
         "toggle_show_folders",
         EXPLORER,
-        ["ctrl-alt-shift-s"],
+        ["ctrl-i"],
         crate::explorer::ToggleShowFolders
+    ),
+    command!(
+        "toggle_show_files",
+        EXPLORER,
+        ["ctrl-shift-i"],
+        crate::explorer::ToggleShowFiles
     ),
     command!(
         "cycle_folder_order",
         EXPLORER,
-        [],
+        ["ctrl-alt-shift-i"],
         crate::explorer::CycleFolderSortOrder
+    ),
+    command!(
+        "toggle_keep_pane_filter",
+        EXPLORER,
+        ["alt-k"],
+        crate::explorer::ToggleKeepPaneFilter
+    ),
+    command!(
+        "toggle_view_menu",
+        EXPLORER,
+        ["alt-v"],
+        crate::explorer::ToggleViewMenu
+    ),
+    command!(
+        "toggle_pane_menu",
+        EXPLORER,
+        ["alt-e"],
+        crate::explorer::TogglePaneMenu
     ),
     command!(
         "focus_search",
@@ -742,6 +772,8 @@ const MOVES_FOCUS: &[&str] = &[
     "focus_pane_up",
     "focus_pane_down",
     "show_shelf",
+    "toggle_view_menu",
+    "toggle_pane_menu",
 ];
 
 /// Whether running command `id` moves keyboard focus into Arke's window.

@@ -16,8 +16,9 @@ use super::tooltips::{note_drop, note_menu_open};
 use super::{
     ClearShelf, CompareFolders, DraggedTab, DuplicateTab, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, GoHome, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
-    SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes, ToggleSplit,
-    ToggleSyncBrowsing, Workspace, drag_area, strip_drag_area, tabmove, tabstrip,
+    SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes,
+    ToggleOperations, TogglePreviewPane, ToggleSplit, ToggleSyncBrowsing, Workspace, drag_area,
+    strip_drag_area, tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
 use crate::theme::{self, UiFont as _};
@@ -169,6 +170,16 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(|_, _: &TogglePreviewPane, _, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.preview_pane = !st.preview_pane, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleOperations, _, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.toggle_ops(cx));
+                cx.notify();
+            }))
             .on_action(cx.listener(Self::edit_layout))
             .on_action(cx.listener(Self::read_status_line))
             .on_action(cx.listener(Self::show_shelf))

@@ -3306,25 +3306,6 @@ dnd.open_with:
   uk: "Відкрити за допомогою: «%{dest}»"
   sk: "Otvoriť v programe: „%{dest}“"
   cs: "Otevřít v: „%{dest}“"
-# ─── Preview
-ctx.preview:
-  en: "Preview pane (%{shortcut} for quick look)"
-  zh-TW: "預覽窗格（%{shortcut} 快速預覽）"
-  zh-CN: "预览窗格（%{shortcut} 快速预览）"
-  de: Vorschaubereich (%{shortcut} für Schnellansicht)
-  es: Panel de vista previa (%{shortcut} para vista rápida)
-  pt-BR: Painel de visualização (%{shortcut} para visualização rápida)
-  ja: プレビュー ウィンドウ (%{shortcut} でクイック表示)
-  ru: "Область просмотра (%{shortcut} — быстрый просмотр)"
-  fr: "Volet d'aperçu (%{shortcut} pour l'aperçu rapide)"
-  ko: "미리 보기 창 (%{shortcut}: 빠른 미리 보기)"
-  th: "บานหน้าต่างแสดงตัวอย่าง (%{shortcut} เพื่อดูด่วน)"
-  vi: Ngăn xem trước (%{shortcut} để xem nhanh)
-  it: Riquadro di anteprima (%{shortcut} per l’anteprima rapida)
-  pl: "Okienko podglądu (%{shortcut}: szybki podgląd)"
-  uk: Область перегляду (%{shortcut} — швидкий перегляд)
-  sk: Panel ukážky (%{shortcut} – rýchla ukážka)
-  cs: "Panel náhledu (%{shortcut}: rychlý náhled)"
 # ─── Photo wall (#289)
 ctx.view_photos:
   en: "Photos"

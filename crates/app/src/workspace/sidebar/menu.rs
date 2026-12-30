@@ -1527,6 +1527,7 @@ impl Workspace {
                 key("close_tab")
             }
             A::CloseSide(ix) if *ix == self.active => key("close_tab"),
+            A::DuplicateTab(ix) if *ix == self.active => key("duplicate_tab"),
             A::ReopenClosedTab => key("reopen_closed_tab"),
             A::OpenSettings => key("open_settings"),
             A::OpenCommandPalette => key("command_palette"),
