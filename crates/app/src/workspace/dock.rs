@@ -1585,7 +1585,7 @@ impl Workspace {
                 }
                 _ => false,
             };
-            if Some(fresh_id) != keep_tab_id || same_as_other {
+            if same_as_other {
                 let target_active = if Some(fresh_id) == keep_tab_id {
                     other_tab_id
                 } else {
@@ -2781,7 +2781,7 @@ impl Workspace {
         let pin = pinned.then(|| Self::dock_tab_pin_el(id, cx));
         let close = Self::dock_tab_close_el(id, cx);
         let flash = self.tab_flash(index);
-        let place = self.sidebar.read(cx).tab_drop_place(index);
+        let place = self.sidebar.read(cx).tab_drop_place(index, "dock");
         let title_el = match self.sidebar.read(cx).tab_rename_input(id) {
             Some(input) => crate::place_names::rename_box(input),
             None => div()

@@ -575,7 +575,14 @@ impl Sidebar {
                         // is there.
                         let (mover, at) = (mover.clone(), e.position);
                         cx.defer(move |cx| {
-                            let out = out && crate::explorer::favorite_leaves_at(at, cx);
+                            let on_dock_strip = mover
+                                .read_with(cx, |ws, _| {
+                                    ws.dock_bounds().borrow().strip_at(at).is_some()
+                                })
+                                .unwrap_or(false);
+                            let out = out
+                                && !on_dock_strip
+                                && crate::explorer::favorite_leaves_at(at, cx);
                             let _ = mover.update(cx, |ws, cx| {
                                 if ws
                                     .sidebar
@@ -588,9 +595,15 @@ impl Sidebar {
                     });
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                         // A cancelled press (`press_guard.rs`) was released nowhere.
+                        let on_dock_strip = workspace
+                            .read_with(cx, |ws, _| {
+                                ws.dock_bounds().borrow().strip_at(e.position).is_some()
+                            })
+                            .unwrap_or(false);
                         if phase != DispatchPhase::Capture
                             || e.button != MouseButton::Left
                             || crate::press_guard::is_cancel(e)
+                            || on_dock_strip
                             || !pin_removed(
                                 sidebar,
                                 tabs.borrow().strip_area(),

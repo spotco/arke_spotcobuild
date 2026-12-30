@@ -453,7 +453,9 @@ impl Workspace {
     pub(super) fn drop_tab_to_pin_area(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let slot = current(window, cx);
         let folder = self.dragged_tab_folder(cx);
+        self.tab_drag.clear_dock();
         self.tab_drag.tab = None;
+        self.restore_tabs_origin(cx);
         let (Some(slot), Some(folder)) = (slot, folder) else {
             clear(cx);
             cx.notify();

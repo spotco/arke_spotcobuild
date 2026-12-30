@@ -36,9 +36,11 @@ use crate::settings::{FavoriteGroup, Settings};
 use super::sidebar::{DraggedPin, Sidebar};
 use super::{DraggedTab, Workspace};
 
-/// The key of tab `id`'s countdown while files rest over it.
-fn tab_spring_key(id: u64) -> String {
-    format!("tab:{id}")
+/// Spring-load key for tab `id` on `surface` (`"dock"`, `"sidebar"`, or `"strip"`), kept
+/// distinct per surface so top dock tabs and sidebar tabs drawn in the same frame never cancel
+/// each other's drag-hover spring timer.
+fn tab_spring_key(surface: &str, id: u64) -> String {
+    format!("{surface}-tab:{id}")
 }
 
 /// Stable tab identity, so animations survive reordering.
@@ -569,7 +571,7 @@ impl Sidebar {
     /// Tab `ix` as a place that takes file drags (from Arke or from Windows): a tab showing a
     /// folder drops into it, as a folder does, and one showing a page takes nothing. Either comes
     /// forward after a pause when it isn't the active tab, so the list shows where they go.
-    pub(super) fn tab_drop_place(&self, ix: usize) -> DropPlace {
+    pub(super) fn tab_drop_place(&self, ix: usize, surface: &str) -> DropPlace {
         let tabs = &self.props.tabs;
         let active = ix == tabs.active;
         let tab = &tabs.rows[ix];
@@ -581,7 +583,7 @@ impl Sidebar {
             Some(dest) => DropPlace::folder(dest, Role::Tab { active }, runs),
             None => DropPlace::new(Target::TabPage { active }, runs),
         };
-        place.key(tab_spring_key(tab.id)).tab_id(tab.id)
+        place.key(tab_spring_key(surface, tab.id)).tab_id(tab.id)
     }
 
     /// Wraps a top-strip tab: reports drag bounds, slides recently moved tabs from their old

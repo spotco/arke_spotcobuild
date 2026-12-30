@@ -432,7 +432,7 @@ impl Sidebar {
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
             .map(|d| {
-                let place = self.tab_drop_place(ix);
+                let place = self.tab_drop_place(ix, "strip");
                 d.children(place.spring_bar(cx)).drop_target(place)
             })
             // A tab let go over the tabs: its slot takes it (`Self::tab_drag_shell`).
@@ -807,7 +807,7 @@ impl Sidebar {
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             })
             .map(|d| {
-                let place = self.tab_drop_place(ix);
+                let place = self.tab_drop_place(ix, "sidebar");
                 d.children(place.spring_bar(cx)).drop_target(place)
             })
             .map(|d| self.sidebar_tab_presses(group.target, tab_id, d))
