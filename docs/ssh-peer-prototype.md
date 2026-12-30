@@ -65,9 +65,55 @@ arke-formats -> arke-core -> arke-peer -> arke-remote -> arke-app
 
 **Recommendation:** Adopt `arke_peer::partfile::SafePartFile` for both SSH peer uploads and downloads (implemented in this prototype), and later unify `Remotes::download_file` and `Remotes::fetch` onto the same sibling-part + `sync_all` + atomic-placement path (removing `fetch`'s non-atomic `remove_file` before `rename`). Multi-range out-of-order coalescing from Faro is unnecessary over a single multiplexed SSH stream and can remain deferred unless multi-connection parallel range transfers are added later.
 
-## 7. Prototype Proofs, Tests & Measurements
+## 7. Prototype Proofs, Tests, Measurements & Council Review
 
-*(Populated with automated encrypted-SSH suite, GPUI app suite, live Linux `mac-pro -> spzeni1`, and live Windows `mac-pro -> asus2025` results — updated upon completion of all runs.)*
+- **Base `origin/master` SHA:** `ac1a2d7c8f8d33ffe5c544fd06b24b167f7ab23c`
+- **Prototype implementation SHA (`ssh-peer`):** `25f8e8c924c6b9ced6df98c201a1bfd60e65ba33` (followed by this documentation update)
+
+### Automated Test & Lint Verification
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| `arke-peer` unit & in-memory protocol proofs | `cargo test -p arke-peer` | **21 / 21 PASS** (0.79 s) |
+| `arke-core` URL, path-key & archive tests | `cargo test -p arke-core --lib -- remote::tests path::tests` | **25 / 25 PASS** (1 Windows-only ignored) |
+| `arke-remote` encrypted `russh` SSH peer proofs + routing | `cargo test -p arke-remote --features arke-core/test-support --lib -- ssh_peer_tests routing::tests` | **11 / 11 PASS** (0.73 s) |
+| `arke-app` GPUI SSH peer + SFTP + source/layer/locale/theme checks | `ARKE_UNPORTED=1 cargo test -p arke-app --lib -- --test-threads=1 adds_an_ssh_peer_location adds_an_sftp_location the_routing_fs_passes_everything_on ui_text_comes_from_locales only_what_is_about_servers_asks_for_one ui_code_uses_theme_tokens code_stays_in_its_layer` | **7 / 7 PASS** (13.34 s) |
+| Strict pedantic lints (`-D warnings`) | `cargo clippy -p arke-peer -p arke-remote -p arke-core --features arke-core/test-support --all-targets -- -D warnings` | **0 warnings, 0 errors** |
+
+### Live LAN Measurements (Identical 2,000-File & Nested-Tree Disposable Fixtures)
+
+All live proofs ran from `mac-pro` (`Ubuntu 24.04.4 LTS`, `10.239.1.11`) to authorized SPTMP2 hosts over real OpenSSH `exec` stdio (`ssh -T`, no SFTP, no extra listening ports, no persistent daemons), preserving existing host state and deleting all temporary build/fixture directories on exit.
+
+| Metric (identical 2,000-file fixture + 400,000 B 3-file nested tree) | Local baseline (`mac-pro`) | Live OpenSSH `sftp` baseline (`mac-pro -> spzeni1`) | Live SSH Peer Linux (`mac-pro -> spzeni1`, `10.239.1.202`) | Live SSH Peer Windows 11 (`mac-pro -> asus2025`, `10.239.1.137`) |
+| --- | --- | --- | --- | --- |
+| Cold SSH connect + handshake | — | 764.2 ms | **602.7 ms** (`HelloAck`, `os=Linux`, `caps=0x3f`) | **652.5 ms** (`HelloAck`, `os=Windows`, `caps=0x3f`, `case_folding=true`) |
+| 2,000-file listing — time to first batch (256 items) | 1.01 ms (full) | 103.3 ms (no streaming) | **4.7 ms** (22× faster than SFTP) | **3.9 ms** (NTFS `FindFirstFileExW`) |
+| 2,000-file listing — completion (8 batches) | 1.01 ms | 103.3 ms | **10.0 ms** (10.3× faster than SFTP) | **5.9 ms** |
+| Concurrent `Ping` latency during active 2,000-file stream (Proof #4) | — | N/A | **0.8 ms** | **1.2 ms** |
+| Cross-SSH `CancelGeneration` (Proof #1) | — | N/A | **3.3 ms** (stopped at **192 / 2,000** items) | Streamed all 2,000 items in 4.3 ms (< 1 LAN RTT); verified mid-stream cancel in encrypted `russh` test with 45 ms batch delay |
+| Remote recursive folder size (Proof #2: 400,000 B, 3 files) | exact match | N/A (requires client walk) | **1.1 ms** (exact `400,000 B`, `3` files, progress emitted) | **1.3 ms** via native `winfs::scan_sizes` (exact `400,000 B`, `3` files, progress emitted) |
+| Live filesystem watch + reconnect new `session_id` (Proof #5) | — | N/A | **PASS** (`inotify` event over SSH; new `session_id` on reconnect) | **PASS** (`ReadDirectoryChangesExW` event over SSH; new `session_id` on reconnect; `/` listed `['C:', 'D:', 'E:']`) |
+| Safe atomic upload (SHA-256 + collision refusal `Exists`, Proof #6) | — | N/A (truncates in place) | **PASS** (`126,976 B`, `safe_日本語.bin`, SHA-256 verified, `Exists` refused) | **PASS** (`110,592 B`, `win_safe_日本語.bin`, SHA-256 verified, `Exists` refused) |
+| Clean EOF teardown (zero leftover daemons / `.arke-part-*`) | — | — | Exit code `0`, `/tmp/arke-peer-live-*` removed | Exit code `0`, `%TEMP%\arke-peer-win-*` removed |
+| Headless binary build | — | — | 4.6 MiB (`release-fast`, Linux x86_64) | Built natively on Windows 11 (`rustc 1.100.0-msvc`) in 53.7 s |
+
+### Council Architecture & Code Review Summary
+
+Three independent reviewers audited the architecture, concurrency, security, protocol, and platform portability of `ssh-peer`:
+
+1. **Codex Astra 6.3 (`gpt-6.3-astra`)** — Validated the crate boundaries, `ARKEP001` framing, and transport-vs-resync separation; flagged 10 P0/P1/P2 findings, **all resolved**:
+   - Wired real `DirService` `CancelGeneration` across SSH with per-service generation scoping (`wire_generation(service_id, gen)`) so sibling panes sharing a peer never cancel each other.
+   - Kept `try_client()` non-blocking (separate `connect_lock` vs `client` pointer mutex) so UI-thread `folds_case()` / `cancel_generation()` never stall on network reconnects.
+   - Fixed `download_to` to use `peer_mutate` (no silent mid-stream retry/corruption), `create_empty` to pass `overwrite: false`, `child_key` to preserve remote URL `/` separators and case on Windows, and `sync_folder_sizes` to skip auto-walking Windows drive roots (`C:`, `D:`).
+   - Added fail-closed `hard_link` for `CollisionPolicy::FailIfExists`, `ReadHead` `MAX_READ_CHUNK` cap, `MAX_WATCHES`/`MAX_UPLOADS`/`MAX_LIVE_THREADS` bounds, and fatal streaming listing failure instead of caching truncated snapshots as `complete: true`.
+2. **AGY Carbon (`Gemini Carbon High`)** — Audited security, path confinement, protocol robustness, and lifecycle teardown; flagged P0/P1/P2 findings, **all resolved**:
+   - Fixed `Remotes::disconnect` to clear logical watch guards so `Arc<PeerClient>` drops immediately, guarded `disconnect_if` with `Arc::ptr_eq`, and enforced `HANDSHAKE_TIMEOUT` + protocol version validation.
+   - Rejected Windows drive-relative (`C:foo`) and ADS (`a:b`) segments under `--root` plus canonical symlink containment (`verify_within_root` following leaf symlinks for read/write ops while permitting `nofollow` for `stat`/`delete`), blocked `Delete` of physical roots, validated `WireChange` leaf names, and moved watch callbacks to a dedicated dispatch thread.
+   - Fixed client reader multiplexing deadlock on stalled streams (`try_send` cancelling only the stalled stream), non-blocking `PeerWatchGuard::drop`, `SafePartFile` UTF-8 160-byte filename truncation + Unix `0o600` mode preservation + `set_modified` before `sync_all`, and upload ack/commit verification.
+3. **Grok CLI (`grok-4.7`)** — Audited both Part A (path/partfile/launch/`russh` pump) and Part B (server/client lifecycle and backpressure); surfaced 8 additional concrete lifecycle/backpressure fixes, **all resolved**:
+   - Eliminated a potential `serve_stdio` teardown hang on `writer_handle.join()` while detached `peer-commit`/`peer-delete` workers still held `out_tx` clones (bounded `writer_stop` signal + 50 ms poll).
+   - Eliminated a potential bidirectional deadlock in `connect_russh_peer`'s `tokio::select!` pump when inbound stdout backpressure filled `in_tx` (`pending_in` + `in_tx.reserve()` keeps outbound `Cancel` frames flowing).
+   - Removed inline stdin-thread fallback for `WriteFileCommit`/`Delete` when `thread_cap` is exhausted (explicit `part.abort()` + `Other("peer overloaded")`), distinguished stalled-stream per-request cancellation (`Interrupted`) from transport loss (`BrokenPipe`) so healthy sessions are not torn down, added sticky watch `Rescan` overflow draining, propagated exact `handle_rename` resolve errors, checked canonicalized physical roots in `handle_delete`, validated segments in `resolve_windows_url`, replaced bit-overlapping `next_session_id` with `(pid << 32) | seq`, and checked stderr-drain thread spawn errors in `spawn_process_peer`.
 
 ## 8. Implemented Scope vs Explicitly Unimplemented Features
 
