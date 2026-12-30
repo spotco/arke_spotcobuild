@@ -424,10 +424,14 @@ impl Workspace {
         } else {
             over_pos
         };
+        let prev_active = self.dock.active_tab();
         if self
             .dock
             .move_tab_to_leaf(from_tab_id, leaf_id, Some(target_pos))
         {
+            if let Some(prev) = prev_active {
+                self.dock.activate_tab(prev);
+            }
             self.tab_drag.moved = true;
             self.sync_tabs_from_dock();
             self.tab_drag.tab = self.tabs.iter().position(|t| t.id == from_tab_id);

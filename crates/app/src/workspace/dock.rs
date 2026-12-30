@@ -2721,13 +2721,9 @@ impl Workspace {
                 this.on_dock_tab_drag_move(leaf_id, id, e, cx);
             }),
         )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.activate_dock_tab(leaf_id, id, window, cx);
-            }),
-        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
         .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
             cx.stop_propagation();
             if let Some(ix) = this.tabs.iter().position(|t| t.id == id) {

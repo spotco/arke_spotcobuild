@@ -3197,6 +3197,8 @@ fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
         assert!(!new_tab, "new-tab Home click requires a visible sidebar");
         cx.dispatch_action(crate::workspace::GoHome);
         cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
         return;
     }
     click_drawn_with(cx, "open-home", modifiers);
