@@ -1415,10 +1415,15 @@ impl Explorer {
     fn scope_keys(cx: &App) -> [Option<String>; 3] {
         let overrides = crate::settings::SettingsStore::try_global(cx)
             .map_or_else(Default::default, |s| s.read(cx).settings.shortcuts.clone());
-        ["focus_filter", "focus_search", "focus_computer_search"].map(|id| {
+        let key = |id: &str| {
             crate::commands::find(id)
                 .and_then(|command| crate::commands::shown_key(command, &overrides, cx))
-        })
+        };
+        [
+            key("focus_filter"),
+            key("focus_search").or_else(|| key("focus_pane_subfolders")),
+            key("focus_computer_search"),
+        ]
     }
 
     /// The keys that choose each scope, under its segment, as they are set in Settings (#1033): a
@@ -1587,8 +1592,25 @@ impl Explorer {
             .child(super::filters::panel_measure(&self.panel.geometry))
             .child(search_box)
             .children(options);
-        let x = ((viewport.width - width) / 2.).max(theme::s_8());
-        let y = theme::h_bar() + theme::s_8();
+        let default_x = ((viewport.width - width) / 2.).max(theme::s_8());
+        let default_y = theme::h_bar() + theme::s_8();
+        let (x, y) = if self.pane.split {
+            let pane = self.list_bounds.get();
+            let x = if pane.size.width > gpui::px(0.) {
+                let max_x = (viewport.width - width - theme::s_8()).max(theme::s_8());
+                (pane.center().x - width / 2.).clamp(theme::s_8(), max_x)
+            } else {
+                default_x
+            };
+            let y = if pane.size.height > gpui::px(0.) {
+                pane.top().max(default_y)
+            } else {
+                default_y
+            };
+            (x, y)
+        } else {
+            (default_x, default_y)
+        };
         Some(
             deferred(
                 anchored()

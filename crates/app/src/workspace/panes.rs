@@ -259,8 +259,6 @@ impl Workspace {
             && active.display.preview_pane
             && !active.columns_active()
         {
-            let mins: Vec<gpui::Pixels> =
-                views.iter().map(|v| v.read(cx).bare_list_width()).collect();
             let wants: Vec<gpui::Pixels> = views
                 .iter()
                 .map(|v| v.read(cx).comfy_list_width())
@@ -269,7 +267,6 @@ impl Workspace {
                 self.last_viewport_width,
                 self.panes_width_hint(),
                 &shares,
-                &mins,
                 &wants,
                 super::dock::min_leaf_width(),
                 crate::prefs::preview_width(),

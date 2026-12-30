@@ -690,16 +690,11 @@ impl PreviewPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let location = t!("col.location").into_owned();
-        let created_format = if crate::prefs::full_dates() {
-            DateFormat::Full
-        } else {
-            DateFormat::Short
-        };
         let dates = [
             (
                 t!("col.created").into_owned(),
                 preview.entry.created,
-                created_format,
+                DateFormat::Modified,
             ),
             (
                 t!("col.modified").into_owned(),
@@ -972,7 +967,7 @@ impl PreviewPane {
             ));
         }
         if let Some(t) = preview.entry.created {
-            rows.push((t!("col.created").to_string(), shell.format_time_long(t)));
+            rows.push((t!("col.created").to_string(), shell.format_time_modified(t)));
         }
         if let Some(t) = preview.entry.modified {
             rows.push((

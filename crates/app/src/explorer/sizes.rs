@@ -820,6 +820,9 @@ pub(crate) struct FolderSizes {
     /// Tree revision and listing version when the expanded folders were last looked at
     /// ([`Explorer::track_expanded_folders`])
     tree_checked: Option<(u64, u64)>,
+    /// Flattened subfolders snapshot `(generation, version)` last registered for nested folder
+    /// sizes ([`Explorer::track_subfolders_dirs`]).
+    subfolders_checked: Option<(arke_core::Gen, u64)>,
     /// What the app knows of every folder, while the setting is on: the search results show the
     /// sizes in it ([`Explorer::hit_size`]).
     shared: Option<Arc<SharedSizes>>,
@@ -927,6 +930,7 @@ impl FolderSizes {
         self.seen.clear();
         self.checked_version = 0;
         self.tree_checked = None;
+        self.subfolders_checked = None;
         if !self.sizes.is_empty() {
             self.sizes = Arc::default();
             self.rev += 1;
@@ -950,6 +954,7 @@ impl FolderSizes {
         self.waiting.clear();
         self.seen.clear();
         self.tree_checked = None;
+        self.subfolders_checked = None;
         if !self.sizes.is_empty() {
             self.sizes = Arc::default();
             self.rev += 1;
@@ -1073,6 +1078,7 @@ impl Explorer {
             self.refresh_changed_sizes();
             self.refresh_outdated_sizes(cx);
             self.track_expanded_folders(cx);
+            self.track_subfolders_dirs(cx);
             self.request_needed_sizes(cx);
             return;
         }
@@ -1115,6 +1121,7 @@ impl Explorer {
         self.folder_sizes.waiting = waiting;
         self.folder_sizes.seen = dirs.into_iter().collect();
         self.folder_sizes.tree_checked = None;
+        self.folder_sizes.subfolders_checked = None;
         self.folder_sizes.dir = Some(path.clone());
         self.folder_sizes.next_job = self.folder_sizes.next_job.wrapping_add(1).max(1);
         let job = self.folder_sizes.next_job;
@@ -1128,6 +1135,7 @@ impl Explorer {
             todo: Mutex::default(),
         }));
         self.track_expanded_folders(cx);
+        self.track_subfolders_dirs(cx);
         // With previous values, sort by them first when sorting by size.
         self.ensure_sorted(cx);
         self.request_needed_sizes(cx);
@@ -1140,40 +1148,41 @@ impl Explorer {
         if self.folder_sizes.waiting.is_empty() {
             return;
         }
-        let names: Vec<Arc<str>> = if self.sort.uses(arke_core::SortColumn::Size) {
-            // In the list's order (the worker takes one at a time): a map's order was random, so
-            // a slow folder could come first and hold up the rest at random.
-            let in_list: Vec<Arc<str>> = self.model.as_ref().map_or_default(|m| {
-                m.entries
-                    .iter()
-                    .filter(|e| self.folder_sizes.waiting.contains_key(&e.name))
-                    .map(|e| Arc::clone(&e.name))
+        let names: Vec<Arc<str>> =
+            if self.sort.uses(arke_core::SortColumn::Size) && !self.subfolders_active() {
+                // In the list's order (the worker takes one at a time): a map's order was random, so
+                // a slow folder could come first and hold up the rest at random.
+                let in_list: Vec<Arc<str>> = self.model.as_ref().map_or_default(|m| {
+                    m.entries
+                        .iter()
+                        .filter(|e| self.folder_sizes.waiting.contains_key(&e.name))
+                        .map(|e| Arc::clone(&e.name))
+                        .collect()
+                });
+                // Anything waiting that the listing no longer has goes last. Not the rows of expanded
+                // folders: the sort doesn't use them, so they are computed once on screen.
+                let listed: std::collections::HashSet<&Arc<str>> = in_list.iter().collect();
+                let rest: Vec<Arc<str>> = self
+                    .folder_sizes
+                    .waiting
+                    .keys()
+                    .filter(|n| !listed.contains(n) && arke_core::tree::parent(n).is_none())
+                    .cloned()
+                    .collect();
+                drop(listed);
+                let mut names = in_list;
+                names.extend(rest);
+                names
+            } else if self.selection.len() > super::view::SIZE_SUM_MAX {
+                // No total is shown for that many.
+                return;
+            } else {
+                self.selection
+                    .names()
+                    .filter(|n| self.folder_sizes.waiting.contains_key(*n))
+                    .cloned()
                     .collect()
-            });
-            // Anything waiting that the listing no longer has goes last. Not the rows of expanded
-            // folders: the sort doesn't use them, so they are computed once on screen.
-            let listed: std::collections::HashSet<&Arc<str>> = in_list.iter().collect();
-            let rest: Vec<Arc<str>> = self
-                .folder_sizes
-                .waiting
-                .keys()
-                .filter(|n| !listed.contains(n) && arke_core::tree::parent(n).is_none())
-                .cloned()
-                .collect();
-            drop(listed);
-            let mut names = in_list;
-            names.extend(rest);
-            names
-        } else if self.selection.len() > super::view::SIZE_SUM_MAX {
-            // No total is shown for that many.
-            return;
-        } else {
-            self.selection
-                .names()
-                .filter(|n| self.folder_sizes.waiting.contains_key(*n))
-                .cloned()
-                .collect()
-        };
+            };
         self.request_sizes(names, cx);
     }
 
@@ -1359,6 +1368,66 @@ impl Explorer {
         }
         if changed {
             self.folder_sizes.rev += 1;
+        }
+    }
+
+    /// Registers nested folders from flattened subfolder mode (`Ctrl+E`) in the same folder-size
+    /// tables as expanded tree folders so they populate immediately from [`SharedSizes`] and walk
+    /// on demand when scrolled into view or sorted by size.
+    fn track_subfolders_dirs(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, version, entries)) = self
+            .footer
+            .subfolders_snapshot
+            .as_ref()
+            .filter(|snap| {
+                self.subfolders_active()
+                    && self
+                        .current_path()
+                        .is_some_and(|here| super::same_folder(&snap.root, here))
+            })
+            .map(|snap| (snap.generation, snap.version, Arc::clone(&snap.entries)))
+        else {
+            self.folder_sizes.subfolders_checked = None;
+            return;
+        };
+        let mark = (generation, version);
+        if self.folder_sizes.subfolders_checked == Some(mark) {
+            return;
+        }
+        self.folder_sizes.subfolders_checked = Some(mark);
+        let (Some(dir), Some(queue)) = (
+            self.folder_sizes.dir.clone(),
+            self.folder_sizes.queue.clone(),
+        ) else {
+            return;
+        };
+        let shared = shared(cx);
+        let folder = key(&dir);
+        let mut changed = false;
+        for entry in entries
+            .iter()
+            .filter(|e| e.kind == EntryKind::Dir && arke_core::tree::parent(&e.name).is_some())
+        {
+            if self.folder_sizes.seen.get(&entry.name) == Some(&entry.modified) {
+                continue;
+            }
+            let name = Arc::clone(&entry.name);
+            self.folder_sizes
+                .seen
+                .insert(Arc::clone(&name), entry.modified);
+            let known = shared.get_key(&child_key(&folder, &name));
+            if let Some(known) = known {
+                Arc::make_mut(&mut self.folder_sizes.sizes)
+                    .insert(Arc::clone(&name), known.size.bytes);
+                changed = true;
+            }
+            if !(queue.reuse && known.is_some_and(|k| k.reusable(entry.modified))) {
+                self.folder_sizes.waiting.insert(name, entry.modified);
+            }
+        }
+        if changed {
+            self.folder_sizes.rev += 1;
+            self.ensure_sorted(cx);
         }
     }
 

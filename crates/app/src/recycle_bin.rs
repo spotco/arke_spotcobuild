@@ -136,6 +136,12 @@ fn name_min() -> gpui::Pixels {
     crate::theme::scaled_px(200.)
 }
 
+/// Command bar width below which text labels on Restore / Delete / Restore all / Empty collapse
+/// to icon-only buttons with tooltips so the bar never clips in narrow multi-pane splits.
+fn compact_commands_w() -> gpui::Pixels {
+    theme::width_for_text(680.)
+}
+
 /// What a list row needs besides the Name column: the margins and padding, the icon and the
 /// columns after Name with their gaps. `skip` is a column counted as empty (the one being sized),
 /// and the original location column counts as wide as it is drawn, `None` when it isn't.
@@ -426,6 +432,9 @@ pub(crate) struct RecycleBin {
     marquee: Option<Marquee>,
     /// Where the list was drawn last, for the rectangle.
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Last measured width of the command bar, so narrow panes switch action buttons to compact
+    /// icon-only controls with tooltips even when the bin is empty or loading.
+    bar_width: Rc<Cell<Pixels>>,
     /// A row took the left press that is going to the list next: it starts no rectangle.
     row_pressed: bool,
     /// The release that is going to a row next ended a rectangle drawn from it: it is no click.
@@ -825,6 +834,7 @@ impl RecycleBin {
             scrollbar_drag: ScrollbarDrag::default(),
             marquee: None,
             list_bounds: Rc::default(),
+            bar_width: Rc::default(),
             row_pressed: false,
             after_marquee: false,
             col_drag: None,
@@ -1636,10 +1646,7 @@ impl RecycleBin {
             let (text, size) = match column {
                 Column::Name => (item.name.clone(), theme::fs_14()),
                 Column::From => (item.from.display().to_string(), theme::fs_12()),
-                Column::Deleted => (
-                    self.deleted_text(item, crate::prefs::full_dates()),
-                    theme::fs_12(),
-                ),
+                Column::Deleted => (self.deleted_text(item), theme::fs_12()),
                 Column::Size => (size_text(item), theme::fs_12()),
             };
             text_width(window, &text, size, gpui::FontWeight::NORMAL)
@@ -2574,20 +2581,54 @@ impl RecycleBin {
         let idle = Self::busy(cx).is_none();
         let some = idle && !self.selected.is_empty();
         let any = self.whole_bin_offered(cx);
+        let measured = self.bar_width.get();
+        let width = if measured > px(0.) {
+            measured
+        } else {
+            self.list_width(window)
+        };
+        let compact = width < compact_commands_w();
+        let bar_width = Rc::clone(&self.bar_width);
+        let measure = canvas(
+            move |bounds, window, _| {
+                let prev = bar_width.replace(bounds.size.width);
+                let threshold = compact_commands_w();
+                let changed = if prev <= px(0.) {
+                    bounds.size.width < threshold
+                } else {
+                    (prev < threshold) != (bounds.size.width < threshold)
+                };
+                if changed {
+                    window.on_next_frame(|w, _| w.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         div()
             .id("recycle-commands")
+            .debug_selector(|| "recycle-commands".to_owned())
             .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .flex_none()
             .h(theme::h_ctx())
-            .px(theme::s_12())
+            .px(if compact { theme::s_8() } else { theme::s_12() })
             .flex()
             .items_center()
-            .gap(theme::s_4())
+            .gap(if compact { theme::s_2() } else { theme::s_4() })
             .border_b_1()
             .border_color(theme::line())
+            .child(measure)
             .child(
                 div()
                     .id("recycle-status")
+                    .debug_selector(|| "recycle-status".to_owned())
                     // What is running, what just finished or failed, and the count: a screen
                     // reader user needs it as much as a sighted one.
                     .a11y_text({
@@ -2596,7 +2637,7 @@ impl RecycleBin {
                     })
                     .flex_1()
                     .min_w_0()
-                    .px(theme::s_8())
+                    .px(if compact { theme::s_4() } else { theme::s_8() })
                     .truncate()
                     .text_color(theme::text_muted())
                     .child(status),
@@ -2608,6 +2649,7 @@ impl RecycleBin {
                     t!("recycle.restore"),
                     some,
                     false,
+                    compact,
                 )
                 .when(some, |d| {
                     d.toolbar_button(
@@ -2623,6 +2665,7 @@ impl RecycleBin {
                     t!("recycle.purge"),
                     some,
                     true,
+                    compact,
                 )
                 .when(some, |d| {
                     d.toolbar_button(
@@ -2639,6 +2682,7 @@ impl RecycleBin {
                     t!("recycle.restore_all"),
                     any,
                     false,
+                    compact,
                 )
                 .when(any, |d| {
                     d.toolbar_button(
@@ -2656,6 +2700,7 @@ impl RecycleBin {
                     t!("recycle.empty_bin"),
                     any,
                     true,
+                    compact,
                 )
                 .when(any, |d| {
                     d.toolbar_button(
@@ -2860,15 +2905,10 @@ impl RecycleBin {
             .map(|cut| Arc::clone(&cut.items))
     }
 
-    /// When `item` was deleted, as dates are shown: in full, or short.
-    fn deleted_text(&self, item: &RecycledItem, full: bool) -> String {
-        item.deleted.map_or_else(String::new, |time| {
-            if full {
-                self.shell.format_time(time)
-            } else {
-                self.shell.format_time_short(time)
-            }
-        })
+    /// When `item` was deleted, in always-absolute local date and time matching `Date modified`.
+    fn deleted_text(&self, item: &RecycledItem) -> String {
+        item.deleted
+            .map_or_else(String::new, |time| self.shell.format_time_modified(time))
     }
 
     /// A row's or a tile's presses and drag: a click selects, a right press opens the menu, and
@@ -2916,7 +2956,6 @@ impl RecycleBin {
         from: Option<Pixels>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let full_dates = crate::prefs::full_dates();
         let images = self.row_images(&range, theme::icon(), theme::icon(), cx);
         let cut_items = self.cut_items(cx);
         let cut: std::collections::HashSet<&str> =
@@ -2931,7 +2970,7 @@ impl RecycleBin {
                 let selected = self.selected.contains(&ix);
                 let faded = cut.contains(item.now.as_str());
                 let image = images.get(row - first).cloned().flatten();
-                let deleted = self.deleted_text(item, full_dates);
+                let deleted = self.deleted_text(item);
                 let size = size_text(item);
                 // The outer box fills the list width with side margins; the inner one is the row
                 // (columns aligned with the header).
@@ -3051,7 +3090,7 @@ impl RecycleBin {
     ) -> AnyElement {
         let tile = self.icons.tile();
         let selected = self.selected.contains(&ix);
-        let deleted = self.deleted_text(item, crate::prefs::full_dates());
+        let deleted = self.deleted_text(item);
         let size = size_text(item);
         let tip = format!("{}\n{deleted}", item.from.display());
         let label = || item_a11y_label(item, &deleted, &size);
@@ -3481,17 +3520,30 @@ fn message(icon: Icon, title: SharedString, hint: Option<SharedString>) -> AnyEl
         .into_any_element()
 }
 
-/// Command bar button: icon plus label, dimmed when disabled. The same look as the actions in a
-/// folder's context bar: quiet, and red only under the pointer when it deletes.
+/// Command bar button: icon plus label (or icon-only with tooltip in narrow panes), dimmed when
+/// disabled. The same look as the actions in a folder's context bar: quiet, and red only under the
+/// pointer when it deletes.
 fn command(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
     enabled: bool,
     danger: bool,
+    compact: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let text = label.to_string();
+    if compact {
+        use crate::components::{IconButton, IconButtonSize};
+        return IconButton::new(id, icon, text.clone())
+            .size(IconButtonSize::Medium)
+            .quiet()
+            .danger(danger)
+            .disabled(!enabled)
+            .tooltip(crate::workspace::tooltip(text))
+            .into_div();
+    }
     use crate::components::{Button, ButtonVariant};
-    Button::new(id, label.to_string())
+    Button::new(id, text)
         .icon(icon)
         .variant(if danger {
             ButtonVariant::QuietDanger

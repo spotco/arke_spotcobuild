@@ -104,8 +104,8 @@ pub(crate) use sidebar::{
 };
 pub(crate) use tabmove::MovedTab;
 pub(crate) use tooltips::{
-    Tooltip, TooltipBelowExt, below_pointer, heard, tooltip, tooltip_card, tooltip_text,
-    tooltips_hidden, wraps_in_tooltip,
+    Tooltip, TooltipBelowExt, below_pointer, heard, live_tooltip, tooltip, tooltip_card,
+    tooltip_text, tooltips_hidden, wraps_in_tooltip,
 };
 
 /// The Arke window used last, where folders from other programs open as tabs (#11). gpui has no
@@ -248,6 +248,16 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-k", crate::explorer::FocusComputerSearch, page),
         ]);
     }
+    // Back/Forward from the sidebar act on the active pane (closing Settings/Welcome/What's New
+    // or stepping pane history, matching mouse Back/Forward anywhere in the window).
+    cx.bind_keys([
+        KeyBinding::new("ctrl-alt-left", crate::explorer::GoBack, Some("Sidebar")),
+        KeyBinding::new(
+            "ctrl-alt-right",
+            crate::explorer::GoForward,
+            Some("Sidebar"),
+        ),
+    ]);
 }
 
 struct Pane {

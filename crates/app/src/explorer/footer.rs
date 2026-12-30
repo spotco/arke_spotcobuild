@@ -65,9 +65,9 @@ fn pane_filter_ultra_compact_w() -> Pixels {
     theme::width_for_text(36.)
 }
 
-/// Width of the upward view-mode flyout menu.
+/// Width of the upward view-mode flyout menu (fits `"Extra large icons"` + `"Ctrl+Shift+1"`).
 fn flyout_w() -> Pixels {
-    theme::width_for_text(210.)
+    theme::width_for_text(280.)
 }
 
 /// Pane width below which the footer view-mode trigger hides its text label and the pane filter
@@ -236,7 +236,7 @@ pub(crate) struct PaneFooter {
     pub(crate) applied_filter: String,
     /// When `true`, navigating to another folder retains `filter_text` instead of resetting it.
     pub(crate) keep_filter_on_nav: bool,
-    placeholder_for: Option<(String, Option<usize>)>,
+    placeholder_for: Option<(String, Option<usize>, bool)>,
     pub(crate) subfolders_on: bool,
     pub(crate) subfolders_service: SubfolderService,
     pub(crate) subfolders_snapshot: Option<SubfolderSnapshot>,
@@ -722,7 +722,7 @@ impl Explorer {
         if self.pane_filter_blocked() {
             return;
         }
-        if !self.display.status_chip {
+        if self.panel.popup_open || !self.display.status_chip {
             self.focus_search(&super::FocusSearch, window, cx);
             return;
         }
@@ -893,12 +893,13 @@ impl Explorer {
     /// Resets the cached pane filter placeholder after a language switch.
     pub(super) fn refresh_pane_filter_placeholder(&mut self, locale: &str, cx: &mut Context<Self>) {
         self.footer.placeholder_for = None;
-        self.sync_pane_filter_placeholder(locale, cx);
+        self.sync_pane_filter_placeholder(locale, self.footer_compact(), cx);
     }
 
     /// Keeps the bottom-left filter placeholder synchronized with the live source item count
-    /// (e.g. `"Filter 16 items"` -> `"Filter 303 items"` as subfolders stream in).
-    fn sync_pane_filter_placeholder(&mut self, locale: &str, cx: &mut Context<Self>) {
+    /// (e.g. `"Filter 16 items"` -> `"Filter 303 items"` as subfolders stream in). Uses the short
+    /// `"Filter"` label when `short` is true (narrow unfocused compact box) so it never clips.
+    fn sync_pane_filter_placeholder(&mut self, locale: &str, short: bool, cx: &mut Context<Self>) {
         let count = self
             .source_entries()
             .filter(|_| !self.show_loading)
@@ -907,18 +908,20 @@ impl Explorer {
             .footer
             .placeholder_for
             .as_ref()
-            .is_some_and(|(loc, prev)| loc == locale && *prev == count)
+            .is_some_and(|(loc, prev, was_short)| {
+                loc == locale && *prev == count && *was_short == short
+            })
         {
             return;
         }
         let text = match count {
-            Some(n) => tn!("footer.filter_placeholder", n, locale = locale).into_owned(),
-            None => t!("footer.filter_empty", locale = locale).into_owned(),
+            Some(n) if !short => tn!("footer.filter_placeholder", n, locale = locale).into_owned(),
+            _ => t!("footer.filter_empty", locale = locale).into_owned(),
         };
         self.footer
             .filter_input
             .update(cx, |input, cx| input.set_placeholder(text, cx));
-        self.footer.placeholder_for = Some((locale.to_owned(), count));
+        self.footer.placeholder_for = Some((locale.to_owned(), count, short));
     }
 
     /// Effective width available to the pane's status row (list column width when measured,
@@ -975,9 +978,6 @@ impl Explorer {
         if !self.pane_filter_shown() {
             return None;
         }
-        let locale = rust_i18n::locale().to_string();
-        self.sync_pane_filter_placeholder(&locale, cx);
-
         let focused = self
             .footer
             .filter_input
@@ -989,6 +989,12 @@ impl Explorer {
         let compact = self.footer_compact();
         let expanded = (compact || ultra_compact) && focused;
         let collapsed = ultra_compact && !focused && !active;
+        let locale = rust_i18n::locale().to_string();
+        self.sync_pane_filter_placeholder(&locale, (compact || ultra_compact) && !expanded, cx);
+        let filter_tip =
+            crate::commands::with_key(t!("cmd.focus_pane_filter"), "focus_pane_filter", cx);
+        let filter_key = crate::commands::key_now("focus_pane_filter", cx);
+        let filter_weak = cx.entity().downgrade();
         let box_w = if collapsed {
             theme::s_20()
         } else if ultra_compact {
@@ -1032,14 +1038,19 @@ impl Explorer {
             .text_size(theme::fs_12())
             .text_color(theme::text())
             .when(collapsed, |d| {
-                d.cursor_pointer().tooltip(crate::workspace::tooltip(
-                    self.footer
-                        .filter_input
-                        .read(cx)
-                        .placeholder_text()
-                        .to_owned(),
-                ))
+                d.a11y_button(t!("cmd.focus_pane_filter"))
+                    .a11y_on_click(move |window, cx| {
+                        let _ = filter_weak.update(cx, |this, cx| {
+                            this.focus_pane_filter(&FocusPaneFilter, window, cx);
+                        });
+                    })
+                    .cursor_pointer()
             })
+            .when_some(
+                filter_key,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
+            .tooltip(crate::workspace::tooltip(filter_tip))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1085,12 +1096,20 @@ impl Explorer {
             }
             .into_owned();
             let weak = cx.entity().downgrade();
-            Self::render_filter_action_item(
+            let entity = cx.entity();
+            Self::render_filter_action_item_with_tooltip(
                 "footer-filter-pin",
                 if pinned { Icon::Pin } else { Icon::PinOff },
                 pinned,
                 Some(pinned),
                 tip,
+                crate::workspace::live_tooltip(entity, |this, _| {
+                    if this.footer.keep_filter_on_nav {
+                        t!("footer.filter_retain").into_owned().into()
+                    } else {
+                        t!("footer.filter_reset").into_owned().into()
+                    }
+                }),
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.toggle_keep_filter_on_nav(cx);
@@ -1206,10 +1225,37 @@ impl Explorer {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
+        let tooltip_builder = crate::workspace::tooltip(tip.clone());
+        Self::render_filter_action_item_with_tooltip(
+            id,
+            icon,
+            accent,
+            toggled,
+            tip,
+            tooltip_builder,
+            on_click,
+            on_a11y_click,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "compact icon-only action button with custom/live tooltip builder and a11y click"
+    )]
+    fn render_filter_action_item_with_tooltip(
+        id: &'static str,
+        icon: Icon,
+        accent: bool,
+        toggled: Option<bool>,
+        tip: String,
+        tooltip_builder: impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let mut el = div()
             .id(id)
             .debug_selector(|| id.to_owned())
-            .a11y(gpui::Role::Button, tip.clone())
+            .a11y(gpui::Role::Button, tip)
             .a11y_on_click(on_a11y_click)
             .h(theme::s_20())
             .w(theme::s_20())
@@ -1227,7 +1273,7 @@ impl Explorer {
             .when(!accent, |d| {
                 d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
             })
-            .tooltip(crate::workspace::tooltip(tip))
+            .tooltip(tooltip_builder)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(on_click)
             .child(
@@ -1295,7 +1341,21 @@ impl Explorer {
             .when(!sub_on, |d| {
                 d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
             })
-            .tooltip(crate::workspace::tooltip(sub_tip))
+            .tooltip(crate::workspace::live_tooltip(cx.entity(), |this, cx| {
+                let state_tip = if this.footer.subfolders_on {
+                    t!("footer.subfolders_on")
+                } else {
+                    t!("footer.subfolders_off")
+                };
+                let cmd_tip =
+                    crate::commands::with_key(t!("cmd.toggle_subfolders"), "toggle_subfolders", cx);
+                let search_tip = crate::commands::with_key(
+                    t!("cmd.focus_pane_subfolders"),
+                    "focus_pane_subfolders",
+                    cx,
+                );
+                format!("{state_tip}\n{cmd_tip}\n{search_tip}").into()
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_subfolders(cx);
@@ -1690,6 +1750,7 @@ impl Explorer {
             }
             .into_owned();
             let weak = cx.entity().downgrade();
+            let entity = cx.entity();
             Self::render_category_item(
                 "footer-toggle-folders",
                 if active {
@@ -1701,6 +1762,33 @@ impl Explorer {
                 active,
                 ultra_compact,
                 tip,
+                crate::workspace::live_tooltip(entity, |this, _| {
+                    let count_text = this
+                        .category_counts()
+                        .map(|(folders, _)| {
+                            let totals = (!this.search.mode && this.is_filtering())
+                                .then(|| this.category_totals())
+                                .flatten();
+                            match totals {
+                                Some((total_folders, _)) => format!(
+                                    "{}/{}",
+                                    format_count(folders),
+                                    format_count(total_folders)
+                                ),
+                                None => format_count(folders),
+                            }
+                        })
+                        .unwrap_or_default();
+                    if this.footer.show_folders {
+                        t!("footer.folders_shown", count = count_text)
+                            .into_owned()
+                            .into()
+                    } else {
+                        t!("footer.folders_hidden", count = count_text)
+                            .into_owned()
+                            .into()
+                    }
+                }),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_folders(cx)),
                 move |_, cx| {
                     let _ = weak.update(cx, Self::toggle_show_folders);
@@ -1723,6 +1811,7 @@ impl Explorer {
             }
             .into_owned();
             let weak = cx.entity().downgrade();
+            let entity = cx.entity();
             Self::render_category_item(
                 "footer-toggle-files",
                 if active {
@@ -1734,6 +1823,31 @@ impl Explorer {
                 active,
                 ultra_compact,
                 tip,
+                crate::workspace::live_tooltip(entity, |this, _| {
+                    let count_text = this
+                        .category_counts()
+                        .map(|(_, files)| {
+                            let totals = (!this.search.mode && this.is_filtering())
+                                .then(|| this.category_totals())
+                                .flatten();
+                            match totals {
+                                Some((_, total_files)) => {
+                                    format!("{}/{}", format_count(files), format_count(total_files))
+                                }
+                                None => format_count(files),
+                            }
+                        })
+                        .unwrap_or_default();
+                    if this.footer.show_files {
+                        t!("footer.files_shown", count = count_text)
+                            .into_owned()
+                            .into()
+                    } else {
+                        t!("footer.files_hidden", count = count_text)
+                            .into_owned()
+                            .into()
+                    }
+                }),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_files(cx)),
                 move |_, cx| {
                     let _ = weak.update(cx, Self::toggle_show_files);
@@ -1798,7 +1912,21 @@ impl Explorer {
             .cursor_pointer()
             .bg(theme::wash())
             .hover(|s| s.bg(theme::wash_strong()))
-            .tooltip(crate::workspace::tooltip(tip))
+            .tooltip(crate::workspace::live_tooltip(cx.entity(), |this, cx| {
+                let state_tip = match this.folder_order() {
+                    FolderOrder::First | FolderOrder::AlwaysFirst => {
+                        t!("footer.sort_folders_first")
+                    }
+                    FolderOrder::FilesFirst => t!("footer.sort_files_first"),
+                    FolderOrder::Mixed => t!("footer.sort_folders_mixed"),
+                };
+                let cmd_tip = crate::commands::with_key(
+                    t!("cmd.cycle_folder_order"),
+                    "cycle_folder_order",
+                    cx,
+                );
+                format!("{state_tip}\n{cmd_tip}").into()
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.cycle_folder_sort_order(cx);
@@ -1813,6 +1941,10 @@ impl Explorer {
             .into_any_element()
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "footer category count toggle with live tooltip builder and click handlers"
+    )]
     fn render_category_item(
         id: &'static str,
         icon: Icon,
@@ -1820,6 +1952,7 @@ impl Explorer {
         active: bool,
         ultra_compact: bool,
         tip: String,
+        tooltip_builder: impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_a11y_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
@@ -1828,11 +1961,10 @@ impl Explorer {
         } else {
             theme::text_subtle()
         };
-        let label = tip.clone();
         div()
             .id(id)
             .debug_selector(|| id.to_owned())
-            .a11y(gpui::Role::Button, label)
+            .a11y(gpui::Role::Button, tip)
             .aria_toggled(crate::a11y::toggled(active))
             .a11y_on_click(on_a11y_click)
             .h(theme::s_20())
@@ -1859,7 +1991,7 @@ impl Explorer {
                     .opacity(0.6)
                     .hover(|s| s.bg(theme::wash()).opacity(1.))
             })
-            .tooltip(crate::workspace::tooltip(tip))
+            .tooltip(tooltip_builder)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(on_click)
             .child(

@@ -36,6 +36,15 @@ const EXPLORER_PAGES: &[&str] = &[
     "RecycleBin",
     "WhatsNewPage",
 ];
+/// Also bound in the sidebar (Back/Forward act on the active pane or close a non-history page).
+const EXPLORER_PAGES_SIDEBAR: &[&str] = &[
+    "Explorer",
+    "Sidebar",
+    "HomePage",
+    "SettingsPage",
+    "RecycleBin",
+    "WhatsNewPage",
+];
 const LIST: &[&str] = &["FileList"];
 /// Where Tab walks the window's stops (`workspace/sidebar_keys.rs`).
 const TAB_STOPS_NEXT: &[&str] = &[
@@ -383,14 +392,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!("go_home", WORKSPACE, [], crate::workspace::GoHome),
     command!(
         "go_back",
-        EXPLORER_PAGES,
+        EXPLORER_PAGES_SIDEBAR,
         ["ctrl-alt-left"],
         also["back"],
         crate::explorer::GoBack
     ),
     command!(
         "go_forward",
-        EXPLORER_PAGES,
+        EXPLORER_PAGES_SIDEBAR,
         ["ctrl-alt-right"],
         also["forward"],
         crate::explorer::GoForward

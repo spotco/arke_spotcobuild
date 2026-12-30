@@ -25,41 +25,41 @@ sidebar.this_pc:
   sk: Tento počítač
   cs: Tento počítač
 sidebar.collapse:
-  en: Collapse sidebar
-  zh-TW: 收合側邊欄
-  zh-CN: 收起侧边栏
-  de: Seitenleiste einklappen
-  es: Contraer barra lateral
-  pt-BR: Recolher barra lateral
-  ja: サイドバーを折りたたむ
-  ru: "Свернуть боковую панель"
-  fr: "Réduire la barre latérale"
-  ko: "사이드바 접기"
-  th: "ยุบแถบด้านข้าง"
-  vi: Thu gọn thanh bên
-  it: Comprimi barra laterale
-  pl: Zwiń pasek boczny
-  uk: Згорнути бічну панель
-  sk: Zbaliť bočný panel
-  cs: Sbalit boční panel
+  en: Hide sidebar
+  zh-TW: 隱藏側邊欄
+  zh-CN: 隐藏侧边栏
+  de: Seitenleiste ausblenden
+  es: Ocultar barra lateral
+  pt-BR: Ocultar barra lateral
+  ja: サイドバーを隠す
+  ru: "Скрыть боковую панель"
+  fr: "Masquer la barre latérale"
+  ko: "사이드바 숨기기"
+  th: "ซ่อนแถบด้านข้าง"
+  vi: Ẩn thanh bên
+  it: Nascondi barra laterale
+  pl: Ukryj pasek boczny
+  uk: Сховати бічну панель
+  sk: Skryť bočný panel
+  cs: Skrýt boční panel
 sidebar.expand:
-  en: Expand sidebar
-  zh-TW: 展開側邊欄
-  zh-CN: 展开侧边栏
-  de: Seitenleiste ausklappen
-  es: Expandir barra lateral
-  pt-BR: Expandir barra lateral
-  ja: サイドバーを展開
-  ru: "Развернуть боковую панель"
-  fr: "Développer la barre latérale"
-  ko: "사이드바 펼치기"
-  th: "ขยายแถบด้านข้าง"
-  vi: Mở rộng thanh bên
-  it: Espandi barra laterale
-  pl: Rozwiń pasek boczny
-  uk: Розгорнути бічну панель
-  sk: Rozbaliť bočný panel
-  cs: Rozbalit boční panel
+  en: Show sidebar
+  zh-TW: 顯示側邊欄
+  zh-CN: 显示侧边栏
+  de: Seitenleiste einblenden
+  es: Mostrar barra lateral
+  pt-BR: Mostrar barra lateral
+  ja: サイドバーを表示
+  ru: "Показать боковую панель"
+  fr: "Afficher la barre latérale"
+  ko: "사이드바 표시"
+  th: "แสดงแถบด้านข้าง"
+  vi: Hiện thanh bên
+  it: Mostra barra laterale
+  pl: Pokaż pasek boczny
+  uk: Показати бічну панель
+  sk: Zobraziť bočný panel
+  cs: Zobrazit boční panel
 sidebar.tabs:
   en: Tabs
   zh-TW: 分頁
@@ -332,23 +332,23 @@ palette.hint_split:
   sk: Otvoriť vedľa seba
   cs: Otevřít vedle sebe
 palette.find_files_hint:
-  en: "Find files: search box at the top right"
-  zh-TW: 找檔案：右上角的搜尋框
-  zh-CN: 查找文件：右上角的搜索框
-  de: "Dateien suchen: Suchfeld oben rechts"
-  es: "Buscar archivos: cuadro de búsqueda arriba a la derecha"
-  pt-BR: "Procurar arquivos: caixa de pesquisa no canto superior direito"
-  ja: "ファイルを探す: 右上の検索ボックス"
-  ru: "Поиск файлов: поле поиска вверху справа"
-  fr: "Rechercher des fichiers : zone de recherche en haut à droite"
-  ko: "파일 찾기: 오른쪽 위의 검색 상자"
-  th: "ค้นหาไฟล์: ช่องค้นหาที่มุมขวาบน"
-  vi: "Tìm tệp: hộp tìm kiếm ở trên cùng bên phải"
-  it: "Trova file: casella di ricerca in alto a destra"
-  pl: "Znajdź pliki: pole wyszukiwania w prawym górnym rogu"
-  uk: "Пошук файлів: поле пошуку вгорі праворуч"
-  sk: "Hľadanie súborov: vyhľadávacie pole vpravo hore"
-  cs: "Hledání souborů: vyhledávací pole vpravo nahoře"
+  en: "Find files"
+  zh-TW: 找檔案
+  zh-CN: 查找文件
+  de: "Dateien suchen"
+  es: "Buscar archivos"
+  pt-BR: "Procurar arquivos"
+  ja: "ファイルを探す"
+  ru: "Поиск файлов"
+  fr: "Rechercher des fichiers"
+  ko: "파일 찾기"
+  th: "ค้นหาไฟล์"
+  vi: "Tìm tệp"
+  it: "Trova file"
+  pl: "Znajdź pliki"
+  uk: "Пошук файлів"
+  sk: "Hľadať súbory"
+  cs: "Hledat soubory"
 palette.hint_close:
   en: Close
   zh-TW: 關閉

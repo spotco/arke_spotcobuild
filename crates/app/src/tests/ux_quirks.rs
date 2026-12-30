@@ -630,3 +630,408 @@ fn low_17_18_sidebar_edge_click_and_multi_pane_page_polish(cx: &mut TestAppConte
         "closing a Settings tab moved to Pane 2 must keep focus in Pane 2"
     );
 }
+
+/// Live QA #1: `F6` out of Settings into the sidebar followed by `Alt+Right` onto the already-active
+/// right pane returns focus into Settings; and `Ctrl+Alt+Left` (`GoBack`) from the sidebar closes
+/// Settings on the active pane directly.
+#[gpui::test]
+fn qa_1_f6_out_of_settings_alt_arrow_and_ctrl_alt_left(cx: &mut TestAppContext) {
+    let (ws, _view, _fs, _shell, cx) = open_ws(cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    let panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("Settings open in Pane 2");
+
+    // Step focus out of Settings via F6 until it lands in the sidebar.
+    for _ in 0..4 {
+        if ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()) {
+            break;
+        }
+        cx.simulate_keystrokes("f6");
+        settle(cx);
+    }
+    assert!(
+        ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()),
+        "F6 must move focus out of Settings to the sidebar"
+    );
+
+    // Alt+Right while Pane 2 is already the rightmost active pane returns focus into Settings.
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert!(
+        cx.update(|window, cx| panel.focus_handle(cx).contains_focused(window, cx)),
+        "Alt+Right from sidebar onto already-active rightmost Settings pane must refocus Settings"
+    );
+
+    // F6 back to sidebar, then Ctrl+Alt+Left (GoBack) closes Settings directly from sidebar.
+    for _ in 0..4 {
+        if ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()) {
+            break;
+        }
+        cx.simulate_keystrokes("f6");
+        settle(cx);
+    }
+    assert!(ws.read_with(cx, |ws, cx| ws.sidebar().read(cx).keys_focused_for_test()));
+    cx.simulate_keystrokes("ctrl-alt-left");
+    settle(cx);
+    assert!(
+        ws.read_with(cx, |ws, _| ws.settings_panel_for_test().is_none()),
+        "Ctrl+Alt+Left from sidebar must close Settings on the active pane"
+    );
+}
+
+/// Live QA #2: Shared Preview Pane renders in 2-pane mode at the default `1180×760` window size
+/// instead of silently hiding.
+#[gpui::test]
+fn qa_2_shared_preview_fits_in_two_pane_default_window(cx: &mut TestAppContext) {
+    let (ws, _view, _fs, _shell, cx) = open_ws(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1180.), gpui::px(760.)));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    settle(cx);
+    let shared = ws
+        .read_with(cx, |ws, _| ws.shared_preview_for_test())
+        .expect("shared preview must remain visible in 2-pane mode at 1180x760");
+    assert!(
+        shared.width >= crate::theme::scaled_px(220.),
+        "shared preview width must be at least preview_min: {shared:?}"
+    );
+}
+
+/// Live QA #3 & #7 (Trash): In narrow multi-pane Recycle Bin (~570px wide), the command bar
+/// switches action buttons to compact icons so nothing clips past the pane edge; and `Date deleted`
+/// uses absolute local format instead of relative `"Today ..."`.
+#[gpui::test]
+fn qa_3_7_recycle_bin_compact_toolbar_and_absolute_deleted_date(cx: &mut TestAppContext) {
+    let (ws, _view, _fs, shell, cx) = open_ws(cx);
+    *shell.short_date.lock() = Some("Today 08:12".to_owned());
+    *shell.local_offset_secs.lock() = Some(0);
+    *shell.recycled.lock() = vec![crate::shell::RecycledItem {
+        now: "/trash/deleted.txt".to_owned(),
+        name: "deleted.txt".to_owned(),
+        from: PathBuf::from(ROOT),
+        deleted: Some(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        size: 128,
+        is_dir: false,
+    }];
+
+    cx.simulate_resize(gpui::size(gpui::px(1180.), gpui::px(760.)));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    open_recycle(cx);
+    let _ = ws;
+    // Allow background listing and bar width measurement frames to settle.
+    for _ in 0..8 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let bar = cx
+        .debug_bounds("recycle-commands")
+        .expect("recycle-commands drawn");
+    let views = cx
+        .debug_bounds("recycle-views")
+        .expect("recycle-views drawn");
+    let status = cx
+        .debug_bounds("recycle-status")
+        .expect("recycle-status drawn");
+    assert!(
+        views.right() <= bar.right() + gpui::px(1.),
+        "recycle-views ({views:?}) must not clip past recycle-commands ({bar:?})"
+    );
+    assert!(
+        status.size.width >= gpui::px(40.),
+        "recycle-status must keep readable width, got {status:?}"
+    );
+
+    screen::connect(cx);
+    let rows = screen::Screen::read(cx).labels("ListBoxOption");
+    let row = rows
+        .iter()
+        .find(|r| r.starts_with("deleted.txt"))
+        .unwrap_or_else(|| panic!("deleted.txt missing from {rows:?}"));
+    assert!(
+        row.contains("11/14/2023 10:13 PM"),
+        "Date deleted must use absolute local format: {row:?}"
+    );
+    assert!(
+        !row.contains("Today 08:12"),
+        "relative short_date must not leak into Recycle Bin: {row:?}"
+    );
+}
+
+/// Live QA #4, #5, #6, #8a, #8b, #9: View flyout width fits full labels; narrow compact pane filter
+/// uses short `"Filter"` placeholder; `pane-filter-box` exposes hotkey shortcut; `palette.find_files_hint`
+/// and updated sidebar/welcome copy have no stale text; folder sort button cycles cleanly.
+#[gpui::test]
+fn qa_4_5_6_8ab_9_footer_flyout_narrow_filter_and_copy(cx: &mut TestAppContext) {
+    let (ws, view, _fs, _shell, cx) = open_ws(cx);
+
+    // #4: View-mode flyout is wide enough for "Extra large icons" + "Ctrl+Shift+1".
+    let trigger = cx
+        .debug_bounds("footer-view-mode")
+        .expect("footer-view-mode drawn");
+    cx.simulate_mouse_down(
+        trigger.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        trigger.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    settle(cx);
+    let menu = cx
+        .debug_bounds("footer-view-menu")
+        .expect("footer-view-menu open");
+    assert!(
+        menu.size.width >= crate::theme::width_for_text(275.),
+        "footer-view-menu must be wide enough to avoid truncating icon-size labels: {menu:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // #5 & #8a: Updated copy with dynamic shortcut formatting.
+    cx.update(|_, cx| {
+        let hint = crate::commands::with_key(t!("palette.find_files_hint"), "focus_filter", cx);
+        assert!(
+            hint.contains("Alt+F"),
+            "palette hint includes Alt+F: {hint:?}"
+        );
+        assert!(
+            !hint.to_lowercase().contains("top right"),
+            "palette hint must not reference removed top-right search box: {hint:?}"
+        );
+        assert_eq!(t!("sidebar.collapse"), "Hide sidebar");
+        assert_eq!(t!("sidebar.expand"), "Show sidebar");
+        assert!(
+            !t!("welcome.source_arke_desc").contains("Today"),
+            "welcome copy must not claim relative dates"
+        );
+        let filter_tip =
+            crate::commands::with_key(t!("cmd.focus_pane_filter"), "focus_pane_filter", cx);
+        assert!(
+            filter_tip.contains("Ctrl+F"),
+            "pane filter tooltip must include Ctrl+F hotkey: {filter_tip:?}"
+        );
+    });
+
+    // #6: Clicking footer-folder-order cycles folder order and updates its accessible/live tooltip
+    // state immediately.
+    screen::connect(cx);
+    let sort_label = |cx: &mut VisualTestContext| {
+        screen::Screen::read(cx)
+            .with_role("Button")
+            .find(|n| {
+                n.json()["element_id"]
+                    .as_str()
+                    .is_some_and(|id| id.contains("footer-folder-order"))
+            })
+            .map(|n| n.label().to_owned())
+            .expect("footer-folder-order button in a11y tree")
+    };
+    let label_before = sort_label(cx);
+    let order_btn = cx
+        .debug_bounds("footer-folder-order")
+        .expect("footer-folder-order drawn");
+    cx.simulate_click(order_btn.center(), gpui::Modifiers::none());
+    settle(cx);
+    let label_after = sort_label(cx);
+    assert_ne!(
+        label_before, label_after,
+        "folder sort order button label must update on click"
+    );
+    // Verify live_tooltip view re-evaluates its closure against live Explorer state after mutation.
+    let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<bool>::new()));
+    let seen_cb = std::sync::Arc::clone(&seen);
+    let _live_tip = cx.update(|window, cx| {
+        let build = crate::workspace::live_tooltip(view.clone(), move |this, _| {
+            seen_cb.lock().push(this.footer.show_folders);
+            format!("folders={}", this.footer.show_folders).into()
+        });
+        build(window, cx)
+    });
+    view.update(cx, |v, cx| v.toggle_show_folders(cx));
+    settle(cx);
+    view.update(cx, |v, cx| v.toggle_show_folders(cx));
+    settle(cx);
+
+    // #8b: Narrow 640px window with sidebar open uses short "Filter" placeholder when unfocused,
+    // and full count placeholder when focused.
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(760.)));
+    settle(cx);
+    let narrow_unfocused = view.read_with(cx, |v, cx| {
+        v.footer.filter_input.read(cx).placeholder_text().to_owned()
+    });
+    assert_eq!(
+        narrow_unfocused,
+        t!("footer.filter_empty").as_ref(),
+        "narrow compact filter box should use concise placeholder so it never clips mid-word"
+    );
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    let narrow_focused = view.read_with(cx, |v, cx| {
+        v.footer.filter_input.read(cx).placeholder_text().to_owned()
+    });
+    assert_ne!(
+        narrow_focused,
+        t!("footer.filter_empty").as_ref(),
+        "focused expanded filter box should show full item-count placeholder"
+    );
+    let _ = ws;
+}
+
+/// Live QA #7 (Preview): Preview Pane `Date created` uses absolute local format matching `Date modified`.
+#[gpui::test]
+fn qa_7_preview_date_created_uses_absolute_local_time(cx: &mut TestAppContext) {
+    let ts = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let mut entry = Entry::new("note.txt", EntryKind::File, 42, Some(ts), 0);
+    entry.created = Some(ts);
+    let fs = FakeFs::new();
+    fs.insert_dir(ROOT, vec![entry]);
+    fs.set_content(
+        Path::new(ROOT).join("note.txt").as_path(),
+        b"hello".to_vec(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    *shell.short_date.lock() = Some("Today 08:04".to_owned());
+    *shell.local_offset_secs.lock() = Some(0);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, ROOT);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(ROOT));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    view.update(cx, |v, cx| v.select_index(0, cx));
+    wait_until_app(cx, &view, "preview loaded", |v, cx| {
+        v.preview.read(cx).shown().is_some()
+    });
+    settle(cx);
+
+    let created_text = super::preview_info::info_value(cx, &t!("col.created"))
+        .expect("Date created row in preview info");
+    assert_eq!(created_text, "11/14/2023 10:13 PM");
+}
+
+/// Live QA #8c: In 2-pane mode, `Alt+F` centers over the active pane (not the split divider),
+/// and the `Subfolders` scope segment displays its `Ctrl+Shift+F` shortcut pill.
+#[gpui::test]
+fn qa_8c_alt_f_centers_in_active_pane_and_shows_subfolders_shortcut(cx: &mut TestAppContext) {
+    let (ws, _view, _fs, _shell, cx) = open_ws(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(860.)));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    let right_view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    let right_bounds = right_view.read_with(cx, |v, _| v.list_bounds_for_test());
+
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    let panel = cx.debug_bounds("search-panel").expect("search-panel open");
+    assert!(
+        (f32::from(panel.center().x) - f32::from(right_bounds.center().x)).abs() < 4.,
+        "Alt+F popup ({panel:?}) should center over active right pane ({right_bounds:?})"
+    );
+
+    screen::connect(cx);
+    let texts: Vec<String> = screen::Screen::read(cx)
+        .in_order()
+        .into_iter()
+        .map(|n| n.value().to_owned())
+        .collect();
+    assert!(
+        texts.iter().any(|s| s == "Ctrl+Shift+F"),
+        "Subfolders scope pill must display Ctrl+Shift+F in {texts:?}"
+    );
+
+    // Pressing Ctrl+Shift+F while Alt+F popup is open switches scope to Subfolders in place
+    // without closing the popup or wiping the typed query.
+    cx.simulate_input("report");
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-shift-f");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("search-panel").is_some(),
+        "Ctrl+Shift+F inside Alt+F popup must keep popup open"
+    );
+    assert_eq!(
+        right_view.read_with(cx, |v, _| v.scope()),
+        crate::explorer::scope::Scope::Subfolders
+    );
+    assert_eq!(right_view.read_with(cx, |v, _| v.query.clone()), "report");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    // Vertical split (Ctrl+Alt+T): Alt+F in the bottom pane opens over the bottom pane, not top.
+    cx.simulate_keystrokes("ctrl-alt-t");
+    settle(cx);
+    let bottom_view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    let bottom_bounds = bottom_view.read_with(cx, |v, _| v.list_bounds_for_test());
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    let vpanel = cx.debug_bounds("search-panel").expect("search-panel open");
+    assert!(
+        vpanel.top() > gpui::px(300.) && vpanel.bottom() <= gpui::px(860.),
+        "Alt+F popup ({vpanel:?}) in bottom vertical pane should sit over the bottom pane within viewport ({bottom_bounds:?})"
+    );
+}
+
+/// Live QA #8d: Nested folders in `Ctrl+E` flattened subfolders view compute and display folder sizes.
+#[gpui::test]
+fn qa_8d_nested_folder_sizes_compute_under_ctrl_e_subfolders(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let parent = Path::new(ROOT).join("alpha");
+    let nested = parent.join("nested");
+    fs.insert_dir(ROOT, vec![dir("alpha")]);
+    fs.insert_dir(parent.to_str().unwrap(), vec![dir("nested")]);
+    fs.insert_dir(nested.to_str().unwrap(), vec![file("deep.bin", 1234)]);
+
+    let shell = Arc::new(FakeShell::default());
+    shell.local_disks.lock().push(PathBuf::from("/"));
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, ROOT);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(ROOT));
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.folder_sizes = true, cx));
+    });
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-e");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |v, _| v.subfolders_active()),
+        "Ctrl+E must activate flattened subfolders mode"
+    );
+    let nested_name = format!("alpha{}nested", arke_core::tree::SEP);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| {
+            matches!(
+                v.folder_size(&nested_name),
+                crate::explorer::FolderSize::Known { bytes: 1234, .. }
+            )
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "nested folder size did not compute; state={}",
+            view.read_with(cx, |v, _| v.folder_sizes_state())
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

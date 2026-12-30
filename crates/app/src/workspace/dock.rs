@@ -1689,7 +1689,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let from_sidebar = self.sidebar.read(cx).focus.is_focused(window);
         if self.dock.is_single_leaf() {
+            if from_sidebar && direction == FocusDirection::Right {
+                self.focus_active(window, cx);
+                cx.notify();
+            }
             return;
         }
         let active_leaf = self.dock.active_leaf;
@@ -1726,6 +1731,11 @@ impl Workspace {
         }
         if let Some(target_ix) = geometric_focus_target_index(origin, &other_rects, direction) {
             self.activate_dock_leaf(other_ids[target_ix], window, cx);
+        } else if from_sidebar {
+            // Focus left the active pane (e.g. via F6 into the sidebar) and Alt+Arrow pointed
+            // toward the already-active edge pane: return focus into that active pane.
+            self.focus_active(window, cx);
+            cx.notify();
         }
     }
 

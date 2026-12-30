@@ -893,7 +893,7 @@ impl LocationPalette {
                 d.child(hint("↑↓", t!("palette.hint_templates").to_string()))
             })
             .child(hint("Esc", t!("palette.hint_close").to_string()))
-            // File search is in the search box at the top right.
+            // File search is in the floating search popup (Alt+F).
             .when(mode == Mode::Locations, |d| {
                 d.child(
                     div()

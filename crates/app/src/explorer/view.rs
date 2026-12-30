@@ -512,6 +512,7 @@ impl Explorer {
 
     /// This pane's narrowest list: a split tab's shared preview narrows before a side gets
     /// narrower than this.
+    #[cfg(test)]
     pub(crate) fn bare_list_width(&self) -> Pixels {
         layout::bare_list(&self.fit_input(self.measured.paper_width, self.measured.screen.0.width))
     }

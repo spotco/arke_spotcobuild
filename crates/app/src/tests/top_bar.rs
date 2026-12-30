@@ -2150,7 +2150,7 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
     let expand = t!("sidebar.expand").into_owned();
     assert!(
         labels.contains(&collapse),
-        "missing Collapse sidebar in {labels:?}"
+        "missing Hide sidebar in {labels:?}"
     );
     assert!(
         labels.contains(&t!("nav.refresh").into_owned()),
@@ -2197,7 +2197,7 @@ fn hamburger_menu_toggles_on_click_and_toggles_sidebar(cx: &mut TestAppContext) 
     });
     assert!(
         labels.contains(&expand),
-        "missing Expand sidebar in {labels:?}"
+        "missing Show sidebar in {labels:?}"
     );
     view.update_in(cx, |v, window, cx| {
         v.run_menu_command(crate::explorer::MenuCommand::ToggleSidebar, window, cx);

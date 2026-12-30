@@ -341,6 +341,7 @@ impl SharedPreview {
 /// ([`list_want`]). Like one pane's preview in [`fit`]: it gives up width first, down to
 /// [`preview_min()`], to leave both panes their full columns; then the panes narrow towards
 /// `mins`, and only when even that doesn't fit beside the minimum preview does it hide (`None`).
+#[cfg(test)]
 pub(crate) fn shared_preview(
     window: Pixels,
     content: Pixels,
@@ -373,36 +374,19 @@ pub(crate) fn shared_preview(
 
 /// Shared workspace preview for an N-pane docked layout (`shares.len() >= 2`).
 ///
-/// For 2 horizontal side-by-side panes, tries [`shared_preview`] first so classic column-aware
-/// shrinking matches exactly. For 2 vertical panes, 3+ panes (L-shape, 3-column, 2×2 grid), or
-/// narrower multi-pane layouts where the user explicitly enabled the preview pane, falls back to
-/// reserving at least one minimum leaf width (`min_dock`) for the dock tree so the preview pane
-/// remains reliably toggleable across all pane counts.
+/// Uses a single monotonic width calculation across all pane counts and split ratios: narrows
+/// column-aware against `wants` down to [`preview_min()`], then shrinks panes smoothly toward
+/// `min_dock` per horizontal column share, hiding only when even that cannot fit beside
+/// [`preview_min()`].
 pub(crate) fn dock_shared_preview(
     window: Pixels,
     content: Pixels,
     shares: &[f32],
-    mins: &[Pixels],
     wants: &[Pixels],
     min_dock: Pixels,
     user: Option<Pixels>,
     user_room: Option<Pixels>,
 ) -> Option<SharedPreview> {
-    if shares.len() == 2
-        && mins.len() == 2
-        && wants.len() == 2
-        && (shares[0] + shares[1] - 1.0).abs() < 0.01
-    {
-        return shared_preview(
-            window,
-            content,
-            shares[0],
-            [mins[0], mins[1]],
-            [wants[0], wants[1]],
-            user,
-            user_room,
-        );
-    }
     let user = user_width(user, user_room, content);
     // Scale the minimum dock reserve by the narrowest horizontal leaf share so multi-column
     // layouts never get squeezed below `min_dock` per horizontal column.
@@ -431,6 +415,7 @@ pub(crate) fn dock_shared_preview(
 }
 
 /// A pane's narrowest list: what [`fit`] leaves it before the preview pane hides.
+#[cfg(test)]
 pub(super) fn bare_list(input: &FitInput) -> Pixels {
     list_min(input)
 }
@@ -935,6 +920,64 @@ mod tests {
         let small = big * 0.9;
         let less = shared_preview(window, small, 0.5, mins, wants, user, Some(big)).expect("fits");
         assert!(less.width < back.width && less.width >= preview_min());
+    }
+
+    /// `dock_shared_preview` width and drag room must be strictly monotonic (never jumping wider
+    /// when shrinking the window or dragging the split divider more uneven).
+    #[test]
+    fn dock_shared_preview_is_monotonic_across_widths_and_ratios() {
+        let wants = [comfy(), comfy()];
+        let min_dock = crate::theme::scaled_px(180.);
+        let user = Some(crate::theme::scaled_px(350.));
+        let mut prev_width = px(0.);
+        let mut prev_room = px(0.);
+        for w in (500..=1800).step_by(5) {
+            let content = crate::theme::scaled_px(w as f32);
+            let window = content + crate::theme::scaled_px(230.);
+            if let Some(p) =
+                dock_shared_preview(window, content, &[0.5, 0.5], &wants, min_dock, user, None)
+            {
+                assert!(
+                    p.width >= prev_width,
+                    "width dropped at content={w}: {:?} < {:?}",
+                    p.width,
+                    prev_width
+                );
+                assert!(
+                    p.room >= prev_room,
+                    "room dropped at content={w}: {:?} < {:?}",
+                    p.room,
+                    prev_room
+                );
+                prev_width = p.width;
+                prev_room = p.room;
+            }
+        }
+        assert!(prev_width > preview_min(), "wide window reached > min");
+
+        // Sweeping split ratio from symmetric (0.50/0.50) to uneven (0.30/0.70): preview width
+        // and drag room must never jump wider as the narrower pane shrinks.
+        let content = crate::theme::scaled_px(980.);
+        let window = content + crate::theme::scaled_px(230.);
+        let mut last =
+            dock_shared_preview(window, content, &[0.50, 0.50], &wants, min_dock, user, None)
+                .expect("fits at 0.50");
+        for step in (30..50).rev() {
+            let left = step as f32 / 100.;
+            if let Some(p) = dock_shared_preview(
+                window,
+                content,
+                &[left, 1. - left],
+                &wants,
+                min_dock,
+                user,
+                None,
+            ) {
+                assert!(p.width <= last.width, "width jumped at ratio={left}");
+                assert!(p.room <= last.room, "room jumped at ratio={left}");
+                last = p;
+            }
+        }
     }
 
     /// #1684, as File Explorer behaves: a dragged width is kept as a share of the room it was

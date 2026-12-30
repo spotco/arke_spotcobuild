@@ -143,6 +143,45 @@ pub(crate) fn tooltip(
     move |window, cx| Tooltip::view(text.clone(), window, cx)
 }
 
+/// Reactive text tooltip for controls whose state changes while hovered (e.g. toggle or cycle
+/// buttons): observes `entity` so the open tooltip updates in place without re-hovering.
+pub(crate) fn live_tooltip<T: 'static>(
+    entity: gpui::Entity<T>,
+    make_text: impl Fn(&T, &App) -> SharedString + 'static,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let make_text: Rc<dyn Fn(&T, &App) -> SharedString> = Rc::new(make_text);
+    move |window, cx| {
+        let quiet = rests_after_drop(window);
+        let entity = entity.clone();
+        let make_text = Rc::clone(&make_text);
+        cx.new(|cx| {
+            cx.observe(&entity, |_, _, cx| cx.notify()).detach();
+            LiveTooltip {
+                entity,
+                make_text,
+                quiet,
+            }
+        })
+        .into()
+    }
+}
+
+struct LiveTooltip<T> {
+    entity: gpui::Entity<T>,
+    make_text: Rc<dyn Fn(&T, &App) -> SharedString>,
+    quiet: bool,
+}
+
+impl<T: 'static> Render for LiveTooltip<T> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().when(!self.quiet && !tooltips_hidden(window), |d| {
+            let text = (self.make_text)(self.entity.read(cx), cx);
+            let card = below_pointer(tooltip_text(&text));
+            d.child(heard(card, move || text.to_string()))
+        })
+    }
+}
+
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // gpui puts a tooltip 1 px below the mouse, where the pointer's own arrow covers its
