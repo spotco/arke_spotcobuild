@@ -147,6 +147,9 @@ pub type Sink = Arc<dyn Fn(IoEvent) + Send + Sync>;
 
 /// Lists and watches directories on background threads (see the module docs).
 pub struct DirService {
+    /// Process-unique ID combined with per-service [`Gen`] when tagging remote peer requests so
+    /// independent panes sharing one SSH peer never cancel each other's generations.
+    service_id: u64,
     fs: Arc<dyn Fs>,
     current: Arc<AtomicU64>,
     sink: Sink,
@@ -156,6 +159,9 @@ pub struct DirService {
     recheck: Arc<Mutex<Option<flume::Sender<()>>>>,
     /// The current folder's watch, to stop when it is left.
     watch_stop: Arc<Mutex<Option<watch_hub::WatchId>>>,
+    /// Last navigated `(generation, path)` so superseding or cancelling propagates generation
+    /// cancellation immediately to SSH peers without blocking.
+    active_nav: Arc<Mutex<Option<(Gen, PathBuf)>>>,
     /// The listing this service came with, if it began as a [`ListAhead`].
     ahead: Mutex<ahead::Ahead>,
     /// How often watch and recheck threads woke up (tests check they don't poll).
@@ -254,9 +260,11 @@ const WATCH_MAX_BATCH: usize = 512;
 impl DirService {
     /// Creates the service without network handling (see [`Self::with_probe`]); spawns nothing yet.
     pub fn new(fs: Arc<dyn Fs>, sink: Sink) -> Self {
+        static NEXT_SERVICE_ID: AtomicU64 = AtomicU64::new(1);
         let cache: Arc<Mutex<NetCache>> = Arc::default();
         NET_CACHES.add(&cache);
         Self {
+            service_id: NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed),
             fs,
             current: Arc::new(AtomicU64::new(0)),
             sink,
@@ -264,6 +272,7 @@ impl DirService {
             cache,
             recheck: Arc::default(),
             watch_stop: Arc::default(),
+            active_nav: Arc::default(),
             ahead: Mutex::default(),
             #[cfg(test)]
             wakeups: Arc::default(),
@@ -305,8 +314,14 @@ impl DirService {
             return self.current_gen();
         }
         let generation = self.current.fetch_add(1, Ordering::AcqRel) + 1;
+        let wire_gen = wire_generation(self.service_id, generation);
+        let prev = self.active_nav.lock().replace((wire_gen, path.clone()));
+        if let Some((prev_wire_gen, prev_path)) = prev {
+            self.fs.cancel_generation(&prev_path, prev_wire_gen);
+        }
         self.stop_threads();
         let job = Job {
+            service_id: self.service_id,
             generation,
             fs: Arc::clone(&self.fs),
             current: Arc::clone(&self.current),
@@ -361,6 +376,10 @@ impl DirService {
     /// Invalidates all current background work (e.g. when closing the window).
     pub fn cancel(&self) {
         self.current.fetch_add(1, Ordering::AcqRel);
+        let prev = self.active_nav.lock().take();
+        if let Some((prev_gen, prev_path)) = prev {
+            self.fs.cancel_generation(&prev_path, prev_gen);
+        }
         self.stop_threads();
     }
 
@@ -392,6 +411,7 @@ impl Drop for DirService {
 
 #[derive(Clone)]
 struct Job {
+    service_id: u64,
     generation: Gen,
     fs: Arc<dyn Fs>,
     current: Arc<AtomicU64>,
@@ -506,17 +526,10 @@ impl Job {
         ArchivePath::find(&*self.fs, path).map(|place| place.to_path())
     }
 
-    /// Network folder: sends the last contents first while probing the server, failing fast if
-    /// it is unreachable. Returns whether cached contents were sent.
-    fn start_network(
-        &self,
-        path: &Path,
-        unc: &Path,
-        opts: ListOptions,
-        requested_at: Instant,
-    ) -> bool {
+    /// Sends cached contents immediately if available (network shares and SSH peers).
+    fn show_cached(&self, path: &Path, opts: ListOptions, requested_at: Instant) -> bool {
         let cached = self.cache.lock().get(path, opts.show_hidden);
-        let shown = if let Some((entries, sorted_by, hidden_count)) = cached {
+        if let Some((entries, sorted_by, hidden_count)) = cached {
             let entries = if sorted_by == opts.sort {
                 entries
             } else {
@@ -538,7 +551,19 @@ impl Job {
             true
         } else {
             false
-        };
+        }
+    }
+
+    /// Network folder: sends the last contents first while probing the server, failing fast if
+    /// it is unreachable. Returns whether cached contents were sent.
+    fn start_network(
+        &self,
+        path: &Path,
+        unc: &Path,
+        opts: ListOptions,
+        requested_at: Instant,
+    ) -> bool {
+        let shown = self.show_cached(path, opts, requested_at);
         if let (Some(probe), Some(server)) = (self.probe.clone(), crate::net::server_of(unc)) {
             let job = self.clone();
             let path = path.to_path_buf();
@@ -583,8 +608,9 @@ impl Job {
             })
         } else {
             let job = self.clone();
+            let wire_gen = wire_generation(self.service_id, self.generation);
             self.fs
-                .read_dir_until(path, Box::new(move || job.is_stale()))
+                .read_dir_gen(path, wire_gen, Box::new(move || job.is_stale()))
         };
         match listed {
             Ok(listed) => Some((listed, server.is_some())),
@@ -635,9 +661,17 @@ impl Job {
         let generation = self.generation;
         let unc = self.probe.as_ref().and_then(|p| p.unc(&path));
         let network = unc.is_some();
-        let showed_cache = unc
-            .as_deref()
-            .is_some_and(|unc| self.start_network(&path, unc, opts, requested_at));
+        let ssh_peer = matches!(
+            crate::site::site_of(&path),
+            crate::site::Site::Server(u) if u.scheme.is_ssh_peer()
+        );
+        let showed_cache = if let Some(unc) = unc.as_deref() {
+            self.start_network(&path, unc, opts, requested_at)
+        } else if ssh_peer {
+            self.show_cached(&path, opts, requested_at)
+        } else {
+            false
+        };
         let start = Instant::now();
         if network && let Some(Err(err)) = self.probe.as_ref().and_then(|p| p.reconnect(&path)) {
             let (error, kind) = crate::net::describe(&err, network);
@@ -684,10 +718,20 @@ impl Job {
         let mut hidden_count = 0usize;
         let mut last_snapshot = start;
         for (i, item) in listed.entries.enumerate() {
-            if i % 512 == 0 && self.is_stale() {
+            if (i <= CLOCK_ALWAYS || i.is_multiple_of(64)) && self.is_stale() {
                 return;
             }
-            let Ok(entry) = item else { continue };
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(err) if ssh_peer => {
+                    // Never silently cache or mark complete a remote peer listing truncated by a
+                    // mid-stream transport failure.
+                    let (error, kind) = crate::net::describe(&err, true);
+                    self.fail(path, error, kind);
+                    return;
+                }
+                Err(_) => continue,
+            };
             markers |= crate::folder_shortcut::marker(&entry.name);
             if entry.concealed(opts.show_hidden) {
                 hidden_count += 1;
@@ -750,7 +794,7 @@ impl Job {
             sort.as_secs_f64() * 1e3,
             crate::remote::Logged(&path)
         );
-        if network {
+        if network || ssh_peer {
             self.remember_network(&path, &entries, opts, hidden_count);
         }
         self.send(IoEvent::Listing {
@@ -982,6 +1026,12 @@ impl Job {
             _ => delta.removed.push(name.into()),
         }
     }
+}
+
+/// Combines a `DirService`'s process-unique `service_id` with its local `generation` into a
+/// non-zero wire generation tag so two panes sharing one SSH peer never cancel each other.
+const fn wire_generation(service_id: u64, generation: Gen) -> u64 {
+    ((service_id & 0xFFFF_FFFF) << 32) | (generation & 0xFFFF_FFFF)
 }
 
 /// From this many entries on, how much room a list has matters: it grows as [`make_room`] says and

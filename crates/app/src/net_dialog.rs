@@ -88,16 +88,23 @@ pub(crate) enum Protocol {
     Sftp,
     WebDav,
     Ftp,
+    SshPeer,
 }
 
 impl Protocol {
     /// The kinds the add dialog offers, in order: all of them where the shell connects to SMB
     /// shares, else the others (never empty).
     fn offered(shell: &dyn Shell) -> Vec<Self> {
-        [Self::Smb, Self::Sftp, Self::WebDav, Self::Ftp]
-            .into_iter()
-            .filter(|p| *p != Self::Smb || shell.connects_smb())
-            .collect()
+        [
+            Self::Smb,
+            Self::Sftp,
+            Self::WebDav,
+            Self::Ftp,
+            Self::SshPeer,
+        ]
+        .into_iter()
+        .filter(|p| *p != Self::Smb || shell.connects_smb())
+        .collect()
     }
 }
 
@@ -227,6 +234,7 @@ impl NetDialog {
         {
             protocol = match url.scheme {
                 Scheme::Sftp => Protocol::Sftp,
+                Scheme::SshPeer => Protocol::SshPeer,
                 Scheme::Ftp => Protocol::Ftp,
                 _ => Protocol::WebDav,
             };
@@ -348,7 +356,7 @@ impl NetDialog {
         matches!(self.kind, NetDialogKind::RemoteLogin { .. })
             || matches!(
                 self.protocol,
-                Protocol::Sftp | Protocol::WebDav | Protocol::Ftp
+                Protocol::Sftp | Protocol::WebDav | Protocol::Ftp | Protocol::SshPeer
             )
     }
 
@@ -423,7 +431,7 @@ impl NetDialog {
         if host.is_empty() {
             return Err(t!("net.need_host").into_owned());
         }
-        if self.protocol == Protocol::Sftp && user.is_empty() {
+        if matches!(self.protocol, Protocol::Sftp | Protocol::SshPeer) && user.is_empty() {
             return Err(t!("net.need_user").into_owned());
         }
         let scheme = match &self.kind {
@@ -432,6 +440,7 @@ impl NetDialog {
                 RemoteUrl::from_path(url).map_or("https", |u| u.scheme.as_str())
             }
             _ if self.protocol == Protocol::Sftp => "sftp",
+            _ if self.protocol == Protocol::SshPeer => "arke-ssh",
             _ if self.protocol == Protocol::Ftp => "ftp",
             _ => "https",
         };
@@ -552,7 +561,7 @@ impl NetDialog {
                 return;
             }
         };
-        let key_file = (self.use_key && url.scheme == Scheme::Sftp)
+        let key_file = (self.use_key && url.scheme.is_ssh())
             .then(|| {
                 self.key_file
                     .read(cx)
@@ -563,7 +572,7 @@ impl NetDialog {
             })
             .filter(|k| !k.is_empty())
             .map(PathBuf::from);
-        if self.use_key && url.scheme == Scheme::Sftp && key_file.is_none() {
+        if self.use_key && url.scheme.is_ssh() && key_file.is_none() {
             self.error = Some(t!("net.need_key").into_owned().into());
             cx.notify();
             return;
@@ -877,6 +886,7 @@ impl NetDialog {
                 t!("net.add_title").into_owned(),
                 match self.protocol {
                     Protocol::Sftp => t!("net.sftp_intro").into_owned(),
+                    Protocol::SshPeer => t!("net.ssh_peer_intro").into_owned(),
                     Protocol::Ftp => t!("net.ftp_intro").into_owned(),
                     _ => t!("net.dav_intro").into_owned(),
                 },
@@ -912,6 +922,7 @@ impl NetDialog {
                             Protocol::Sftp => t!("net.proto_sftp"),
                             Protocol::WebDav => t!("net.proto_dav"),
                             Protocol::Ftp => t!("net.proto_ftp"),
+                            Protocol::SshPeer => t!("net.proto_ssh_peer"),
                         },
                     )
                 })
@@ -1261,7 +1272,7 @@ impl NetDialog {
     }
 
     fn render_remote_fields(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let sftp = self.protocol == Protocol::Sftp;
+        let sftp = matches!(self.protocol, Protocol::Sftp | Protocol::SshPeer);
         let login = matches!(self.kind, NetDialogKind::RemoteLogin { .. });
         let use_key = self.use_key && sftp;
         let from_url = self.url_in_host(cx);
@@ -1343,7 +1354,9 @@ impl NetDialog {
         let origin = self.pending_insecure.as_ref()?;
         let scheme = RemoteUrl::from_path(std::path::Path::new(origin)).map(|url| url.scheme);
         let (title, body) = match scheme {
-            Some(Scheme::Sftp) => (t!("net.old_key_title"), t!("net.old_key_body")),
+            Some(Scheme::Sftp | Scheme::SshPeer) => {
+                (t!("net.old_key_title"), t!("net.old_key_body"))
+            }
             // FTP sends the files in the open too, not only the password.
             Some(scheme) if scheme.is_ftp() => {
                 (t!("net.insecure_title"), t!("net.insecure_ftp_body"))

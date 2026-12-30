@@ -581,6 +581,42 @@ net.proto_ftp:
   uk: FTP
   sk: FTP
   cs: FTP
+net.proto_ssh_peer:
+  en: SSH Peer
+  zh-TW: SSH 對等端
+  zh-CN: SSH 对等端
+  de: SSH-Peer
+  es: Par SSH
+  pt-BR: Par SSH
+  ja: SSH ピア
+  ru: "SSH-узел"
+  fr: "Pair SSH"
+  ko: "SSH 피어"
+  th: "SSH พีร์"
+  vi: SSH Peer
+  it: Peer SSH
+  pl: Węzeł SSH
+  uk: SSH-вузол
+  sk: SSH uzol
+  cs: SSH uzel
+net.ssh_peer_intro:
+  en: Connect to another computer over SSH using an Arke peer
+  zh-TW: 透過 SSH 與 Arke 對等端連線到另一台電腦
+  zh-CN: 通过 SSH 与 Arke 对等端连接到另一台电脑
+  de: Über SSH mit einem Arke-Peer mit einem anderen Computer verbinden
+  es: Conéctese a otro equipo por SSH mediante un par de Arke
+  pt-BR: Conecte-se a outro computador por SSH usando um par do Arke
+  ja: Arke ピアを使って SSH 経由で別のコンピューターに接続します
+  ru: "Подключитесь к другому компьютеру по SSH с помощью узла Arke"
+  fr: "Se connecter à un autre ordinateur via SSH avec un pair Arke"
+  ko: "Arke 피어를 사용하여 SSH로 다른 컴퓨터에 연결합니다"
+  th: "เชื่อมต่อกับคอมพิวเตอร์เครื่องอื่นผ่าน SSH ด้วย Arke พีร์"
+  vi: Kết nối tới máy tính khác qua SSH bằng Arke peer
+  it: Connettiti a un altro computer tramite SSH con un peer Arke
+  pl: Połącz się z innym komputerem przez SSH przy użyciu węzła Arke
+  uk: Підключіться до іншого комп’ютера через SSH за допомогою вузла Arke
+  sk: Pripojte sa k inému počítaču cez SSH pomocou uzla Arke
+  cs: Připojte se k jinému počítači přes SSH pomocí uzlu Arke
 net.ftp_intro:
   en: Browse a server over FTP
   zh-TW: 透過 FTP 瀏覽伺服器

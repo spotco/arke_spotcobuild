@@ -14,6 +14,9 @@ use std::time::{Duration, SystemTime};
 
 use arke_core::remote::{RemoteUrl, Scheme};
 use arke_core::{Entry, EntryKind};
+use arke_peer::client::{PeerClient, ReconnectingPeer};
+use arke_peer::launch::PeerLaunchSpec;
+use arke_peer::partfile::CollisionPolicy;
 use parking_lot::Mutex;
 use sha2::Digest as _;
 
@@ -24,6 +27,7 @@ use crate::ftp;
 use crate::known_hosts::KnownHosts;
 use crate::mtp::{AccessBook, Device, Portable};
 use crate::sftp::{self, SftpConn, SshAuth};
+use crate::ssh_peer;
 
 mod phone;
 
@@ -35,6 +39,7 @@ const CHUNK_TIMEOUT: Duration = Duration::from_secs(30);
 const CHUNK: usize = 256 * 1024;
 /// Largest file downloaded for a preview.
 pub const PREVIEW_MAX: u64 = 32 * 1024 * 1024;
+static DOWNLOAD_TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Receives transfer progress; called on the transferring thread.
 pub trait TransferSink {
@@ -82,15 +87,19 @@ pub struct Remotes {
     phones: Arc<AccessBook>,
     cache_dir: PathBuf,
     /// Passwords typed this session, by origin.
-    session: Mutex<HashMap<String, String>>,
-    /// SFTP key files, by origin.
-    key_files: Mutex<HashMap<String, PathBuf>>,
+    session: Arc<Mutex<HashMap<String, String>>>,
+    /// SFTP / SSH peer key files, by origin.
+    key_files: Arc<Mutex<HashMap<String, PathBuf>>>,
     /// Origins the user allowed to sign in unencrypted (Basic auth over plain http, or FTP).
-    insecure: Mutex<HashSet<String>>,
+    insecure: Arc<Mutex<HashSet<String>>>,
     /// By origin, the other servers the user allowed that location's requests to be redirected
     /// to ([`crate::redirect::server_of`] form, #381).
     redirects: Mutex<HashMap<String, HashSet<String>>>,
     conns: Mutex<HashMap<String, Slot>>,
+    /// Headless SSH Arke peer sessions, by origin.
+    peers: Mutex<HashMap<String, Arc<ReconnectingPeer>>>,
+    /// Optional per-origin peer launch overrides (custom binary path or test root).
+    peer_launch: Arc<Mutex<HashMap<String, PeerLaunchSpec>>>,
     /// FTP servers, by origin.
     ftp: Mutex<HashMap<String, Arc<ftp::Server>>>,
     /// The encoding of the system's language ([`Self::set_name_encoding`]).
@@ -142,11 +151,13 @@ impl Remotes {
             portable: config.portable,
             phones: Arc::default(),
             cache_dir: config.cache_dir,
-            session: Mutex::default(),
-            key_files: Mutex::default(),
-            insecure: Mutex::default(),
+            session: Arc::default(),
+            key_files: Arc::default(),
+            insecure: Arc::default(),
             redirects: Mutex::default(),
             conns: Mutex::default(),
+            peers: Mutex::default(),
+            peer_launch: Arc::default(),
             ftp: Mutex::default(),
             name_encoding: OnceLock::new(),
         })
@@ -291,8 +302,204 @@ impl Remotes {
 
     /// Closes the connections to the server, if any.
     pub fn disconnect(&self, url: &RemoteUrl) {
-        self.conns.lock().remove(&url.origin());
-        self.ftp.lock().remove(&url.origin());
+        let origin = url.origin();
+        self.conns.lock().remove(&origin);
+        self.ftp.lock().remove(&origin);
+        let peer = self.peers.lock().remove(&origin);
+        if let Some(peer) = peer {
+            peer.disconnect("user disconnected");
+        }
+    }
+
+    /// Configures a custom remote peer launch specification (binary path / args) for `url`'s
+    /// origin.
+    pub fn set_peer_launch(&self, url: &RemoteUrl, spec: Option<PeerLaunchSpec>) {
+        let mut specs = self.peer_launch.lock();
+        match spec {
+            Some(spec) => specs.insert(url.origin(), spec),
+            None => specs.remove(&url.origin()),
+        };
+    }
+
+    /// Returns (or creates lazily) the transport-separated [`ReconnectingPeer`] for an
+    /// `arke-ssh://` origin.
+    fn ssh_peer(&self, url: &RemoteUrl) -> RemoteResult<Arc<ReconnectingPeer>> {
+        let origin = url.origin();
+        if let Some(existing) = self.peers.lock().get(&origin) {
+            return Ok(Arc::clone(existing));
+        }
+        let handle = self
+            .rt
+            .as_ref()
+            .ok_or_else(|| RemoteError::Server("SSH is unavailable".into()))?
+            .handle()
+            .clone();
+        let target = url.with_path("/");
+        let known = Arc::clone(&self.known);
+        let secrets = Arc::clone(&self.secrets);
+        let session = Arc::clone(&self.session);
+        let key_files = Arc::clone(&self.key_files);
+        let insecure = Arc::clone(&self.insecure);
+        let peer_launch = Arc::clone(&self.peer_launch);
+        let origin_key = origin.clone();
+
+        let factory: arke_peer::client::StreamFactory = Arc::new(move || {
+            let typed = session.lock().get(&origin_key).cloned();
+            let auth = SshAuth {
+                secret: typed.or_else(|| secrets.load(&target)),
+                key_file: key_files.lock().get(&origin_key).cloned(),
+                allow_sha1: insecure.lock().contains(&origin_key),
+            };
+            let launch = peer_launch
+                .lock()
+                .get(&origin_key)
+                .cloned()
+                .unwrap_or_default();
+            handle
+                .block_on(ssh_peer::connect_russh_peer(
+                    &target,
+                    &auth,
+                    Arc::clone(&known),
+                    &launch,
+                ))
+                .map_err(std::io::Error::other)
+        });
+
+        let created = ReconnectingPeer::new(factory);
+        let mut peers = self.peers.lock();
+        Ok(Arc::clone(peers.entry(origin).or_insert(created)))
+    }
+
+    /// Runs an idempotent read-only operation against an `arke-ssh://` peer, reconnecting once
+    /// on transport loss.
+    fn peer_read<T>(
+        &self,
+        url: &RemoteUrl,
+        mut op: impl FnMut(&Arc<PeerClient>) -> std::io::Result<T>,
+    ) -> RemoteResult<T> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        peer.run_read(|c| op(c))
+            .map_err(ssh_peer::map_peer_io_error)
+    }
+
+    /// Runs a mutating/destructive operation against an `arke-ssh://` peer WITHOUT silent replay
+    /// across disconnects.
+    fn peer_mutate<T>(
+        &self,
+        url: &RemoteUrl,
+        op: impl FnOnce(&Arc<PeerClient>) -> std::io::Result<T>,
+    ) -> RemoteResult<T> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        peer.run_mutation(op).map_err(ssh_peer::map_peer_io_error)
+    }
+
+    /// Streams a folder listing from an `arke-ssh://` peer in bounded batches, propagating
+    /// Arke's `nav_gen` and `stale` cancellation across SSH.
+    pub fn list_peer_stream(
+        &self,
+        url: &RemoteUrl,
+        nav_gen: u64,
+        stale: Option<arke_core::fs::Stale>,
+    ) -> RemoteResult<arke_core::fs::DirIter> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        let path = url.path.clone();
+        // Share the stale closure across a potential single reconnect attempt.
+        let stale: Option<Arc<dyn Fn() -> bool + Send + Sync>> = stale.map(Arc::from);
+        let host = url.host.clone();
+        let raw = peer
+            .run_read(move |client| {
+                let s: Option<arke_core::fs::Stale> = stale.as_ref().map(|f| {
+                    let f = Arc::clone(f);
+                    Box::new(move || f()) as arke_core::fs::Stale
+                });
+                client.list_dir_stream(&path, nav_gen, s)
+            })
+            .map_err(ssh_peer::map_peer_io_error)?;
+        Ok(Box::new(raw.filter(move |item| match item {
+            Ok(entry) => {
+                let plain = plain_name(&entry.name);
+                if !plain {
+                    log::warn!("{host}: skipped an item listed as {:?}", &*entry.name);
+                }
+                plain
+            }
+            Err(_) => true,
+        })))
+    }
+
+    /// Propagates a navigation generation cancellation to an already-connected `arke-ssh://` peer.
+    /// Non-blocking and never initiates network I/O; safe to call on the UI thread.
+    pub fn cancel_peer_generation(&self, url: &RemoteUrl, nav_gen: u64) {
+        if nav_gen == 0 {
+            return;
+        }
+        let peer = self.peers.lock().get(&url.origin()).cloned();
+        if let Some(peer) = peer
+            && let Some(client) = peer.try_client()
+        {
+            client.cancel_generation(nav_gen);
+        }
+    }
+
+    /// Registers a session-scoped watch on an `arke-ssh://` peer that restores automatically
+    /// after transport reconnect and triggers `ChangeEvent::Rescan`.
+    pub fn watch_peer_changes(
+        &self,
+        url: &RemoteUrl,
+        on_change: arke_core::fs::ChangeCallback,
+    ) -> RemoteResult<Box<dyn Send>> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        let guard = peer
+            .watch(&url.path, url.to_path(), on_change)
+            .map_err(ssh_peer::map_peer_io_error)?;
+        Ok(Box::new(guard))
+    }
+
+    /// Executes a server-side recursive folder size walk on an `arke-ssh://` peer with
+    /// incremental progress and cross-SSH cancellation.
+    pub fn peer_dir_size(
+        &self,
+        url: &RemoteUrl,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: Option<&dyn Fn(u64)>,
+    ) -> RemoteResult<arke_core::dirsize::DirSize> {
+        let path = url.path.clone();
+        self.peer_read(url, |client| {
+            client.scan_dir_size(&path, 0, cancel, on_progress)
+        })
+    }
+
+    /// Whether a connected `arke-ssh://` peer reported case-folding names by default (Windows).
+    /// Non-blocking: returns `false` if not yet connected.
+    pub fn peer_folds_case(&self, url: &RemoteUrl) -> bool {
+        let peer = self.peers.lock().get(&url.origin()).cloned();
+        peer.and_then(|p| p.try_client())
+            .is_some_and(|c| c.info().case_folding_default)
+    }
+
+    /// Forces disconnect/reconnect of an `arke-ssh://` peer (for tests and manual recovery),
+    /// returning the new session epoch.
+    pub fn reconnect_peer(&self, url: &RemoteUrl) -> RemoteResult<u64> {
+        let peer = self.ssh_peer(url)?;
+        peer.disconnect("explicit reconnect");
+        peer.reconnect().map_err(ssh_peer::map_peer_io_error)?;
+        Ok(peer.epoch())
     }
 
     fn slot(&self, url: &RemoteUrl) -> Slot {
@@ -479,6 +686,14 @@ impl Remotes {
         if url.scheme.is_ftp() {
             return self.ftp_run(url, true, &|| false, |s| s.list(&url.path, &|| false));
         }
+        if url.scheme.is_ssh_peer() {
+            let iter = self.list_peer_stream(url, 0, None)?;
+            let mut out = Vec::new();
+            for item in iter {
+                out.push(item.map_err(ssh_peer::map_peer_io_error)?);
+            }
+            return Ok(out);
+        }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
             let path = path.clone();
@@ -496,6 +711,10 @@ impl Remotes {
         }
         if url.scheme.is_ftp() {
             return self.ftp_run(url, true, &|| false, |s| s.stat(&url.path, &|| false));
+        }
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            return self.peer_read(url, |c| c.stat(&path));
         }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
@@ -520,6 +739,10 @@ impl Remotes {
                 s.read_head(&url.path, len, &|| false)
             });
         }
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            return self.peer_read(url, |c| c.read_head(&path, len));
+        }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
             let path = path.clone();
@@ -538,6 +761,10 @@ impl Remotes {
         if url.scheme.is_ftp() {
             return self.ftp_run(url, true, &|| false, |s| s.mkdir(&url.path, &|| false));
         }
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            return self.peer_mutate(url, |c| c.mkdir(&path));
+        }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
             let path = path.clone();
@@ -547,6 +774,22 @@ impl Remotes {
 
     /// Creates an empty file; fails if the name is taken.
     pub fn create_empty(&self, url: &RemoteUrl) -> RemoteResult<()> {
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            return self
+                .peer_mutate(url, |c| {
+                    c.upload_file_safe(
+                        &path,
+                        &mut std::io::empty(),
+                        Some(0),
+                        false,
+                        None,
+                        &|| false,
+                        &mut |_| {},
+                    )
+                })
+                .map(|_| ());
+        }
         if self.stat(url).is_ok() {
             return Err(RemoteError::Exists);
         }
@@ -569,6 +812,9 @@ impl Remotes {
                 s.rename(&from.path, &to.path, &|| false)
             });
         }
+        if from.scheme.is_ssh_peer() {
+            return self.peer_mutate(from, |c| c.rename(&from.path, &to.path, false));
+        }
         let (a, b) = (from.path.clone(), to.path.clone());
         self.with_sftp(from, |c| {
             let (a, b) = (a.clone(), b.clone());
@@ -587,6 +833,12 @@ impl Remotes {
             return self
                 .dav(url)
                 .delete(&url.path, entry.kind == EntryKind::Dir);
+        }
+        if url.scheme.is_ssh_peer() {
+            if sink.cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            return self.peer_mutate(url, |c| c.delete(&url.path, entry.kind == EntryKind::Dir));
         }
         self.delete_tree(url, &entry, sink)
     }
@@ -657,7 +909,23 @@ impl Remotes {
         modified: Option<SystemTime>,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            let cancel = || sink.cancelled();
+            let mut on_bytes = |n: u64| sink.add_bytes(n);
+            return self
+                .peer_read(url, |c| {
+                    c.download_file_safe(
+                        &path,
+                        dest,
+                        CollisionPolicy::Overwrite,
+                        modified,
+                        &cancel,
+                        &mut on_bytes,
+                    )
+                })
+                .map(|_| ());
+        }
         let new = |path: &Path| {
             std::fs::File::options()
                 .write(true)
@@ -667,7 +935,7 @@ impl Remotes {
         let (mut out, part) = match new(dest) {
             Ok(out) => (out, None),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !dest.is_dir() => {
-                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let n = DOWNLOAD_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let part = dest.with_file_name(format!("arke-new-{}-{n}.tmp", std::process::id()));
                 (new(&part)?, Some(part))
             }
@@ -721,6 +989,18 @@ impl Remotes {
                 s.download(&url.path, out, &cancel, &mut |n| sink.add_bytes(n))
             });
         }
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            let cancel = || sink.cancelled();
+            let mut on_bytes = |n: u64| sink.add_bytes(n);
+            // Never silently retry `download_to` onto a non-rewindable `&mut dyn Write` stream:
+            // retrying after writing a prefix would append a second copy and corrupt the output.
+            return self
+                .peer_mutate(url, |c| {
+                    c.read_file_to(&path, u64::MAX, out, &cancel, &mut on_bytes)
+                })
+                .map(|_| ());
+        }
         let path = url.path.clone();
         let mut file = self.with_sftp(url, |c| {
             let path = path.clone();
@@ -759,6 +1039,24 @@ impl Remotes {
             let file = crate::mtp::NewFile { len, modified };
             return self.phone_upload(url, reader, file, sink);
         }
+        if url.scheme.is_ssh_peer() {
+            let path = url.path.clone();
+            let cancel = || sink.cancelled();
+            let mut on_bytes = |n: u64| sink.add_bytes(n);
+            return self
+                .peer_mutate(url, |c| {
+                    c.upload_file_safe(
+                        &path,
+                        reader,
+                        Some(len),
+                        true,
+                        modified,
+                        &cancel,
+                        &mut on_bytes,
+                    )
+                })
+                .map(|_| ());
+        }
         self.send_file(url, reader, len, sink)?;
         if let Some(time) = modified {
             self.set_modified(url, time);
@@ -777,6 +1075,8 @@ impl Remotes {
             self.ftp_run(url, true, &|| false, |s| {
                 s.set_modified(&path, time, &|| false)
             })
+        } else if url.scheme.is_ssh_peer() {
+            self.peer_mutate(url, |c| c.set_modified(&path, time))
         } else {
             self.with_sftp(url, |c| {
                 let path = path.clone();

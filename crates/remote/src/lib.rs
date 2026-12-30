@@ -37,6 +37,9 @@ pub mod redirect;
 pub mod routing;
 mod rsa_key;
 mod sftp;
+pub mod ssh_peer;
+#[cfg(test)]
+mod ssh_peer_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 #[cfg(any(test, feature = "test-support"))]

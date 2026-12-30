@@ -339,6 +339,7 @@ mod tests {
         let events: Events = Arc::default();
         let sink = Arc::clone(&events);
         let job = Job {
+            service_id: 1,
             generation: 1,
             fs: crate::fake::FakeFs::new(),
             current: Arc::new(AtomicU64::new(1)),

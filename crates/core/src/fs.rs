@@ -228,6 +228,17 @@ pub trait Fs: Send + Sync + 'static {
         drop(stale);
         self.read_dir(path).map(Listed::from)
     }
+    /// Like [`Fs::read_dir_until`], carrying Arke's navigation `generation` so remote peers can
+    /// propagate generation tags and cancel superseded listings across SSH.
+    fn read_dir_gen(&self, path: &Path, generation: u64, stale: Stale) -> io::Result<Listed> {
+        let _ = generation;
+        self.read_dir_until(path, stale)
+    }
+    /// Propagates cancellation of navigation `generation` for `path` to remote peers, if any.
+    /// Must return immediately without blocking on network I/O.
+    fn cancel_generation(&self, path: &Path, generation: u64) {
+        let _ = (path, generation);
+    }
     /// Stats a single entry without following symlinks.
     fn stat(&self, path: &Path) -> io::Result<Entry>;
     /// The name `path`'s item has in its folder, when it differs from the last part of `path`: a
@@ -285,6 +296,18 @@ pub trait Fs: Send + Sync + 'static {
     /// [`Fs::read_dir`]; the real file system skips building an [`Entry`] for each file.
     fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
         scan_sizes_by_listing(self, dir, each)
+    }
+    /// Server-side recursive folder size calculation with streaming byte progress and
+    /// cancellation (used by SSH Arke peers). Returns `None` when the filesystem does not support
+    /// native remote walks, letting callers fall back to [`Fs::scan_sizes`].
+    fn remote_dir_size(
+        &self,
+        dir: &Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: Option<&dyn Fn(u64)>,
+    ) -> Option<io::Result<crate::dirsize::DirSize>> {
+        let _ = (dir, cancel, on_progress);
+        None
     }
     /// What the archive says of the folder `folder` in it and of its items
     /// ([`crate::archive_fs::ArchiveFs::facts`]). Only places in archives have any.

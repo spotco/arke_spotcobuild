@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 arke-core.workspace = true
+arke-peer.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true

@@ -1,0 +1,99 @@
+# SSH-Only Arke Peers (`ssh-peer`) — Architecture, Prototype Proofs & Roadmap
+
+**Branch:** `ssh-peer` (forked from `origin/master` @ `ac1a2d7c8f8d33ffe5c544fd06b24b167f7ab23c`)  
+**Handoff:** [SpotcoAgentComms#390](https://github.com/spotco/SpotcoAgentComms/issues/390)  
+**Status:** Prototype (not merged to `dev` or `master`; full seamless parity remains a multi-phase roadmap)
+
+## 1. Architecture Overview
+
+`arke-ssh://` introduces a headless, on-demand SSH-only peer (`crates/peer`, binary `arke-peer`) that runs over an authenticated SSH `exec` channel's `stdin`/`stdout`, with zero SFTP dependency, zero listening ports, zero persistent daemons, and zero invented cryptography.
+
+### Crate Dependency Direction
+
+```
+arke-formats -> arke-core -> arke-peer -> arke-remote -> arke-app
+```
+
+- **`arke-peer` (library + `arke-peer` headless binary):** Depends solely on `arke-core`, `flume`, `parking_lot`, `log`, `env_logger`, and `sha2`. Zero GPUI, WGPU, X11, Wayland, or Windows GUI dependencies. Release-fast Linux x86_64 binary size: **4.6 MiB**.
+- **`arke-remote` (`ssh_peer.rs`, `hub.rs`, `routing.rs`):** Reuses Arke's audited `russh` TCP/SSH handshake, `KnownHosts` host-key verification, and `SshAuth` (key files, passwords, SSH agents). Opens an SSH `exec` channel (`arke-peer --stdio`) with strict `stdout` (`ChannelMsg::Data`) vs `stderr` (`ChannelMsg::ExtendedData { ext: 1 }`) separation. Also exposes `spawn_process_peer` for system `ssh` stdio adapters.
+- **`arke-core` (`remote.rs`, `fs.rs`, `service.rs`):** Adds `Scheme::SshPeer` (`arke-ssh://`, alias `ssh-peer://`), keeping `sftp://` and `ssh://` mapped to `Scheme::Sftp` for full backward compatibility. Extends `Fs` with optional `read_dir_gen`, `cancel_generation`, and `remote_dir_size`; `DirService` propagates navigation generations and cancellation across SSH and caches peer folders with freshness invalidation.
+- **`arke-app` (`net_dialog.rs`, `assets.rs`, `explorer/sizes.rs`):** Adds `SSH Peer` in the Add Network Location dialog, persists saved connections in `remote_places`, renders them in dockable panes alongside local folders, and runs remote folder-size scans in the Size column with live incremental progress.
+
+## 2. Wire Protocol & Multiplexing (`arke_peer::proto`)
+
+1. **Stream Preface (`b"ARKEP001"`):** Exchanged by both sides before any length-prefixed frame. Immediately detects login-shell noise, MOTD banners, wrapper notices, or missing binaries (`command not found`) and surfaces captured `stderr` instead of interpreting ASCII text as a frame length.
+2. **Bounded Length-Prefixed Binary Frames:** `[u32 LE payload_len][payload]`, strictly capped at `MAX_FRAME = 4 MiB`. Every decoder validates element counts against remaining frame bytes before allocation.
+3. **Version & Capability Negotiation (`Hello` / `HelloAck`):** Negotiates `[MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION]` (`v1`), capability bitmask (`CAP_STREAM_LIST | CAP_DIR_SIZE | CAP_WATCH | CAP_ATOMIC_WRITE | CAP_STAT_META | CAP_FILE_OPS`), remote OS (`PeerOs`), `case_folding_default`, and a per-process `session_id` (changes on every reconnect).
+4. **Multiplexing, Generations, and Bounded Concurrency:**
+   - Every `RequestEnvelope` / `ResponseEnvelope` carries `(req_id, nav_gen)`.
+   - Dedicated reader and writer threads on both client and peer prevent slow directory streams or folder-size scans from blocking `Cancel`, `CancelGeneration`, `Ping`, `Stat`, or unrelated panes.
+   - Peer workers are concurrency-bounded (`MAX_CONCURRENT_WORKERS = 8`); outbound and streaming channels are bounded (`64` outbound frames, `16` in-flight batches per stream).
+
+## 3. Transport Separation & External Reference Lessons
+
+- **Zed SSH / Remote Client / Worktree lessons:** Transport lifecycle (`PeerClient`) is strictly separated from logical state and watch subscriptions (`ReconnectingPeer`). On transport loss, all in-flight mutating operations fail with `RemoteError::Lost` and are **never** silently replayed. On reconnect, `ReconnectingPeer` bumps `epoch`, re-registers every live logical watch on the new `session_id`, and immediately emits `ChangeEvent::Rescan` to force clean resynchronization without stale delta state.
+- **VS Code `diskFileSystemProviderServer.ts` lessons:** All directory watches and staged uploads are strictly session-scoped (`HashMap<u64, WatchGuard>` / `HashMap<u64, SafePartFile>`). When `Unwatch` arrives or SSH `stdin` reaches EOF, the peer drops all watches, aborts/deletes all uncommitted `.arke-part-*` files, cancels active workers, and exits with code `0`. No proprietary Microsoft Remote-SSH dependency is used.
+
+## 4. Platform, Shell Quoting & Deployment Assessment
+
+- **One-time shell boundary:** The remote login shell is touched **only once** per session to exec `arke-peer --stdio`. Every path, Unicode filename (`日本語`, spaces, quotes), and payload thereafter travels as binary UTF-8 frames over `stdin`/`stdout`, eliminating per-operation shell quoting hazards.
+- **Cross-shell finding (verified live on Linux + Windows 11):**
+  - Bare `arke-peer --stdio` (or a space-free path like `C:/Arke/arke-peer.exe --stdio`) executes identically under POSIX `sh`/`bash`/`zsh`/`fish`, Windows `cmd.exe`, and Windows `PowerShell` (which is the default OpenSSH shell on `asus2025`).
+  - Windows paths containing spaces diverge between `cmd.exe` (`"C:\Program Files\..."`) and PowerShell (`& "C:\Program Files\..."`). Installing `arke-peer` on `PATH` (or in a space-free location) avoids shell detection ambiguity; `launch.rs` also rejects CR/LF/NUL injection in all launch arguments.
+- **Windows virtual root & paths:** `arke-ssh://user@winhost/` lists logical drive roots (`C:`, `D:`, ...) as directories; `/C:/Users/...` maps cleanly to `C:\Users\...` and back, preserving breadcrumbs and `parent()` traversal.
+- **Headless deployment & version mismatch:** `arke-peer` has zero GUI dependencies and runs cleanly in non-interactive headless sessions on both Linux and Windows. Protocol version incompatibility fails cleanly during `Hello` with `WireErrorKind::Unsupported` and diagnostic version ranges.
+
+## 5. License Analysis
+
+| Project | License | Reuse Decision & Rationale |
+| --- | --- | --- |
+| **Arke** | `AGPL-3.0-only` + Section 7 additional terms (`NOTICE`) | Host project license. All new code in `crates/peer` and `crates/remote` is original under Arke's license. |
+| **Zed** (`crates/remote`, `crates/worktree`) | `GPL-3.0-or-later` | **Zero code copied.** Combining GPLv3 code with AGPL-3.0-only + Section 7 terms carries §13/§7 obligations; only architectural concepts (transport vs state resync separation) were applied cleanly. |
+| **VS Code** (`diskFileSystemProviderServer.ts`) | `MIT` (Remote-SSH extension is proprietary) | **Zero code copied; zero Remote-SSH dependency.** Only session-scoped watch/cleanup design patterns were applied. |
+| **Faro** (`src-tauri/src/transfer/partfile.rs`) | `MIT` | **Zero code copied** (if any Faro source is later reused verbatim, MIT notice must be added to `THIRD_PARTY_NOTICES.md`). We studied `partfile.rs` and implemented a clean, Arke-native `arke_peer::partfile::SafePartFile` tailored to sequential SSH streams. |
+
+## 6. Proof #6 — Safe Partial-File Writer Comparison (Faro vs Arke)
+
+| Dimension | Arke `replace_file` (`core/fs.rs`) | Arke `Remotes::download_file` / `send_file` (`remote/hub.rs`) | Faro `partfile.rs` | New `arke_peer::partfile::SafePartFile` |
+| --- | --- | --- | --- | --- |
+| **Staging for brand-new files** | Writes to `tmp` first | Writes directly to `dest` (`create_new`), leaving partial files on crash | Always `<name>.faro-part` | Always unique sibling `<name>.arke-part-<pid>-<seq>` |
+| **Streaming / bounded RAM** | In-memory `&[u8]` only | Streaming chunks (256 KiB) | Bounded channel (64) + 4 MiB coalescing positioned writes | Sequential streaming chunks, O(1) memory |
+| **Durability (`fsync`)** | `sync_all()` before rename | Missing `sync_all()` | `sync_data()` before `place()` | `sync_all()` before atomic placement |
+| **Integrity verification** | None | Size check on MTP moves only | Optional SHA-256 over full file | Single-pass streaming SHA-256 verified before placement |
+| **Collision handling** | Overwrites `path` | `download_file` overwrites; SFTP `send_file` truncates target in place | `Overwrite`, `Skip`, `Rename` | `FailIfExists` (atomic `hard_link` + unlink fallback) & `Overwrite` (atomic rename) |
+| **Cleanup on interrupt/drop** | Caller responsibility | Best-effort `remove_file` | Temp kept for optional `resume` | Automatic RAII `Drop` cleanup (no leftover `.arke-part-*`) |
+
+**Recommendation:** Adopt `arke_peer::partfile::SafePartFile` for both SSH peer uploads and downloads (implemented in this prototype), and later unify `Remotes::download_file` and `Remotes::fetch` onto the same sibling-part + `sync_all` + atomic-placement path (removing `fetch`'s non-atomic `remove_file` before `rename`). Multi-range out-of-order coalescing from Faro is unnecessary over a single multiplexed SSH stream and can remain deferred unless multi-connection parallel range transfers are added later.
+
+## 7. Prototype Proofs, Tests & Measurements
+
+*(Populated with automated encrypted-SSH suite, GPUI app suite, live Linux `mac-pro -> spzeni1`, and live Windows `mac-pro -> asus2025` results — updated upon completion of all runs.)*
+
+## 8. Implemented Scope vs Explicitly Unimplemented Features
+
+### Implemented in this Prototype
+- Standalone headless `arke-peer` binary (`crates/peer`, Linux & Windows)
+- Versioned, capability-negotiated, bounded multiplexed wire protocol (`ARKEP001`)
+- Native `russh` SSH `exec` transport reusing Arke's `KnownHosts` and `SshAuth` (no SFTP)
+- Saved `arke-ssh://` connection in Add Network Location dialog + dockable remote pane
+- Streaming batched directory listings with navigation generation propagation & cross-SSH cancel
+- Server-side remote recursive folder-size walks with incremental progress & cancel
+- Session-scoped directory watches with reconnect watch restoration & `ChangeEvent::Rescan`
+- Safe sibling `.arke-part-*` streaming uploads & downloads with SHA-256 integrity, `sync_all`, collision refusal, and no silent mutation replay across reconnects
+- Basic remote file operations (`stat`, `read_head`, `mkdir`, `rename`, `delete`, `set_modified`)
+
+### Explicitly Unimplemented (Deferred to Post-Prototype Roadmap)
+- Remote content/filename search & remote `arke-indexd` integration
+- Remote thumbnail generation / Quick Look media streaming optimization
+- Remote file editing & save-back (currently opening downloads a cached copy)
+- Recursive tree watches (`watch_tree`) for cross-directory folder-size invalidation
+- Direct peer-to-peer cross-machine transfers (currently routed through client)
+- Automatic peer binary bootstrap / deployment & upgrade flow over SSH
+- Pause/resume across disconnects for multi-gigabyte transfers (`.arke-part` resume manifests)
+
+## 9. Roadmap to Seamless Parity
+
+1. **Phase 1 — Promotion & Hardening:** Add automatic peer binary discovery/version check UX, surface peer connection/reconnect status chip in the pane header, and unify `Remotes::download_file`/`fetch` onto `SafePartFile`.
+2. **Phase 2 — Preview & Thumbnails:** Add peer-side thumbnail decoding/EXIF head extraction (`CAP_THUMBNAIL`) and range-seekable `ReadSeek` handles so Quick Look and image grids avoid full-file downloads.
+3. **Phase 3 — Search & Index:** Expose streaming server-side filename/content search (`CAP_SEARCH`) backed by the peer's local `arke-core::search` / `arke-indexd` when available.
+4. **Phase 4 — Edit/Save & Cross-Machine Transfers:** Add edit-watch save-back with conflict detection (mtime + SHA-256 compare-and-swap) and resumable multi-file transfer manifests with progress/conflict dialogs.

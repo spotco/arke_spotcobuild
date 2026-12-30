@@ -93,6 +93,9 @@ impl Fs for RoutingFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         match site_of(path) {
             Site::Disk => self.local.read_dir(path),
+            Site::Server(url) if url.scheme.is_ssh_peer() => {
+                Ok(self.remotes.list_peer_stream(&url, 0, None)?)
+            }
             Site::Server(url) => {
                 let entries = self.remotes.list(&url)?;
                 Ok(Box::new(entries.into_iter().map(Ok)))
@@ -106,7 +109,31 @@ impl Fs for RoutingFs {
         match site_of(path) {
             Site::Disk => self.local.read_dir_until(path, stale),
             Site::Archive(place) => self.archives.list_until(&place, stale),
+            Site::Server(url) if url.scheme.is_ssh_peer() => Ok(Listed::from(
+                self.remotes.list_peer_stream(&url, 0, Some(stale))?,
+            )),
             Site::Server(_) | Site::Unknown => self.read_dir(path).map(Listed::from),
+        }
+    }
+
+    fn read_dir_gen(&self, path: &Path, generation: u64, stale: Stale) -> io::Result<Listed> {
+        match site_of(path) {
+            Site::Disk => self.local.read_dir_gen(path, generation, stale),
+            Site::Server(url) if url.scheme.is_ssh_peer() => Ok(Listed::from(
+                self.remotes
+                    .list_peer_stream(&url, generation, Some(stale))?,
+            )),
+            _ => self.read_dir_until(path, stale),
+        }
+    }
+
+    fn cancel_generation(&self, path: &Path, generation: u64) {
+        match site_of(path) {
+            Site::Disk => self.local.cancel_generation(path, generation),
+            Site::Server(url) if url.scheme.is_ssh_peer() => {
+                self.remotes.cancel_peer_generation(&url, generation);
+            }
+            Site::Server(_) | Site::Archive(_) | Site::Unknown => {}
         }
     }
 
@@ -135,6 +162,7 @@ impl Fs for RoutingFs {
         match site_of(folder) {
             Site::Disk => self.local.folds_case(folder),
             Site::Archive(_) => cfg!(windows),
+            Site::Server(url) if url.scheme.is_ssh_peer() => self.remotes.peer_folds_case(&url),
             Site::Server(_) | Site::Unknown => false,
         }
     }
@@ -146,6 +174,23 @@ impl Fs for RoutingFs {
             return scan_sizes_by_listing(self, dir, each);
         }
         self.local.scan_sizes(dir, each)
+    }
+
+    fn remote_dir_size(
+        &self,
+        dir: &Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: Option<&dyn Fn(u64)>,
+    ) -> Option<io::Result<arke_core::dirsize::DirSize>> {
+        match site_of(dir) {
+            Site::Disk => self.local.remote_dir_size(dir, cancel, on_progress),
+            Site::Server(url) if url.scheme.is_ssh_peer() => Some(
+                self.remotes
+                    .peer_dir_size(&url, cancel, on_progress)
+                    .map_err(Into::into),
+            ),
+            Site::Server(_) | Site::Archive(_) | Site::Unknown => None,
+        }
     }
 
     fn archive_facts(&self, folder: &Path) -> io::Result<FolderFacts> {
@@ -162,6 +207,19 @@ impl Fs for RoutingFs {
             Site::Archive(place) => {
                 self.watch_archive(&place, move || on_event(WatchEvent::Rescan))
             }
+            Site::Server(url) if url.scheme.is_ssh_peer() => Ok(self.remotes.watch_peer_changes(
+                &url,
+                Box::new(move |ev| match ev {
+                    ChangeEvent::Rescan => on_event(WatchEvent::Rescan),
+                    ChangeEvent::Changed(changes) => {
+                        let paths = changes
+                            .into_iter()
+                            .map(|c| c.path().to_path_buf())
+                            .collect();
+                        on_event(WatchEvent::Changed(paths));
+                    }
+                }),
+            )?),
             Site::Server(_) | Site::Unknown => Err(unsupported()),
         }
     }
@@ -178,6 +236,9 @@ impl Fs for RoutingFs {
             Site::Disk => self.local.watch_changes(path, on_change),
             Site::Archive(place) => {
                 self.watch_archive(&place, move || on_change(ChangeEvent::Rescan))
+            }
+            Site::Server(url) if url.scheme.is_ssh_peer() => {
+                Ok(self.remotes.watch_peer_changes(&url, on_change)?)
             }
             Site::Server(_) | Site::Unknown => Err(unsupported()),
         }

@@ -31,13 +31,15 @@ pub enum Scheme {
     Mtp,
     /// Plain FTP, without encryption (`ftp://`).
     Ftp,
+    /// Headless Arke peer launched on demand over authenticated SSH stdio (`arke-ssh://`).
+    SshPeer,
 }
 
 impl Scheme {
     /// Port used when the URL names none.
     pub const fn default_port(self) -> u16 {
         match self {
-            Self::Sftp => 22,
+            Self::Sftp | Self::SshPeer => 22,
             Self::Dav => 80,
             Self::Davs => 443,
             Self::Ftp => 21,
@@ -54,7 +56,18 @@ impl Scheme {
             Self::Davs => "https",
             Self::Mtp => "mtp",
             Self::Ftp => "ftp",
+            Self::SshPeer => "arke-ssh",
         }
+    }
+
+    /// Headless SSH-only Arke peer (`arke-ssh://`).
+    pub const fn is_ssh_peer(self) -> bool {
+        matches!(self, Self::SshPeer)
+    }
+
+    /// Uses SSH authentication (SFTP or headless Arke peer).
+    pub const fn is_ssh(self) -> bool {
+        matches!(self, Self::Sftp | Self::SshPeer)
     }
 
     /// WebDAV (either transport).
@@ -80,6 +93,7 @@ impl Scheme {
     fn parse(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
             "sftp" | "ssh" => Some(Self::Sftp),
+            "arke-ssh" | "ssh-peer" => Some(Self::SshPeer),
             "http" | "dav" | "webdav" => Some(Self::Dav),
             "https" | "davs" | "webdavs" => Some(Self::Davs),
             "mtp" => Some(Self::Mtp),
@@ -492,6 +506,20 @@ mod tests {
         assert!(u.scheme.is_ftp() && !u.scheme.is_dav() && !u.scheme.is_mtp());
         assert!(Scheme::Ftp.is_unencrypted() && Scheme::Dav.is_unencrypted());
         assert!(!Scheme::Davs.is_unencrypted() && !Scheme::Sftp.is_unencrypted());
+        assert!(!Scheme::SshPeer.is_unencrypted());
+        let peer = url("arke-ssh://spotco@asus2025:2222/C:/Users/spotco");
+        assert_eq!(peer.scheme, Scheme::SshPeer);
+        assert!(peer.scheme.is_ssh_peer() && peer.scheme.is_ssh());
+        assert_eq!(peer.port, 2222);
+        assert_eq!(peer.path, "/C:/Users/spotco");
+        assert_eq!(
+            peer.to_string(),
+            "arke-ssh://spotco@asus2025:2222/C:/Users/spotco"
+        );
+        let alias = url("ssh-peer://spotco@spzeni1/home/spotco");
+        assert_eq!(alias.scheme, Scheme::SshPeer);
+        assert_eq!(alias.port, 22);
+        assert_eq!(alias.to_string(), "arke-ssh://spotco@spzeni1/home/spotco");
     }
 
     /// #1169: an address typed with a password, as File Explorer takes one, comes apart into the

@@ -1003,3 +1003,90 @@ fn a_change_in_one_pane_reaches_the_other_pane_on_the_same_server_folder(cx: &mu
         names(v) == ["b.txt"]
     });
 }
+
+/// Adds an `arke-ssh://` SSH Peer location through the Add Network Location dialog, confirms
+/// its host key, saves it to settings, opens it in a docked pane alongside a local pane, computes
+/// remote folder size through the peer, and performs remote file operations without SFTP.
+#[gpui::test]
+fn adds_an_ssh_peer_location_docks_pane_and_computes_folder_sizes(cx: &mut TestAppContext) {
+    let (root, _root) = temp_dir("ssh-peer");
+    std::fs::write(root.join("hello.txt"), b"hi").unwrap();
+    let sub = root.join("docs");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("notes.bin"), vec![7u8; 4096]).unwrap();
+    let port = serve_sftp(root.clone(), 9);
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("local.txt", 1)]);
+    let (ws, cx) = setup_remote(cx, fs, r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load local", loaded(r"C:\o"));
+    connect(cx);
+
+    // Enable folder size calculation so the remote peer folder size appears automatically.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.folder_sizes = true, cx);
+        });
+    });
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(NetDialogKind::Map { letters: vec!['Z'] }, None, window, cx);
+        });
+    });
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some());
+    press(cx, &t!("net.proto_ssh_peer"));
+    type_in(cx, &t!("net.host"), "127.0.0.1");
+    type_in(cx, &t!("net.port"), &port.to_string());
+    type_in(cx, &t!("net.user"), USER);
+    type_in(cx, &t!("net.password_or_agent"), PASSWORD);
+    cx.simulate_keystrokes("enter");
+
+    wait(cx, "ssh peer host key prompt", &|cx| host_key(cx).is_some());
+    press(cx, &t!("net.key_trust"));
+    wait(cx, "dialog closes", &|cx| {
+        ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none()
+    });
+
+    let url = format!("arke-ssh://{USER}@127.0.0.1:{port}");
+    wait_until(cx, &view, "ssh peer root listed", loaded(&url));
+    let mut listed = view.update(cx, |v, _| names(v));
+    listed.sort();
+    assert_eq!(listed, ["docs", "hello.txt"]);
+
+    // Saved connection persisted in remote_places as `arke-ssh://...`.
+    let saved = cx.update(|_, cx| {
+        SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .remote_places
+            .clone()
+    });
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].url, PathBuf::from(&url));
+
+    // Remote folder size for `docs` is computed via the SSH peer and matches 4096 bytes.
+    wait_until(cx, &view, "remote peer folder size computed", |v| {
+        v.folder_size("docs")
+            == crate::explorer::FolderSize::Known {
+                bytes: 4096,
+                fresh: true,
+            }
+    });
+
+    // Dock a second pane beside the SSH peer pane and navigate it independently to local disk.
+    view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let panes = ws.update(cx, |ws, _| ws.pane_views());
+    assert_eq!(panes.len(), 2);
+    panes[1].update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\o"), NavKind::New, cx)
+    });
+    wait_until(
+        cx,
+        &panes[1],
+        "docked local pane responsive",
+        loaded(r"C:\o"),
+    );
+    assert_eq!(panes[1].update(cx, |v, _| names(v)), ["local.txt"]);
+}

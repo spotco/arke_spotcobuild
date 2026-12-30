@@ -1,0 +1,35 @@
+[package]
+name = "arke-peer"
+description = "Headless SSH-only peer binary and multiplexed protocol for seamless remote Arke locations"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "arke_peer"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "arke-peer"
+path = "src/main.rs"
+
+[dependencies]
+arke-core.workspace = true
+env_logger.workspace = true
+flume.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+sha2.workspace = true
+
+[features]
+# Exposes fault/latency injection hooks for integration tests.
+test-support = []
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
