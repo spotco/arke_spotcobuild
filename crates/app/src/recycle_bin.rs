@@ -2572,6 +2572,10 @@ impl RecycleBin {
     }
 
     /// Command bar: status on the left, actions on the right.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders Recycle Bin command bar status and action buttons"
+    )]
     fn render_commands(
         &self,
         window: &Window,
@@ -3531,9 +3535,10 @@ fn command(
     danger: bool,
     compact: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
+
     let text = label.to_string();
     if compact {
-        use crate::components::{IconButton, IconButtonSize};
         return IconButton::new(id, icon, text.clone())
             .size(IconButtonSize::Medium)
             .quiet()
@@ -3542,7 +3547,6 @@ fn command(
             .tooltip(crate::workspace::tooltip(text))
             .into_div();
     }
-    use crate::components::{Button, ButtonVariant};
     Button::new(id, text)
         .icon(icon)
         .variant(if danger {

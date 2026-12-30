@@ -776,6 +776,10 @@ fn qa_3_7_recycle_bin_compact_toolbar_and_absolute_deleted_date(cx: &mut TestApp
 /// uses short `"Filter"` placeholder; `pane-filter-box` exposes hotkey shortcut; `palette.find_files_hint`
 /// and updated sidebar/welcome copy have no stale text; folder sort button cycles cleanly.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers live QA items #4, #5, #6, #8a, #8b, and #9 in one workspace session"
+)]
 fn qa_4_5_6_8ab_9_footer_flyout_narrow_filter_and_copy(cx: &mut TestAppContext) {
     let (ws, view, _fs, _shell, cx) = open_ws(cx);
 
@@ -864,9 +868,9 @@ fn qa_4_5_6_8ab_9_footer_flyout_narrow_filter_and_copy(cx: &mut TestAppContext) 
         });
         build(window, cx)
     });
-    view.update(cx, |v, cx| v.toggle_show_folders(cx));
+    view.update(cx, crate::explorer::Explorer::toggle_show_folders);
     settle(cx);
-    view.update(cx, |v, cx| v.toggle_show_folders(cx));
+    view.update(cx, crate::explorer::Explorer::toggle_show_folders);
     settle(cx);
 
     // #8b: Narrow 640px window with sidebar open uses short "Filter" placeholder when unfocused,
@@ -1049,6 +1053,10 @@ fn qa_8d_nested_folder_sizes_compute_under_ctrl_e_subfolders(cx: &mut TestAppCon
 ///   folder, Settings, hidden sidebar, Escape dismissal, and no resurrection across pane switches),
 /// - `Ctrl+Alt+Shift+T` (reopen closed tab).
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises all 9 new/updated spotcobuild keybinds and their edge cases"
+)]
 fn spotcobuild_new_feature_keybinds_are_unique_and_fire(cx: &mut TestAppContext) {
     let (ws, view, _fs, _shell, cx) = open_ws(cx);
 

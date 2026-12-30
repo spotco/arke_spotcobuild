@@ -177,7 +177,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleOperations, _, cx| {
                 let view = this.active_view().clone();
-                view.update(cx, |e, cx| e.toggle_ops(cx));
+                view.update(cx, crate::explorer::Explorer::toggle_ops);
                 cx.notify();
             }))
             .on_action(cx.listener(Self::edit_layout))
@@ -576,7 +576,7 @@ impl Workspace {
             .min_h_0()
             .child(left)
             .child(content)
-            .when(!gone, |d| d.children(self.render_sidebar_edge(cx)))
+            .when(!gone, |d| d.child(self.render_sidebar_edge(cx)))
             .into_any_element()
     }
 

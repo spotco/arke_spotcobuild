@@ -222,6 +222,10 @@ pub(super) enum SidebarAction {
     WindowMaximize,
     WindowRestore,
     WindowMove,
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed only in Windows system menu")
+    )]
     WindowResize,
     WindowClose,
     OpenSettings,
@@ -634,6 +638,10 @@ pub(crate) struct Sidebar {
     pub(super) tabs_glide: [crate::motion::Glide<u64>; 2],
     /// The highlight of the active tab in the sidebar's pane-grouped Tabs list (kept separate from
     /// the top strip's `tabs_glide` since both are drawn simultaneously).
+    #[expect(
+        clippy::struct_field_names,
+        reason = "distinguishes sidebar tab list glide from top strip tabs_glide"
+    )]
     pub(super) sidebar_tabs_glide: crate::motion::Glide<u64>,
     /// While the layout editor is open, the rows of the places' lists slide to their new places
     /// as its sections, or the drives and folders in them, change order (`edit_layout.rs`).
@@ -1236,6 +1244,10 @@ impl Workspace {
 
     /// What the sidebar draws from the window's state this frame: the pages over the active tab,
     /// the active pane, the tabs. The sidebar redraws only when it changed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "snapshots workspace state for the sidebar render pass"
+    )]
     pub(super) fn sidebar_props(&self, cx: &mut App) -> SidebarProps {
         let mut rows = Vec::with_capacity(self.tabs.len());
         let active = self.active_view().read(cx);

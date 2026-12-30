@@ -396,9 +396,9 @@ impl Workspace {
             local.x >= crate::theme::sidebar_width() + self.divider_at()
         };
         let layout = self.tab_layout.borrow();
-        let on_strip = layout.strip_area().is_some_and(|a| a.contains(&local));
-        let on_list = !on_strip && layout.list_area().is_some_and(|a| a.contains(&local));
-        if !on_strip && !on_list {
+        let over_strip = layout.strip_area().is_some_and(|a| a.contains(&local));
+        let on_list = !over_strip && layout.list_area().is_some_and(|a| a.contains(&local));
+        if !over_strip && !on_list {
             return Slot {
                 at: self.side_range(right).end,
                 right,
@@ -409,7 +409,7 @@ impl Workspace {
         } else {
             self.side_range(right)
         };
-        let at = range.start + self.index_under(local, range, &layout, on_strip);
+        let at = range.start + self.index_under(local, range, &layout, over_strip);
         if one_strip || on_list {
             self.slot_at(at)
         } else {

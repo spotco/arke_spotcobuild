@@ -146,6 +146,10 @@ impl Workspace {
     }
 
     /// Legacy horizontal-split helper (always `None` under always-dock).
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn beside_tab(&self) -> Option<usize> {
         None
     }
@@ -206,6 +210,10 @@ impl Workspace {
     }
 
     /// No-op under always-dock (each leaf tracks its active tab directly in `self.dock`).
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn note_shown(&mut self) {}
 }
 
@@ -217,11 +225,19 @@ impl Workspace {
     }
 
     /// Always `false` under always-dock.
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn right_in_use(&self) -> bool {
         false
     }
 
     /// Always `false` under always-dock.
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn is_right(&self, _ix: usize) -> bool {
         false
     }
@@ -232,6 +248,10 @@ impl Workspace {
     }
 
     /// Always `false` under always-dock (per-pane strips live in `render_dock_area`).
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn two_strips(&self) -> bool {
         false
     }
@@ -260,6 +280,10 @@ impl Workspace {
     }
 
     /// Slot before `at`.
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn slot_at(&self, at: usize) -> Slot {
         Slot { at, right: false }
     }
@@ -347,6 +371,10 @@ impl Workspace {
     }
 
     /// Always `None` under always-dock (multi-pane layouts save under `Session::dock`).
+    #[expect(
+        clippy::unused_self,
+        reason = "always-dock stub preserved for workspace helper call sites"
+    )]
     pub(super) const fn saved_sides(&self, _kept: &[u64]) -> Option<SessionSplit> {
         None
     }

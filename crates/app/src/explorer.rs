@@ -337,6 +337,10 @@ actions!(
     ]
 );
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "registers all Explorer, FileList, FilterBar, and PaneFilter keybindings"
+)]
 pub(crate) fn bind_keys(cx: &mut App) {
     // The confirmation and conflict dialogs' Tab and Enter (the window binds them too).
     crate::components::dialog::bind_keys(cx);
@@ -347,7 +351,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     let list = Some("FileList");
     let root = Some("Explorer");
     let filter = Some("FilterBar");
-    cx.bind_keys([
+    cx.bind_keys(vec![
         KeyBinding::new("up", SelectPrev, list),
         KeyBinding::new("down", SelectNext, list),
         KeyBinding::new("pageup", SelectPageUp, list),

@@ -7,6 +7,10 @@
 use super::*;
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "constructs a multi-tab session fixture and asserts restored workspace state"
+)]
 fn restores_last_session_tabs(cx: &mut TestAppContext) {
     use crate::settings::{Session, SessionTab};
     let fs = FakeFs::new();
@@ -68,7 +72,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
         shell: Arc::new(FakeShell::default()),
         remotes: crate::remote_shell::test_remotes(),
     };
-    let restore = session.clone();
+    let restore = session;
     let (ws, cx) = cx.add_window_view(move |window, cx| {
         Workspace::new(
             services,

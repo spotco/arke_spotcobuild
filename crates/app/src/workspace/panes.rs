@@ -206,6 +206,10 @@ impl Workspace {
     }
 
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "syncs per-pane dock info, shared preview, and ops flyout dismissal"
+    )]
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
         let shown = self.shown();
         let beside = shown.is_two();
@@ -232,14 +236,13 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(i, _)| {
-                if !split {
-                    1.0
+                if split {
+                    layout_rects.get(i).map_or_else(
+                        || 1. / views.len().max(1) as f32,
+                        |(_, r)| (r.right - r.left).clamp(0.05, 1.0),
+                    )
                 } else {
-                    layout_rects
-                        .get(i)
-                        .map_or(1. / views.len().max(1) as f32, |(_, r)| {
-                            (r.right - r.left).clamp(0.05, 1.0)
-                        })
+                    1.0
                 }
             })
             .collect();
@@ -253,7 +256,7 @@ impl Workspace {
         // of the dock area, following the active pane. A pane in column view previews in its own
         // last column instead (#806).
         let active = self.active_view().read(cx);
-        let shared = if split
+        let shared_preview = if split
             && views.len() >= 2
             && !covered(in_use)
             && active.display.preview_pane
@@ -275,7 +278,7 @@ impl Workspace {
         } else {
             None
         };
-        let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
+        let reserve = shared_preview.map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let paths: Vec<Option<PathBuf>> = views
             .iter()
             .map(|view| view.read(cx).current_path().map(Path::to_path_buf))
@@ -303,7 +306,7 @@ impl Workspace {
                 share: shares[i],
                 reserve,
                 trailing: false,
-                preview_host: shared.filter(|_| i == in_use),
+                preview_host: shared_preview.filter(|_| i == in_use),
             };
             view.update(cx, |e, cx| e.set_pane_info(info, cx));
         }
@@ -317,7 +320,7 @@ impl Workspace {
                 }
             }
         }
-        self.shared_preview = shared;
+        self.shared_preview = shared_preview;
         self.note_panes_drawn(cx);
     }
 

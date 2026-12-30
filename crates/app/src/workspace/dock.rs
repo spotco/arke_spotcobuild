@@ -1603,11 +1603,7 @@ impl Workspace {
         }
 
         // Otherwise merge the other leaf's tabs into `keep` while preserving order and active tab.
-        let other_tabs: Vec<u64> = self
-            .dock
-            .leaf_tabs(other)
-            .map(<[u64]>::to_vec)
-            .unwrap_or_default();
+        let other_tabs: Vec<u64> = self.dock.leaf_tabs(other).map_or_default(<[u64]>::to_vec);
         for tab_id in other_tabs {
             self.dock.move_tab_to_leaf(tab_id, keep, None);
         }
@@ -2387,6 +2383,10 @@ impl Workspace {
             .into_any_element()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders per-leaf docked tab strip with scroll, drop targets, and actions"
+    )]
     fn render_dock_tab_strip(
         &self,
         leaf_id: DockLeafId,
@@ -2764,6 +2764,10 @@ impl Workspace {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders a single docked tab item with drag, rename, pin, and close"
+    )]
     fn render_dock_tab_item(
         &self,
         leaf_id: DockLeafId,
@@ -3197,11 +3201,13 @@ mod tests {
     fn strip_tab_at_ignores_clipped_offscreen_tabs_outside_owning_strip() {
         let left_leaf = DockLeafId(1);
         let right_leaf = DockLeafId(2);
-        let mut cache = DockBoundsCache::default();
-        cache.area = Some(Bounds::new(
-            gpui::point(px(0.), px(0.)),
-            gpui::size(px(1000.), px(600.)),
-        ));
+        let mut cache = DockBoundsCache {
+            area: Some(Bounds::new(
+                gpui::point(px(0.), px(0.)),
+                gpui::size(px(1000.), px(600.)),
+            )),
+            ..Default::default()
+        };
         // Left leaf strip spans x: 0..400, y: 0..32.
         cache.strips.insert(
             left_leaf,

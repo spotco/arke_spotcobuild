@@ -2441,6 +2441,10 @@ impl Explorer {
 
     /// Pastes the clipboard's files (or a picture or text, as a new file) into `dest`: the folder
     /// shown, or one of its folders from that folder's menu (#1087).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles archive refusal, recycle-bin restore, clipboard data, and file paste"
+    )]
     pub(crate) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         if self.refused_in_archive(&dest, cx) {
             return;

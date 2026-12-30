@@ -436,6 +436,10 @@ impl Workspace {
     }
 
     /// A tab dragged over another strip (no-op under always-dock where each leaf owns its strip).
+    #[expect(
+        clippy::unused_self,
+        reason = "no-op under always-dock where each leaf owns its strip"
+    )]
     pub(super) const fn on_tab_over_strip(
         &mut self,
         _right: bool,

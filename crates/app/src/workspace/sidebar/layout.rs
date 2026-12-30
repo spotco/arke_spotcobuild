@@ -127,6 +127,10 @@ fn scroll_shadow() -> AnyElement {
 /// Where the sidebar's sections go, in the order arranged (R-10): the sidebar Tabs section parts
 /// them into the places above the tabs and the ones below, each list scrolling on its own. The
 /// Home row stays above the places, still while they scroll, while it is the first section shown.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tracks independent visibility flags for sidebar sections"
+)]
 pub(in crate::workspace) struct SectionRuns {
     /// The Home row is drawn above the places' list, not in it.
     pub(in crate::workspace) sticky_home: bool,
@@ -436,6 +440,10 @@ impl Sidebar {
     /// A section of its own, which Shift+Alt with Up and Down and its menu move among the others
     /// (R-10), and which collapses or hides cleanly via `collapsed_sections` / `hidden_sections`.
     /// `count`: how many tabs there are, shown after the title while they are stacked.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders sidebar Tabs section heading, collapse chevron, and actions"
+    )]
     fn tabs_heading(&self, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
         let layout = &self.props.tabs.layout;
         let lists = crate::saved_workspaces::WorkspaceStore::try_global(cx)

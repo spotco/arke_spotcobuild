@@ -1030,7 +1030,7 @@ fn nav_fixture() -> (Arc<FakeFs>, Arc<FakeShell>, PathBuf, PathBuf, Vec<PathBuf>
     shell.extra_places.lock().extend([
         Place {
             label: "Local Disk (C:)".to_owned(),
-            path: root.clone(),
+            path: root,
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
@@ -1075,7 +1075,7 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
     // Navigate the active pane to a distinct folder to make sure we stay on its tab.
     ws.update(cx, |ws, cx| {
         ws.active_view().update(cx, |e, cx| {
-            e.navigate(favs[0].clone(), arke_core::NavKind::New, cx)
+            e.navigate(favs[0].clone(), arke_core::NavKind::New, cx);
         });
     });
     let pane2_view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -1174,6 +1174,10 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
 /// - Enter on a tab focuses that tab's pane; Enter on a folder opens it in the current pane;
 /// - Escape refocuses the current pane.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end 4-way sidebar arrow navigation across tiles, tabs, wrap, Enter, and Escape"
+)]
 fn sidebar_4_way_arrow_nav_tiles_tabs_wrap_enter_and_escape(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
 

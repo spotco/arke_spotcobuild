@@ -143,13 +143,15 @@ pub(crate) fn tooltip(
     move |window, cx| Tooltip::view(text.clone(), window, cx)
 }
 
+type LiveTooltipText<T> = Rc<dyn Fn(&T, &App) -> SharedString>;
+
 /// Reactive text tooltip for controls whose state changes while hovered (e.g. toggle or cycle
 /// buttons): observes `entity` so the open tooltip updates in place without re-hovering.
 pub(crate) fn live_tooltip<T: 'static>(
     entity: gpui::Entity<T>,
     make_text: impl Fn(&T, &App) -> SharedString + 'static,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let make_text: Rc<dyn Fn(&T, &App) -> SharedString> = Rc::new(make_text);
+    let make_text: LiveTooltipText<T> = Rc::new(make_text);
     move |window, cx| {
         let quiet = rests_after_drop(window);
         let entity = entity.clone();
@@ -168,7 +170,7 @@ pub(crate) fn live_tooltip<T: 'static>(
 
 struct LiveTooltip<T> {
     entity: gpui::Entity<T>,
-    make_text: Rc<dyn Fn(&T, &App) -> SharedString>,
+    make_text: LiveTooltipText<T>,
     quiet: bool,
 }
 

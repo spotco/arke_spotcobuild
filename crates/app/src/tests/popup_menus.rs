@@ -2460,7 +2460,7 @@ fn unfocused_pane_button_menu_opens_and_keeps_focus_on_first_click(cx: &mut Test
 
     // Switching away via Alt+Right closes a toolbar flyout on the pane losing focus and moves
     // keyboard focus to the newly active pane; switching back via Alt+Left never strands focus.
-    left.update(cx, |v, cx| v.toggle_view_options(cx));
+    left.update(cx, crate::explorer::Explorer::toggle_view_options);
     cx.run_until_parked();
     assert!(left.read_with(cx, |v, _| v.view_options.is_open()));
     cx.simulate_keystrokes("alt-right");

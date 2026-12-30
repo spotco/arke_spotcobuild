@@ -37,6 +37,8 @@ use crate::key_reorder::KeyMove;
 use crate::settings::{PinSlot, SettingsStore};
 use crate::theme;
 
+type CursorGrid = (Vec<OrderedRow>, Vec<Vec<usize>>, Option<(usize, usize)>);
+
 actions!(
     sidebar_keys,
     [
@@ -1019,9 +1021,7 @@ impl Workspace {
     }
 
     /// Locates the current cursor in `(rows, visual_rows)` as `(row_ix, col_ix)`.
-    fn cursor_grid(
-        keys: &SidebarKeys,
-    ) -> (Vec<OrderedRow>, Vec<Vec<usize>>, Option<(usize, usize)>) {
+    fn cursor_grid(keys: &SidebarKeys) -> CursorGrid {
         let rows = keys.ordered_rows();
         let visual = group_visual_rows(&rows);
         let at = keys.cursor.borrow().as_ref().and_then(|c| {

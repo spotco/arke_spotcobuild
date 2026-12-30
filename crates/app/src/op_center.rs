@@ -2350,6 +2350,10 @@ mod tests {
 
     #[test]
     #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustively verifies source and destination extraction across all FileOp variants"
+    )]
     fn paths_for_op_extracts_source_and_dest_for_every_variant() {
         use crate::shell::FileOp;
         let p = PathBuf::from;

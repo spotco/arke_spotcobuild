@@ -1131,6 +1131,10 @@ fn tear_off_from_docked_pane_opens_new_window_and_collapses_leaf(cx: &mut TestAp
 /// Ctrl+Shift+T reopen across 5 tabs/panes preserves all DockTree invariants with zero leaks.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end stress test across drag, split, merge, cancel, close, and reopen"
+)]
 fn stress_drag_split_merge_rearrange_close_reopen(cx: &mut TestAppContext) {
     let dirs = [r"C:\f1", r"C:\f2", r"C:\f3", r"C:\f4", r"C:\f5"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
@@ -1627,7 +1631,7 @@ fn ctrl_shift_t_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::CloseTab);
     settle(cx);
     ws.update_in(cx, |ws, window, cx| {
-        ws.activate_dock_leaf(third, window, cx)
+        ws.activate_dock_leaf(third, window, cx);
     });
     settle(cx);
     cx.dispatch_action(crate::workspace::CloseTab);
@@ -2521,6 +2525,10 @@ fn clicking_close_on_pinned_sole_dock_tab_collapses_leaf_and_last_tab_home(
 ///   closes).
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies sidebar pane-grouped tabs alongside simultaneous dock tab strips"
+)]
 fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestAppContext) {
     let dirs = [
         r"C:\downloads",
@@ -2730,7 +2738,7 @@ fn preview_pane_works_across_1_2_and_3_docked_panes(cx: &mut TestAppContext) {
 
     // Switching active pane to leaf1 keeps shared-preview active and moves preview host to leaf1.
     ws.update_in(cx, |ws, window, cx| {
-        ws.activate_dock_leaf(leaf1, window, cx)
+        ws.activate_dock_leaf(leaf1, window, cx);
     });
     settle(cx);
     assert!(cx.debug_bounds("shared-preview").is_some());
@@ -2776,6 +2784,10 @@ fn preview_pane_works_across_1_2_and_3_docked_panes(cx: &mut TestAppContext) {
 /// independent Settings views simultaneously, and supports Alt+Arrows / Ctrl+Alt+T / Escape per
 /// pane.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies multi-pane Settings/pages behavior across splits, navigation, and closing"
+)]
 fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
     cx: &mut TestAppContext,
 ) {
@@ -2882,7 +2894,7 @@ fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
 
     // Closing Settings in leaf1 closes ONLY leaf1's Settings tab; leaf2's Settings stays open.
     ws.update_in(cx, |ws, window, cx| {
-        ws.activate_dock_leaf(leaf1, window, cx)
+        ws.activate_dock_leaf(leaf1, window, cx);
     });
     settle(cx);
     cx.simulate_keystrokes("escape");

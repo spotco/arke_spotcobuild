@@ -577,7 +577,8 @@ fn op_center_opens_cleanly_while_collapsed_sidebar_peek_is_open(cx: &mut TestApp
 fn arke_window_menu_disables_move_and_resize_when_maximized(cx: &mut TestAppContext) {
     let (_ws, _fs, _shell, cx) = open_workspace(cx, 1280., 800.);
     let move_label = t!("window.move").into_owned();
-    let _resize_label = t!("window.resize").into_owned();
+    #[cfg(windows)]
+    let resize_label = t!("window.resize").into_owned();
     let max_label = t!("window.maximize").into_owned();
     let restore_label = t!("window.restore").into_owned();
     let min_label = t!("window.minimize").into_owned();

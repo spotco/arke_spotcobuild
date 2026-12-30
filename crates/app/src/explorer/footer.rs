@@ -1331,7 +1331,7 @@ impl Explorer {
         div()
             .id("footer-toggle-subfolders")
             .debug_selector(|| "footer-toggle-subfolders".to_owned())
-            .a11y(gpui::Role::Button, sub_tip.clone())
+            .a11y(gpui::Role::Button, sub_tip)
             .aria_toggled(crate::a11y::toggled(sub_on))
             .when_some(
                 key_hint,
@@ -1776,6 +1776,10 @@ impl Explorer {
 
     /// Renders the trailing footer controls group: Folders toggle, Files toggle, and View-mode
     /// flyout trigger (with its upward anchored menu when open).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles folder, file, sort-order, and view-mode footer controls"
+    )]
     pub(super) fn render_footer_controls(
         &self,
         window: &Window,
@@ -1832,22 +1836,17 @@ impl Explorer {
                 tip,
                 key_hint,
                 crate::workspace::live_tooltip(entity, |this, cx| {
-                    let count_text = this
-                        .category_counts()
-                        .map(|(folders, _)| {
-                            let totals = (!this.search.mode && this.is_filtering())
-                                .then(|| this.category_totals())
-                                .flatten();
-                            match totals {
-                                Some((total_folders, _)) => format!(
-                                    "{}/{}",
-                                    format_count(folders),
-                                    format_count(total_folders)
-                                ),
-                                None => format_count(folders),
+                    let count_text = this.category_counts().map_or_default(|(folders, _)| {
+                        let totals = (!this.search.mode && this.is_filtering())
+                            .then(|| this.category_totals())
+                            .flatten();
+                        match totals {
+                            Some((total_folders, _)) => {
+                                format!("{}/{}", format_count(folders), format_count(total_folders))
                             }
-                        })
-                        .unwrap_or_default();
+                            None => format_count(folders),
+                        }
+                    });
                     let state_tip = if this.footer.show_folders {
                         t!("footer.folders_shown", count = count_text)
                     } else {
@@ -1899,20 +1898,17 @@ impl Explorer {
                 tip,
                 key_hint,
                 crate::workspace::live_tooltip(entity, |this, cx| {
-                    let count_text = this
-                        .category_counts()
-                        .map(|(_, files)| {
-                            let totals = (!this.search.mode && this.is_filtering())
-                                .then(|| this.category_totals())
-                                .flatten();
-                            match totals {
-                                Some((_, total_files)) => {
-                                    format!("{}/{}", format_count(files), format_count(total_files))
-                                }
-                                None => format_count(files),
+                    let count_text = this.category_counts().map_or_default(|(_, files)| {
+                        let totals = (!this.search.mode && this.is_filtering())
+                            .then(|| this.category_totals())
+                            .flatten();
+                        match totals {
+                            Some((_, total_files)) => {
+                                format!("{}/{}", format_count(files), format_count(total_files))
                             }
-                        })
-                        .unwrap_or_default();
+                            None => format_count(files),
+                        }
+                    });
                     let state_tip = if this.footer.show_files {
                         t!("footer.files_shown", count = count_text)
                     } else {
@@ -1967,7 +1963,7 @@ impl Explorer {
         div()
             .id("footer-folder-order")
             .debug_selector(|| "footer-folder-order".to_owned())
-            .a11y(gpui::Role::Button, tip.clone())
+            .a11y(gpui::Role::Button, tip)
             .when_some(
                 key_hint,
                 gpui::StatefulInteractiveElement::aria_keyshortcuts,

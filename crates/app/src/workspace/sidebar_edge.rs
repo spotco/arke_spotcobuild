@@ -58,7 +58,7 @@ impl Workspace {
 
     /// Drag handle on the sidebar's right edge. Stays reachable on the window's left edge even
     /// when the sidebar is dragged all the way down to `0 px`.
-    pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let at = theme::sidebar_full_width();
         let max_left = if self.last_viewport_width > px(0.) {
             (self.last_viewport_width - px(8.)).max(px(0.))
@@ -72,35 +72,33 @@ impl Workspace {
             .left((at - px(4.)).clamp(px(0.), max_left))
             .w(px(8.));
         let line = div().h_full().w(px(2.)).mx_auto();
-        Some(
-            Splitter::new("sidebar-edge", gpui::CursorStyle::ResizeColumn)
-                .dragging(self.dividers.sidebar)
-                .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.dividers.sidebar = true;
-                    let base = theme::sidebar_base();
-                    if base > 0. {
-                        this.dividers.sidebar_from = base;
-                    }
-                    log::debug!(target: "arke::splitter", "sidebar-edge: dragging");
-                    cx.notify();
-                }))
-                .on_double_click(cx.listener(|_, _: &MouseDownEvent, _, cx| {
-                    Self::reset_sidebar_width(cx);
-                }))
-                .on_drag(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                    this.drag_sidebar_edge(e.position.x, window, cx);
-                }))
-                .on_end(cx.listener(|this, _: &DragEnd, window, cx| {
-                    this.finish_sidebar_drag(window, cx);
-                }))
-                .render(hit, line)
-                .into_any_element(),
-        )
+        Splitter::new("sidebar-edge", gpui::CursorStyle::ResizeColumn)
+            .dragging(self.dividers.sidebar)
+            .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.dividers.sidebar = true;
+                let base = theme::sidebar_base();
+                if base > 0. {
+                    this.dividers.sidebar_from = base;
+                }
+                log::debug!(target: "arke::splitter", "sidebar-edge: dragging");
+                cx.notify();
+            }))
+            .on_double_click(cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                Self::reset_sidebar_width(cx);
+            }))
+            .on_drag(cx.listener(|_, e: &MouseMoveEvent, window, cx| {
+                Self::drag_sidebar_edge(e.position.x, window, cx);
+            }))
+            .on_end(cx.listener(|this, _: &DragEnd, window, cx| {
+                this.finish_sidebar_drag(window, cx);
+            }))
+            .render(hit, line)
+            .into_any_element()
     }
 
     /// The sidebar's edge dragged to `x`: smoothly tracks the pointer to any width down to `0 px`
     /// without clamping to a minimum width or snapping to a collapsed rail.
-    fn drag_sidebar_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+    fn drag_sidebar_edge(x: Pixels, window: &Window, cx: &mut Context<Self>) {
         let scale = theme::scale_pct() as f32 / 100.;
         let max_base = (f32::from(window.viewport_size().width) - 8.).max(0.) / scale;
         let base = (f32::from(x) / scale).clamp(0., max_base);

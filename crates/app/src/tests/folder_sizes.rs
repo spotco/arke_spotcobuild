@@ -707,7 +707,7 @@ fn live_progress_streams_and_ctrl_shift_r_hard_refreshes_cached_sizes(cx: &mut T
 
     // Open status-row folder total before hard refresh so we verify it updates with fresh files.
     fs.add_file(&root, "direct.bin", 100);
-    view.update(cx, |v, cx| v.toggle_status_total(cx));
+    view.update(cx, crate::explorer::Explorer::toggle_status_total);
     wait_until(cx, &view, "status total settled", |v| {
         !v.status_total_parts_for_test().is_empty()
     });
