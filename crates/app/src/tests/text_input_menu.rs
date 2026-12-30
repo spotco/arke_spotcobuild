@@ -636,7 +636,7 @@ fn the_search_box_holding_a_query_takes_clicks_like_a_text_box(cx: &mut TestAppC
     cx.run_until_parked();
     assert!(!focused(cx));
     assert!(cx.debug_bounds("search-panel").is_none());
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.run_until_parked();
     assert!(focused(cx));
     assert!(cx.debug_bounds("search-panel").is_some());

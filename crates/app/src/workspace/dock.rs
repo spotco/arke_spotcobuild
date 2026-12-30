@@ -1631,7 +1631,7 @@ impl Workspace {
                 || self.home_of(view.entity_id()).is_some())
     }
 
-    /// `Alt+Shift+N`: duplicates the active pane's current folder (or home if none) into a new
+    /// `Ctrl+Shift+T`: duplicates the active pane's current folder (or home if none) into a new
     /// tab and splits it to the right (`DockZone::Right`) of the active pane using the recursive
     /// dock tree. Full-window pages (Settings, Recycle Bin, etc.) have nothing to split.
     pub(super) fn new_pane_beside(
@@ -1646,6 +1646,23 @@ impl Workspace {
         let folder = self.current_dir(cx);
         self.fresh_split_tab = None;
         self.split_pane_in_direction(DockAxis::Horizontal, Some(folder), window, cx);
+    }
+
+    /// `Ctrl+Alt+T`: duplicates the active pane's current folder (or home if none) into a new
+    /// tab and splits it below (`DockZone::Bottom`) the active pane using the recursive dock tree.
+    /// Full-window pages (Settings, Recycle Bin, etc.) have nothing to split.
+    pub(super) fn new_pane_below(
+        &mut self,
+        _: &super::NewPaneBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.full_page_shown() {
+            return;
+        }
+        let folder = self.current_dir(cx);
+        self.fresh_split_tab = None;
+        self.split_pane_in_direction(DockAxis::Vertical, Some(folder), window, cx);
     }
 
     /// Cycles active focus across all docked panes.

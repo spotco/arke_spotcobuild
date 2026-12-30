@@ -171,7 +171,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "go_to_folder",
         WORKSPACE,
-        ["ctrl-shift-t"],
+        ["ctrl-p"],
         crate::workspace::OpenPalette
     ),
     command!("new_tab", WORKSPACE, [], crate::workspace::NewTab),
@@ -223,8 +223,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "new_pane_beside",
         WORKSPACE,
-        ["alt-shift-n"],
+        ["ctrl-shift-t"],
         crate::workspace::NewPaneBeside
+    ),
+    command!(
+        "new_pane_below",
+        WORKSPACE,
+        ["ctrl-alt-t"],
+        crate::workspace::NewPaneBelow
     ),
     command!(
         "focus_pane_left",
@@ -372,7 +378,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "focus_filter",
         EXPLORER_PAGES,
-        ["alt-shift-f"],
+        ["alt-f"],
         crate::explorer::FocusFilter
     ),
     command!(

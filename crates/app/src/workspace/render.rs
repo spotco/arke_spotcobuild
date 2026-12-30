@@ -205,6 +205,7 @@ impl Render for Workspace {
                 this.toggle_split_here(window, cx);
             }))
             .on_action(cx.listener(Self::new_pane_beside))
+            .on_action(cx.listener(Self::new_pane_below))
             .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| {
                 this.focus_pane_direction(super::dock::FocusDirection::Left, window, cx);
             }))

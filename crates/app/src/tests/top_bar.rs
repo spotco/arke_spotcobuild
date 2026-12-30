@@ -220,7 +220,7 @@ fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestA
         "the path bar fills the pane row"
     );
     // Alt+Shift+F opens the floating search popup with the search input focused and centered.
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     assert!(searching(cx, &view));
     let panel = bounds(cx, "search-panel");
@@ -238,7 +238,7 @@ fn the_title_row_has_no_search_bar_and_popup_opens_on_alt_shift_f(cx: &mut TestA
 #[gpui::test]
 fn long_text_in_popup_search_stays_inside_window(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.simulate_input(&LONG_QUERY.repeat(2));
     settle(cx);
     assert!(view.update(cx, |v, _| v.query.len()) > 200);
@@ -614,7 +614,7 @@ fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
     // A screen reader names the popup search box by the placeholder it shows.
     let placeholder = super::search::search_box_name;
     let (_ws, _view, cx) = open_deep(cx, 1600.);
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     let wide = placeholder(cx);
     assert!(wide.contains("reports"), "{wide}");
@@ -623,7 +623,7 @@ fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
     let narrow = placeholder(cx);
     assert_eq!(
         narrow,
-        format!("{} (Alt+Shift+F)", t!("filter.placeholder"))
+        format!("{} (Alt+F)", t!("filter.placeholder"))
     );
     assert!(!narrow.contains("reports"));
     cx.simulate_resize(size(px(1600.), px(650.)));
@@ -660,7 +660,7 @@ fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 800.);
     assert!(bounds(cx, "arke-menu-button").right() <= px(800.));
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     let search = bounds(cx, "filter-box");
     assert!(search.size.width >= px(200.), "{search:?}");
@@ -1658,20 +1658,20 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     rust_i18n::set_locale("en");
     let (_ws, view, cx) = open_deep(cx, 1600.);
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     // A screen reader names the box by the placeholder it shows.
     let shown = |cx: &mut VisualTestContext| {
         settle(cx);
         super::search::search_box_name(cx)
     };
-    assert_eq!(shown(cx), "Search reports (Alt+Shift+F)");
+    assert_eq!(shown(cx), "Search reports (Alt+F)");
     view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
     assert_eq!(shown(cx), "Search subfolders of reports");
     view.update(cx, |v, cx| v.set_scope(Scope::Computer, cx));
     assert_eq!(shown(cx), "Search this PC");
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
-    assert_eq!(shown(cx), "Search reports (Alt+Shift+F)");
+    assert_eq!(shown(cx), "Search reports (Alt+F)");
 
     // Other languages go through the same function; only the verb and the wording differ.
     let in_zh = |cx: &mut VisualTestContext, scope: Scope, locale: &str| {
@@ -1682,7 +1682,7 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     };
     assert_eq!(
         in_zh(cx, Scope::Here, "zh-TW"),
-        "搜尋「reports」（Alt+Shift+F）"
+        "搜尋「reports」（Alt+F）"
     );
     assert_eq!(
         in_zh(cx, Scope::Subfolders, "zh-TW"),
@@ -1691,7 +1691,7 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), "搜尋整台電腦");
     assert_eq!(
         in_zh(cx, Scope::Here, "zh-CN"),
-        "搜索“reports”（Alt+Shift+F）"
+        "搜索“reports”（Alt+F）"
     );
     assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), "搜索整台电脑");
 }
@@ -2062,7 +2062,7 @@ fn toolbar_customization_and_search_work_with_minimal_top_bar(cx: &mut TestAppCo
 
     // No persistent top-bar search input; Alt+Shift+F opens the popup search and focuses its input.
     assert!(cx.debug_bounds("filter-box").is_none());
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     assert!(cx.debug_bounds("filter-box").is_some());
     assert!(searching(cx, &view));

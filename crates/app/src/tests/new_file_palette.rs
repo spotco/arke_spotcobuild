@@ -473,7 +473,7 @@ fn existing_palettes_and_shortcuts_remain_unaffected(cx: &mut TestAppContext) {
     let (ws, view, _fs, _shell, cx) = start_with(cx, vec![file("alpha.txt", 10)], shell);
 
     // Ctrl+Shift+T opens Go to folder mode.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let pal = palette(&ws, cx);
     assert!(!pal.read_with(cx, |p, _| p.is_commands()));

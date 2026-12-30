@@ -317,7 +317,7 @@ fn clicking_the_search_box_starts_on_the_default_scope(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let scope = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.scope());
     let open_popup = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("alt-shift-f");
+        cx.simulate_keystrokes("alt-f");
         cx.run_until_parked();
         assert!(
             cx.debug_bounds("filter-box").is_some(),
@@ -334,7 +334,7 @@ fn clicking_the_search_box_starts_on_the_default_scope(cx: &mut TestAppContext) 
     assert_eq!(
         scope(cx),
         Scope::Subfolders,
-        "Alt+Shift+F starts on the default"
+        "Alt+F starts on the default"
     );
     assert!(
         view.update(cx, |v, _| v.query.is_empty()),

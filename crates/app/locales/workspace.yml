@@ -3149,6 +3149,24 @@ cmd.new_pane_beside:
   uk: Нова панель поруч
   sk: Nový panel vedľa
   cs: Nový panel vedle
+cmd.new_pane_below:
+  en: New pane below
+  zh-TW: 在下方新增窗格
+  zh-CN: 在下方新建窗格
+  de: Neuer Bereich darunter
+  es: Nuevo panel debajo
+  pt-BR: Novo painel abaixo
+  ja: 下に新しいペインを開く
+  ru: "Новая панель снизу"
+  fr: "Nouveau volet en dessous"
+  ko: "아래에 새 창 열기"
+  th: "เปิดบานหน้าต่างใหม่ด้านล่าง"
+  vi: Ngăn mới bên dưới
+  it: Nuovo riquadro sotto
+  pl: Nowe okienko poniżej
+  uk: Нова панель знизу
+  sk: Nový panel nižšie
+  cs: Nový panel níže
 cmd.focus_pane_left:
   en: Focus pane to the left
   zh-TW: 聚焦左側窗格

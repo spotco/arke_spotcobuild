@@ -841,7 +841,7 @@ fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &m
     assert!(cx.debug_bounds("search-panel").is_none());
 
     // Alt+Shift+F opens the popup with the search input inside it, automatically focused.
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     let panel = bounds(cx, "search-panel");
     let input_box = bounds(cx, "filter-box");
@@ -863,7 +863,7 @@ fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &m
     assert!(!popup_input_focused(cx));
     assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     assert!(cx.debug_bounds("search-panel").is_some());
     assert!(popup_input_focused(cx));

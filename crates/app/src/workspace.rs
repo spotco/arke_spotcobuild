@@ -138,8 +138,10 @@ actions!(
         /// Two panes beside each other, or back to one: the split button (#1960; no key by
         /// default, nor for the two after it).
         ToggleSplit,
-        /// Alt+Shift+N: duplicates the active pane's folder into a new docked pane on the right.
+        /// Ctrl+Shift+T: duplicates the active pane's folder into a new docked pane on the right.
         NewPaneBeside,
+        /// Ctrl+Alt+T: duplicates the active pane's folder into a new docked pane below.
+        NewPaneBelow,
         /// Alt+Left: focus the pane to the left using GlazeWM geometric targeting.
         FocusPaneLeft,
         /// Alt+Right: focus the pane to the right using GlazeWM geometric targeting.
@@ -196,11 +198,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
     let ctx = Some("Workspace");
     cx.bind_keys([
         KeyBinding::new("ctrl-t", DuplicateTab, ctx),
-        KeyBinding::new("ctrl-shift-t", OpenPalette, ctx),
+        KeyBinding::new("ctrl-p", OpenPalette, ctx),
         KeyBinding::new("ctrl-shift-n", NewWindow, ctx),
         KeyBinding::new("ctrl-shift-p", OpenCommandPalette, ctx),
         KeyBinding::new("ctrl-n", OpenNewItemPalette, ctx),
-        KeyBinding::new("alt-shift-n", NewPaneBeside, ctx),
+        KeyBinding::new("ctrl-shift-t", NewPaneBeside, ctx),
+        KeyBinding::new("ctrl-alt-t", NewPaneBelow, ctx),
         KeyBinding::new("alt-left", FocusPaneLeft, ctx),
         KeyBinding::new("alt-right", FocusPaneRight, ctx),
         KeyBinding::new("alt-up", FocusPaneUp, ctx),
@@ -236,7 +239,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("alt-d", crate::explorer::FocusPathBar, page),
             KeyBinding::new("ctrl-f", crate::explorer::FocusPaneFilter, page),
             KeyBinding::new("ctrl-shift-f", crate::explorer::FocusPaneSubfolders, page),
-            KeyBinding::new("alt-shift-f", crate::explorer::FocusFilter, page),
+            KeyBinding::new("alt-f", crate::explorer::FocusFilter, page),
             KeyBinding::new("ctrl-k", crate::explorer::FocusComputerSearch, page),
         ]);
     }

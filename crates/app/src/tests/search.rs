@@ -38,7 +38,7 @@ fn is_search_box_name(name: &str) -> bool {
 }
 
 /// What the placeholders of a folder's box end with: the key "Find in this folder" has by default.
-const FIND_KEY: &str = " (Alt+Shift+F)";
+const FIND_KEY: &str = " (Alt+F)";
 
 /// Whether `node` is the pane's search box: a text box named like it, and not the Recycle Bin's
 /// own box, whose name "Search Recycle Bin (Ctrl+F)" reads like "Search %{folder} (Ctrl+F)".
@@ -577,7 +577,7 @@ fn ctrl_k_searches_the_whole_computer(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-k");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     // Alt+Shift+F with the cursor already in the popup box goes back to this folder (#388).
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     view.update(cx, |v, _| {
         assert_eq!(v.scope(), Scope::Here);
         assert_eq!(v.query, "report", "the text stays");
@@ -596,30 +596,30 @@ fn ctrl_f_in_the_box_returns_to_this_folder(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
     let in_box = in_search_box;
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     cx.simulate_keystrokes("ctrl-k");
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     assert!(in_box(cx));
     // Pressed again in this folder: only selects the box's text, the scope stays.
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     // Subfolders too.
     cx.dispatch_action(FocusSearch);
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Subfolders));
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     // From the list: focus the popup box, scope unchanged.
     cx.simulate_keystrokes("ctrl-k down");
     cx.run_until_parked();
     assert!(!in_box(cx), "Down moved the cursor to the list");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
 }
@@ -871,7 +871,7 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     });
 
     // Ctrl+Shift+T doesn't list files.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input("quarterly");
     cx.run_until_parked();

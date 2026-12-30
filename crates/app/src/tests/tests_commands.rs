@@ -163,7 +163,7 @@ fn every_command_is_named_in_every_language() {
 fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let tabs = ws.read_with(cx, |ws, _| ws.tab_views().count());
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input("https://example.com/a?b=1");
     cx.run_until_parked();
@@ -265,9 +265,9 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // Ctrl+Shift+T is the folder box; ">" in it turns it into the command box, and deleting the ">"
+    // Ctrl+P is the folder box; ">" in it turns it into the command box, and deleting the ">"
     // turns it back.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     assert!(!palette(&ws, cx).update(cx, |p, _| p.is_commands()));
     cx.simulate_input(">");
@@ -730,9 +730,9 @@ fn ctrl_t_is_named_as_the_plus_button(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
-    open_shortcuts(cx, "ctrl+shift+t");
+    open_shortcuts(cx, "ctrl+p");
     let items = shortcut_items(cx).expect("the page is a list");
-    let said = format!("{}, Ctrl+Shift+T", t!("sidebar.new_tab"));
+    let said = format!("{}, Ctrl+P", t!("sidebar.new_tab"));
     assert!(items.iter().any(|(_, l)| *l == said), "{items:?}");
 }
 
@@ -860,7 +860,7 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     open_shortcuts(cx, "up one");
     click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     // Nothing changes until the choice is made.
     assert_eq!(recording(cx), Some(("go_up", true)));
@@ -871,16 +871,16 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     assert_eq!(recording(cx), None);
     assert!(shortcuts(cx).is_empty());
 
-    // Swap: Go up takes Ctrl+Shift+T and "Go to folder" takes Ctrl+Alt+Up.
+    // Swap: Go up takes Ctrl+P and "Go to folder" takes Ctrl+Alt+Up.
     click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     click_named(cx, "shortcut-swap-go_up".to_owned());
     assert_eq!(recording(cx), None);
     assert_eq!(
         shortcuts(cx),
         Overrides::from([
-            ("go_up".to_owned(), vec!["ctrl-shift-t".to_owned()]),
+            ("go_up".to_owned(), vec!["ctrl-p".to_owned()]),
             ("go_to_folder".to_owned(), vec!["ctrl-alt-up".to_owned()]),
         ])
     );
@@ -894,7 +894,7 @@ fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
@@ -1003,7 +1003,7 @@ fn keys_of_text_boxes_keep_working_whatever_is_assigned(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.run_until_parked();
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-a");
@@ -1023,8 +1023,8 @@ fn only_changes_are_stored_and_a_default_is_not_a_change() {
     assert!(overrides.is_empty());
 
     // A swap changes both commands; swapping back leaves nothing.
-    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-shift-t", true);
-    assert_eq!(overrides["go_up"], ["ctrl-shift-t"]);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-p", true);
+    assert_eq!(overrides["go_up"], ["ctrl-p"]);
     assert_eq!(overrides["go_to_folder"], ["ctrl-alt-up"]);
     crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-alt-up", true);
     assert!(overrides.is_empty(), "{overrides:?}");
@@ -1041,15 +1041,15 @@ fn a_command_has_several_keys() {
     use crate::commands::{assign, remove_key};
     let mut overrides = Overrides::new();
     assign(&mut overrides, "go_up", None, "ctrl-shift-u", false);
-    assign(&mut overrides, "go_up", None, "ctrl-shift-t", true);
+    assign(&mut overrides, "go_up", None, "ctrl-p", true);
     assert_eq!(
         overrides["go_up"],
-        ["ctrl-alt-up", "ctrl-shift-u", "ctrl-shift-t"]
+        ["ctrl-alt-up", "ctrl-shift-u", "ctrl-p"]
     );
     assert!(overrides["go_to_folder"].is_empty(), "nothing to give back");
 
     assign(&mut overrides, "go_up", Some(1), "f8", false);
-    assert_eq!(overrides["go_up"], ["ctrl-alt-up", "f8", "ctrl-shift-t"]);
+    assert_eq!(overrides["go_up"], ["ctrl-alt-up", "f8", "ctrl-p"]);
     assign(&mut overrides, "go_up", None, "f8", false);
     assign(&mut overrides, "go_up", Some(2), "ctrl-alt-up", false);
     assert_eq!(overrides["go_up"], ["ctrl-alt-up", "f8"], "each once");
@@ -1120,7 +1120,7 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
     );
 
     click(cx, "shortcut-add-go_up");
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     assert_eq!(recording(cx), Some(("go_up", true)));
     // With the choice open, Tab goes to it and Enter picks "Use here".
@@ -1142,7 +1142,7 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
         Some(vec![
             "ctrl-alt-up".to_owned(),
             "f8".to_owned(),
-            "ctrl-shift-t".to_owned()
+            "ctrl-p".to_owned()
         ])
     );
     assert_eq!(shortcuts(cx)["go_to_folder"], Vec::<String>::new());
@@ -1150,10 +1150,10 @@ fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
     click(cx, "shortcut-clear-go_up-2");
     assert_eq!(
         keys(cx),
-        Some(vec!["ctrl-alt-up".to_owned(), "ctrl-shift-t".to_owned()])
+        Some(vec!["ctrl-alt-up".to_owned(), "ctrl-p".to_owned()])
     );
     // Both work.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     wait_for_folder(&ws, cx, r"C:\a");
     cx.simulate_keystrokes("ctrl-alt-up");
     wait_for_folder(&ws, cx, r"C:\");
@@ -1246,7 +1246,7 @@ fn insert_copies_and_pastes_as_in_windows(cx: &mut TestAppContext) {
         );
     }
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-a ctrl-insert end shift-insert");
     cx.run_until_parked();
@@ -1690,8 +1690,8 @@ fn spotco_default_hotkeys_fire_expected_actions(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
 
-    // Ctrl+Shift+T opens Go to folder.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    // Ctrl+P opens Go to folder.
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     assert!(!palette(&ws, cx).read_with(cx, |p, _| p.is_commands()));
     assert!(!palette(&ws, cx).read_with(cx, |p, _| p.is_new_item()));
@@ -1727,4 +1727,81 @@ fn spotco_default_hotkeys_fire_expected_actions(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-alt-right");
     wait_for_folder(&ws, cx, r"C:\a");
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a"));
+}
+
+#[gpui::test]
+fn ctrl_p_alt_f_and_split_hotkeys_work(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+
+    // Alt+F opens the popup search menu and focuses its input.
+    cx.simulate_keystrokes("alt-f");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("filter-box").is_some(),
+        "Alt+F must open the popup search menu"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Ctrl+P opens Go to folder palette; Ctrl+Shift+P opens Command Palette.
+    cx.simulate_keystrokes("ctrl-p");
+    cx.run_until_parked();
+    assert!(!palette(&ws, cx).read_with(cx, |p, _| p.is_commands()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.run_until_parked();
+    assert!(palette(&ws, cx).read_with(cx, |p, _| p.is_commands()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Ctrl+Shift+T splits a new pane beside (horizontally).
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 1);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    ws.read_with(cx, |ws, _| {
+        let leaves = ws.dock().leaves();
+        assert_eq!(leaves.len(), 2, "Ctrl+Shift+T must create a side split");
+        assert_eq!(ws.dock().active_leaf, leaves[1]);
+        let rects = ws.dock().layout_rects(crate::workspace::dock::FocusRect {
+            left: 0.,
+            top: 0.,
+            right: 1.,
+            bottom: 1.,
+        });
+        assert!(
+            rects[0].1.right <= rects[1].1.left + 0.01,
+            "Ctrl+Shift+T pane must sit to the right: {rects:?}"
+        );
+    });
+
+    // Ctrl+Alt+T splits a new pane below (vertically).
+    cx.simulate_keystrokes("ctrl-alt-t");
+    cx.run_until_parked();
+    ws.read_with(cx, |ws, _| {
+        let leaves = ws.dock().leaves();
+        assert_eq!(leaves.len(), 3, "Ctrl+Alt+T must create a vertical split");
+        assert_eq!(ws.dock().active_leaf, leaves[2]);
+        let rects = ws.dock().layout_rects(crate::workspace::dock::FocusRect {
+            left: 0.,
+            top: 0.,
+            right: 1.,
+            bottom: 1.,
+        });
+        assert!(
+            rects[1].1.bottom <= rects[2].1.top + 0.01,
+            "Ctrl+Alt+T pane must sit below: {rects:?}"
+        );
+    });
+
+    // Settings (full-window page): Ctrl+Alt+T is a no-op.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let leaves_before = ws.read_with(cx, |ws, _| ws.dock().leaf_count());
+    cx.simulate_keystrokes("ctrl-alt-t");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.dock().leaf_count()),
+        leaves_before
+    );
 }

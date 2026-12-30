@@ -616,7 +616,7 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     });
 
     // Ctrl+T lists it by name.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let palette = ws.update(cx, |ws, _| ws.palette.open.as_ref().map(|(p, _)| p.clone()));
     let palette = palette.expect("palette open");
@@ -3139,7 +3139,7 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     side_menus::pick(cx, &t!("sidebar.open_in_new_tab"));
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 0));
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input(r"C:\b");
     cx.simulate_keystrokes("enter");
@@ -3205,14 +3205,14 @@ fn one_tab_per_folder_holds_from_home_and_the_go_to_box(cx: &mut TestAppContext)
     });
 
     // The box: the folder in front typed again is no second tab.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input(r"C:\a");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 0));
     // Its first row, with nothing typed, is "new tab here".
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -3296,7 +3296,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\a"));
 
     // Default: the Go to folder box.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_some()));
     cx.simulate_keystrokes("escape");
@@ -3305,7 +3305,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
 
     // A new tab on the current folder, straight away.
     change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert!(ws.palette.open.is_none());
@@ -3315,7 +3315,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
 
     // A new tab with Home.
     change(cx, |s| s.new_tab = NewTabAction::Home);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
     ws.update(cx, |ws, _| {
@@ -3330,7 +3330,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
         s.new_tab = NewTabAction::Folder;
         s.new_tab_folder = Some(p(r"C:\b"));
     });
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx).last(), Some(&Some(p(r"C:\b"))));
@@ -3731,7 +3731,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
     for (tabs, active_tab) in [(2, 1), (3, 2)] {
-        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.simulate_keystrokes("ctrl-p");
         cx.run_until_parked();
         ws.update(cx, |ws, _| {
             assert_eq!((ws.tab_views().count(), ws.active), (tabs, active_tab));
@@ -3740,7 +3740,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     }
     // From another tab too: a new one, not a switch to the tab with Home.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!((ws.tab_views().count(), ws.active), (4, 3));
@@ -4386,7 +4386,7 @@ fn a_new_home_tab_leaves_the_home_tab_it_came_from(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 1);
@@ -4421,7 +4421,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
     for _ in 0..2 {
-        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.simulate_keystrokes("ctrl-p");
         cx.run_until_parked();
     }
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
@@ -4454,7 +4454,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 3, "the new tab is the last one");
@@ -4475,7 +4475,7 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
     let home = t!("home.title").into_owned();
     // Home over b: its history has Home after b. A second tab starts on Home.
     open_home(cx, false);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let second = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(tab_names(cx), [home.clone(), home.clone()]);

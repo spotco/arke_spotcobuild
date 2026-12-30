@@ -234,7 +234,7 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.run_until_parked();
     assert!(super::search::in_search_box(cx));
     screen::connect(cx);

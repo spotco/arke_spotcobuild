@@ -415,7 +415,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-d", FocusPathBar, root),
         KeyBinding::new("ctrl-f", FocusPaneFilter, root),
         KeyBinding::new("ctrl-shift-f", FocusPaneSubfolders, root),
-        KeyBinding::new("alt-shift-f", FocusFilter, root),
+        KeyBinding::new("alt-f", FocusFilter, root),
         KeyBinding::new("ctrl-e", ToggleSubfolders, root),
         KeyBinding::new("ctrl-shift-s", ToggleShowFiles, root),
         KeyBinding::new("ctrl-alt-shift-s", ToggleShowFolders, root),

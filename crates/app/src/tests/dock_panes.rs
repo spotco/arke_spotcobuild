@@ -1606,19 +1606,19 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
     assert_eq!(active_folder(&ws, cx), r"C:\y");
 }
 
-/// `Alt+Shift+N` (`NewPaneBeside`) duplicates the active pane's current folder into a new tab
+/// `Ctrl+Shift+T` (`NewPaneBeside`) duplicates the active pane's current folder into a new tab
 /// docked to the right (`DockZone::Right`), both from 1-pane mode and from an already-split
 /// leaf, focuses the new pane, and is a no-op on full-window pages like Settings.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
+fn ctrl_shift_t_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     let dirs = [r"C:\alpha", r"C:\beta"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
     assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 1);
 
     // 1. From 1-pane mode: splits into 2 horizontal leaves, both on C:\alpha,
     //    and focuses the new right leaf.
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     wait_active(&ws, cx, r"C:\alpha");
     let (left, right) = ws.update(cx, |ws, _| {
         let dock = ws.dock();
@@ -1644,7 +1644,7 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     wait_active(&ws, cx, r"C:\beta");
 
     // 2. From an already-docked leaf: splits that leaf horizontally to the right duplicating C:\beta.
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     wait_active(&ws, cx, r"C:\beta");
     let third = ws.update(cx, |ws, _| {
         let dock = ws.dock();
@@ -1669,7 +1669,7 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     settle(cx);
     let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
     let leaves_before = ws.update(cx, |ws, _| ws.dock().leaf_count());
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
     assert_eq!(
@@ -1689,7 +1689,7 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     });
     settle(cx);
     let leaves_before_pin = ws.update(cx, |ws, _| ws.dock().leaf_count());
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     wait_active(&ws, cx, r"C:\alpha");
     ws.read_with(cx, |ws, cx| {
         assert_eq!(ws.dock().leaf_count(), leaves_before_pin + 1);
@@ -1707,7 +1707,7 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     let leaves_before_home = ws.update(cx, |ws, _| ws.dock().leaf_count());
     cx.dispatch_action(crate::workspace::GoHome);
     settle(cx);
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     settle(cx);
     ws.read_with(cx, |ws, _| {
         assert_eq!(ws.dock().leaf_count(), leaves_before_home + 1);
@@ -1717,6 +1717,71 @@ fn alt_shift_n_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
         "unfocused docked Home pane is dimmed"
     );
     assert_dock_invariants(&ws, cx);
+}
+
+/// `Ctrl+Alt+T` (`NewPaneBelow`) duplicates the active pane's current folder into a new tab
+/// docked below (`DockZone::Bottom`), both from 1-pane mode and from an already-split leaf,
+/// focuses the new pane, and is a no-op on full-window pages like Settings.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn ctrl_alt_t_creates_docked_pane_below(cx: &mut TestAppContext) {
+    let dirs = [r"C:\alpha", r"C:\beta"];
+    let (ws, cx) = dock_window(cx, &dirs, 1400., 800.);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 1);
+
+    // 1. From 1-pane mode: splits vertically into top and bottom leaves, both on C:\alpha,
+    //    and focuses the new bottom leaf.
+    cx.simulate_keystrokes("ctrl-alt-t");
+    wait_active(&ws, cx, r"C:\alpha");
+    let (top, bottom) = ws.update(cx, |ws, _| {
+        let dock = ws.dock();
+        assert_eq!(dock.leaf_count(), 2);
+        let leaves = dock.leaves();
+        assert_eq!(dock.active_leaf, leaves[1], "new bottom leaf must be active");
+        (leaves[0], leaves[1])
+    });
+    assert_eq!(pane_folders(&ws, cx), [r"C:\alpha", r"C:\alpha"]);
+    let top_b = bounds_of(cx, format!("dock-leaf-{}", top.0));
+    let bottom_b = bounds_of(cx, format!("dock-leaf-{}", bottom.0));
+    assert!(
+        top_b.bottom() <= bottom_b.top() + px(2.),
+        "new pane must be below active pane: {top_b:?} {bottom_b:?}"
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // 2. Navigate bottom pane to C:\beta, then split below again.
+    ws.update_in(cx, |ws, _, cx| {
+        ws.active_view()
+            .update(cx, |e, cx| e.navigate(p(r"C:\beta"), NavKind::New, cx));
+    });
+    wait_active(&ws, cx, r"C:\beta");
+    cx.simulate_keystrokes("ctrl-alt-t");
+    wait_active(&ws, cx, r"C:\beta");
+    let third = ws.update(cx, |ws, _| {
+        let dock = ws.dock();
+        assert_eq!(dock.leaf_count(), 3);
+        let leaves = dock.leaves();
+        assert_eq!(dock.active_leaf, leaves[2]);
+        leaves[2]
+    });
+    assert_eq!(pane_folders(&ws, cx), [r"C:\alpha", r"C:\beta", r"C:\beta"]);
+    let bottom_b = bounds_of(cx, format!("dock-leaf-{}", bottom.0));
+    let third_b = bounds_of(cx, format!("dock-leaf-{}", third.0));
+    assert!(
+        bottom_b.bottom() <= third_b.top() + px(2.),
+        "third pane must sit below second leaf: {bottom_b:?} {third_b:?}"
+    );
+    assert_dock_invariants(&ws, cx);
+
+    // 3. Full-window page (Settings): Ctrl+Alt+T is a safe no-op.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    let count_before = ws.update(cx, |ws, _| ws.tab_views().count());
+    let leaves_before = ws.update(cx, |ws, _| ws.dock().leaf_count());
+    cx.simulate_keystrokes("ctrl-alt-t");
+    settle(cx);
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), count_before);
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), leaves_before);
 }
 
 fn assert_dock_dimming_and_footer(
@@ -1865,7 +1930,7 @@ fn alt_arrows_navigate_spatially_with_dimming_and_active_only_footer(cx: &mut Te
     cx.simulate_keystrokes("escape escape");
     settle(cx);
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     cx.simulate_keystrokes("alt-down");
     settle(cx);
@@ -1943,7 +2008,7 @@ fn assert_dock_top_margin_and_tab_dimensions(cx: &mut TestAppContext, compact_ch
     );
 
     // Split horizontally via Alt+Shift+N into 2 docked panes.
-    cx.simulate_keystrokes("alt-shift-n");
+    cx.simulate_keystrokes("ctrl-shift-t");
     wait_active(&ws, cx, r"C:\alpha");
     let (left, right, left_tab_id, right_tab_id) = ws.read_with(cx, |ws, _| {
         let dock = ws.dock();

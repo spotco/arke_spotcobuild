@@ -405,7 +405,7 @@ fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
     }
     // Open the popup search with Alt+Shift+F; it follows search_default (Subfolders) and leaves
     // the folder listed until the first character is typed.
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     let focused = super::screen::Screen::read(cx)
         .focused()
         .map_or_else(String::new, |n| n.label().to_owned());
@@ -423,7 +423,7 @@ fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
     assert_eq!(stop(cx), "list0");
     assert_eq!(list(cx), folder, "Tab reaches the folder's files");
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     assert_eq!(stop(cx), "search");
     cx.simulate_input("a");
     let searching = list(cx).0;
@@ -445,12 +445,12 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
     let panel = super::search::panel_read;
     let on = super::search::panel_name;
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     assert_eq!(stop(cx), "search");
     assert!(!panel(cx).0, "the box has the keyboard");
     cx.simulate_keystrokes("tab");
     assert_eq!(stop(cx), "list0", "Tab passes the panel by");
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     assert_eq!(stop(cx), "search");
     cx.simulate_keystrokes("alt-down");
     assert_eq!(stop(cx), "search");

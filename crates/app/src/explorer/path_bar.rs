@@ -980,7 +980,7 @@ impl Explorer {
 
     /// The tag after the breadcrumbs, and whether it is clickable/clearable. While popup search
     /// results or a popup filter query are active, it says so right in the path bar (a click
-    /// reopens the `Alt+Shift+F` search popup, and × clears it).
+    /// reopens the `Alt+F` search popup, and × clears it).
     fn path_tag(&self) -> Option<(String, bool)> {
         if let Some(place) = self.search_place() {
             return Some((t!("search.results_in", place = place).into_owned(), true));

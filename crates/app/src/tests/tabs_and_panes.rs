@@ -178,7 +178,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Full path + Enter opens in a new tab.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\one");
     cx.simulate_keystrokes("enter");
@@ -200,7 +200,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     wait_until(cx, &second, "load", loaded(r"C:\t\one"));
 
     // Fuzzy match on recent folders: "t" is an open tab, so Enter switches to it.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let palette = ws.palette.open.as_ref().unwrap().0.read(cx);
@@ -212,7 +212,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
 
     // Shift+Enter opens in a split pane on the right side.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\two");
     cx.simulate_keystrokes("shift-enter");

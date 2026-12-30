@@ -220,7 +220,7 @@ fn alt_shift_f_opens_popup_search_with_tabs_in_title_bar(cx: &mut TestAppContext
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
     let path = bounds(cx, "path-bar");
     let row = bounds(cx, "pane-row");
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     assert!(searching(cx, &view));
     assert!(drawn(cx, "search-panel") && drawn(cx, "filter-box"));
@@ -239,7 +239,7 @@ fn alt_shift_f_opens_popup_search_with_tabs_in_title_bar(cx: &mut TestAppContext
 #[gpui::test]
 fn a_query_keeps_its_tag_in_the_path_bar(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     cx.simulate_input("item");
     settle(cx);
     cx.simulate_keystrokes("down");
@@ -259,7 +259,7 @@ fn a_query_keeps_its_tag_in_the_path_bar(cx: &mut TestAppContext) {
     settle(cx);
     assert!(drawn(cx, "path-filter-tag"), "tag returns after path edit");
 
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     cx.simulate_keystrokes("escape");
     settle(cx);
@@ -600,7 +600,7 @@ fn the_empty_title_bar_is_left_to_the_system(cx: &mut TestAppContext) {
 fn screen_readers_reach_popup_search_with_tabs_in_title_bar(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
     screen::connect(cx);
-    cx.simulate_keystrokes("alt-shift-f");
+    cx.simulate_keystrokes("alt-f");
     settle(cx);
     assert!(super::search::in_search_box(cx));
     assert!(

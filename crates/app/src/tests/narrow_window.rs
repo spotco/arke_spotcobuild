@@ -146,7 +146,7 @@ fn everything_is_inside_the_smallest_window(cx: &mut TestAppContext) {
     assert_eq!(width(cx), theme::sidebar_full_width());
 
     // Palette stays inside the window even with the full sidebar open.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-p");
     cx.run_until_parked();
     let palette = cx.debug_bounds("location-palette").unwrap();
     assert!(palette.left() > gpui::px(0.) && palette.right() < gpui::px(500.));

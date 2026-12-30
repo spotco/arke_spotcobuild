@@ -111,7 +111,7 @@ pub(crate) enum PanelItem {
 /// The search panel's own state: the filter menu open in it and its highlighted row, the
 /// keyboard position, where it was drawn, and whether it is open or was dismissed.
 pub(super) struct SearchPanel {
-    /// Whether the floating search popup (`Alt+Shift+F`) is currently open.
+    /// Whether the floating search popup (`Alt+F`) is currently open.
     pub(crate) popup_open: bool,
     /// Filter whose menu is open in the panel.
     pub(super) menu: Option<Facet>,
@@ -1273,7 +1273,7 @@ impl Explorer {
         .into_owned()
     }
 
-    /// The search text input inside the floating search popup (`Alt+Shift+F`).
+    /// The search text input inside the floating search popup (`Alt+F`).
     fn render_popup_search_box(
         &self,
         width: Pixels,
@@ -1451,7 +1451,7 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// The floating search popup (`Alt+Shift+F`), reusing the existing search panel with an
+    /// The floating search popup (`Alt+F`), reusing the existing search panel with an
     /// embedded search text input at the top, scope selector, filters, and content-search toggle.
     #[expect(
         clippy::too_many_lines,
