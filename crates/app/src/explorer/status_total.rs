@@ -46,6 +46,9 @@ struct Shown {
     total: Total,
     /// Stops the walk when dropped.
     walk: Option<TotalWalk>,
+    /// Hard refresh: wait for the refreshed listing to complete before recomputing `files`,
+    /// `has_folders`, and launching a fresh walk.
+    pending_restart: bool,
 }
 
 impl Explorer {
@@ -62,18 +65,20 @@ impl Explorer {
         self.status_total.shown.is_some()
     }
 
-    /// A click on the item count: shows the folder's size, or hides it when it is shown.
-    pub(crate) fn toggle_status_total(&mut self, cx: &mut Context<Self>) {
-        if self.status_total.shown.take().is_some() {
-            cx.notify();
-            return;
+    /// Marks an open status-row folder total to recompute from scratch once the refreshed listing
+    /// completes (hard refresh), stopping any in-flight walk immediately.
+    pub(super) fn restart_status_total(&mut self) {
+        if let Some(shown) = self.status_total.shown.as_mut() {
+            shown.walk = None;
+            shown.total = Total::Calculating;
+            shown.pending_restart = true;
+            self.status_total.requests += 1;
+            shown.request = self.status_total.requests;
         }
-        if !self.status_total_available() {
-            return;
-        }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
+    }
+
+    fn populate_status_total(&mut self, cx: &mut Context<Self>) -> Option<Shown> {
+        let model = self.model.as_ref()?;
         let files: u64 = model
             .entries
             .iter()
@@ -98,14 +103,27 @@ impl Explorer {
         } else {
             (Total::Known(files), None)
         };
-        self.status_total.shown = Some(Shown {
+        Some(Shown {
             dir,
             request,
             files,
             has_folders,
             total,
             walk,
-        });
+            pending_restart: false,
+        })
+    }
+
+    /// A click on the item count: shows the folder's size, or hides it when it is shown.
+    pub(crate) fn toggle_status_total(&mut self, cx: &mut Context<Self>) {
+        if self.status_total.shown.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if !self.status_total_available() {
+            return;
+        }
+        self.status_total.shown = self.populate_status_total(cx);
         cx.notify();
     }
 
@@ -128,8 +146,9 @@ impl Explorer {
         }
     }
 
-    /// Before each render: leaving the folder, or searching, takes the size off the row.
-    pub(super) fn sync_status_total(&mut self) {
+    /// Before each render: leaving the folder, or searching, takes the size off the row;
+    /// a hard-refreshed total restarts once the new listing has settled.
+    pub(super) fn sync_status_total(&mut self, cx: &mut Context<Self>) {
         let here = self.model.as_ref().map(|m| m.path.as_path());
         if self
             .status_total
@@ -138,7 +157,23 @@ impl Explorer {
             .is_some_and(|s| self.search.mode || Some(s.dir.as_path()) != here)
         {
             self.status_total.shown = None;
+            return;
         }
+        if self
+            .status_total
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.pending_restart)
+            && self.pending.is_none()
+            && self.status_total_available()
+        {
+            self.status_total.shown = self.populate_status_total(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status_total_parts_for_test(&self) -> Vec<String> {
+        self.status_total_parts()
     }
 
     /// What the row adds after the item count while the size is shown.

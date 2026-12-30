@@ -830,13 +830,18 @@ pub(crate) fn size_box(width: Pixels) -> gpui::Div {
         .text_color(theme::text_muted())
 }
 
+/// Animated Braille spinner sequence shown next to folder sizes while still computing.
+pub(in crate::explorer) const SPINNER_FRAMES: [char; 8] =
+    ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+
 /// The Size column's cell, `width` wide (the folder's own column, or the app-wide one).
 pub(in crate::explorer) fn size_cell(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
+    spinner: Option<char>,
     width: gpui::Pixels,
 ) -> impl IntoElement {
-    let (text, subtle) = size_text(entry, folder);
+    let (text, subtle) = size_text(entry, folder, spinner);
     size_box(width)
         .debug_selector(|| format!("size:{}:{text}", entry.name))
         .when(subtle, |d| d.text_color(theme::text_subtle()))
@@ -847,12 +852,26 @@ pub(in crate::explorer) fn size_cell(
 pub(in crate::explorer) fn size_text(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
+    spinner: Option<char>,
 ) -> (String, bool) {
     use super::super::sizes::FolderSize;
     if entry.is_dir_like() {
         match folder {
-            FolderSize::Known { bytes, fresh } => (format_size_column(bytes), !fresh),
-            FolderSize::Computing => ("…".to_owned(), true),
+            FolderSize::Known { bytes, fresh } => {
+                if !fresh && let Some(ch) = spinner {
+                    (format!("{} {ch}", format_size_column(bytes)), true)
+                } else {
+                    (format_size_column(bytes), !fresh)
+                }
+            }
+            FolderSize::Estimating(bytes) => {
+                let ch = spinner.unwrap_or(SPINNER_FRAMES[0]);
+                (format!("{} {ch}", format_size_column(bytes)), true)
+            }
+            FolderSize::Computing => {
+                let ch = spinner.unwrap_or(SPINNER_FRAMES[0]);
+                (format!("{} {ch}", format_size_column(0)), true)
+            }
             FolderSize::Unknown => (String::new(), false),
         }
     } else {
@@ -884,6 +903,62 @@ mod whole_pc_hit_tests {
 
     /// The hits of a search of the whole PC have no folder in common, and are named by their
     /// whole path: the user's Downloads is still told among them, and a drive has a name.
+    #[test]
+    fn size_text_formats_braille_spinner_while_computing_or_estimating() {
+        use super::super::super::sizes::FolderSize;
+        use super::{SPINNER_FRAMES, size_text};
+        let folder = Entry::new("work", EntryKind::Dir, 0, None, 0);
+        assert_eq!(SPINNER_FRAMES, ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷']);
+        assert_eq!(
+            size_text(&folder, FolderSize::Computing, Some('⣾')),
+            ("0 B ⣾".to_owned(), true)
+        );
+        assert_eq!(
+            size_text(&folder, FolderSize::Estimating(2048), Some('⣽')),
+            (
+                format!("{} ⣽", arke_core::format::format_size_column(2048)),
+                true
+            )
+        );
+        assert_eq!(
+            size_text(
+                &folder,
+                FolderSize::Known {
+                    bytes: 4096,
+                    fresh: false,
+                },
+                Some('⣻'),
+            ),
+            (
+                format!("{} ⣻", arke_core::format::format_size_column(4096)),
+                true
+            )
+        );
+        assert_eq!(
+            size_text(
+                &folder,
+                FolderSize::Known {
+                    bytes: 4096,
+                    fresh: true,
+                },
+                Some('⣻'),
+            ),
+            (arke_core::format::format_size_column(4096), false)
+        );
+        // Static search hit (no active worker): no spinner when spinner is None.
+        assert_eq!(
+            size_text(
+                &folder,
+                FolderSize::Known {
+                    bytes: 4096,
+                    fresh: false,
+                },
+                None,
+            ),
+            (arke_core::format::format_size_column(4096), true)
+        );
+    }
+
     #[test]
     #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn hits_named_by_their_whole_path_are_told_too() {

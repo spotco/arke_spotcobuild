@@ -746,7 +746,12 @@ impl Explorer {
                 theme::fs_12(),
             ),
             Col::Size => {
-                let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
+                let text = super::view::cells::size_text(
+                    entry,
+                    self.folder_size(&entry.name),
+                    Some(self.folder_size_spinner()),
+                )
+                .0;
                 text_w(&text, theme::fs_12())
             }
             Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_12()),
@@ -795,7 +800,7 @@ impl Explorer {
                     theme::fs_12(),
                 ),
                 Col::Size => text_w(
-                    &super::view::cells::size_text(entry, self.hit_size(hit)).0,
+                    &super::view::cells::size_text(entry, self.hit_size(hit), None).0,
                     theme::fs_12(),
                 ),
                 _ => px(0.),
@@ -836,9 +841,13 @@ impl Explorer {
                         let text = self.date_text(entry.created, crate::prefs::full_dates());
                         date_cell(text, width).into_any_element()
                     }
-                    Col::Size => {
-                        size_cell(entry, self.folder_size(&entry.name), width).into_any_element()
-                    }
+                    Col::Size => size_cell(
+                        entry,
+                        self.folder_size(&entry.name),
+                        Some(self.folder_size_spinner()),
+                        width,
+                    )
+                    .into_any_element(),
                     Col::Type => text_cell(col, width, arke_core::format::type_label(entry)),
                     Col::Extension => text_cell(col, width, shown_extension(entry)),
                     // In the UI font a dash is narrow, and `rw-------` reads as a short smudge.

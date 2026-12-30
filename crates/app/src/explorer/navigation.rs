@@ -16,7 +16,8 @@ use gpui::{App, Context, ScrollStrategy, SharedString, Window};
 use super::search_select::Fresh;
 use super::{
     AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
-    PageClosed, PendingNav, Printers, Refresh, ToggleExtensions, ToggleHidden, same_folder,
+    HardRefresh, PageClosed, PendingNav, Printers, Refresh, ToggleExtensions, ToggleHidden,
+    same_folder,
     spawn_thread,
 };
 use crate::settings::SettingsStore;
@@ -977,12 +978,34 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.folder_sizes.invalidate();
+        self.refresh_inner(cx);
+    }
+
+    /// `Ctrl+Shift+R`: evicts all cached data about the current folder and its subfolders (cached
+    /// folder sizes, network listing cache, asked sizes, status folder total) so subfolder sizes
+    /// re-walk fresh from disk, in addition to everything [`Self::refresh`] does.
+    pub(crate) fn hard_refresh(&mut self, _: &HardRefresh, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self
+            .pending
+            .as_ref()
+            .map(|p| p.path.clone())
+            .or_else(|| self.current_path().map(Path::to_path_buf));
+        if let Some(path) = &target {
+            super::sizes::evict_subtree(path, cx);
+            self.dir_service.forget_cached_subtree(path);
+        }
+        self.folder_sizes.hard_invalidate(target);
+        self.restart_status_total();
+        self.refresh_inner(cx);
+    }
+
+    fn refresh_inner(&mut self, cx: &mut Context<Self>) {
         // A page over the pane is what the user sees: it is refreshed too, not only the folder
         // under it (#1881).
         if let Some(page) = self.page {
             cx.emit(ExplorerEvent::RefreshPage(page));
         }
-        self.folder_sizes.invalidate();
         self.refresh_asked_sizes(cx);
         crate::media::MediaStore::reread_icons(cx);
         if self.shows_shelf() {

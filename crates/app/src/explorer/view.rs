@@ -286,7 +286,7 @@ impl Explorer {
         self.sync_link_targets();
         self.sync_reads(cx);
         self.sync_folder_sizes(cx);
-        self.sync_status_total();
+        self.sync_status_total(cx);
         self.sync_asked_sizes();
         self.sync_cloud_states(window, cx);
         self.sync_version_marks(cx);
@@ -422,6 +422,7 @@ impl Explorer {
             .on_action(cx.listener(Self::unless_asking(Self::go_forward)))
             .on_action(cx.listener(Self::unless_asking(Self::go_up)))
             .on_action(cx.listener(Self::unless_asking(Self::refresh)))
+            .on_action(cx.listener(Self::unless_asking(Self::hard_refresh)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_path_bar)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_filter)))
             .on_action(cx.listener(Self::unless_asking(Self::focus_pane_filter)))

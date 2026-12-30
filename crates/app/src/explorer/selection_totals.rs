@@ -185,8 +185,10 @@ impl Explorer {
                     FolderSize::Unknown if self.may_ask_size(&entry.name) => {
                         totals.unsized_dirs += 1;
                     }
-                    FolderSize::Computing if asked_here => totals.asked_dirs_computing += 1,
-                    FolderSize::Unknown | FolderSize::Computing => {}
+                    FolderSize::Computing | FolderSize::Estimating(_) if asked_here => {
+                        totals.asked_dirs_computing += 1;
+                    }
+                    FolderSize::Unknown | FolderSize::Computing | FolderSize::Estimating(_) => {}
                 }
             } else {
                 totals.files += 1;

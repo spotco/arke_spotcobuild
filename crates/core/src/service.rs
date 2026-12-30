@@ -199,6 +199,13 @@ impl NetCache {
         self.order = VecDeque::new();
     }
 
+    /// Forgets remembered listings for `dir` and all subfolders beneath it.
+    fn forget_subtree(&mut self, dir: &Path) {
+        let prefix = crate::path::key(dir);
+        self.dirs.retain(|k, _| !crate::path::key_within(k, &prefix));
+        self.order.retain(|k| !crate::path::key_within(k, &prefix));
+    }
+
     fn get(&self, path: &Path, show_hidden: bool) -> Option<(Arc<Vec<Entry>>, SortSpec, usize)> {
         let c = self.dirs.get(&crate::path::key(path))?;
         (c.show_hidden == show_hidden && c.rules == crate::entry::hidden_rules_version())
@@ -268,6 +275,12 @@ impl DirService {
         if let Some(tx) = self.recheck.lock().as_ref() {
             let _ = tx.try_send(());
         }
+    }
+
+    /// Evicts cached network folder listings for `dir` and all subfolders beneath it (hard
+    /// refresh).
+    pub fn forget_cached_subtree(&self, dir: &Path) {
+        self.cache.lock().forget_subtree(dir);
     }
 
     /// Enables network handling (server probing, remembering network folders).
@@ -2128,5 +2141,31 @@ mod tests {
             e,
             IoEvent::Listing { generation: g, complete: true, .. } if *g == generation
         )));
+    }
+
+    #[test]
+    fn net_cache_forget_subtree_evicts_target_and_children_only() {
+        let mut cache = NetCache::default();
+        let make = || Cached {
+            entries: Arc::new(Vec::new()),
+            sorted_by: SortSpec::default(),
+            show_hidden: false,
+            rules: crate::entry::hidden_rules_version(),
+            hidden_count: 0,
+        };
+        let target = Path::new("/nas/a");
+        let child = Path::new("/nas/a/sub");
+        let sibling = Path::new("/nas/ab");
+        cache.put(target, make());
+        cache.put(child, make());
+        cache.put(sibling, make());
+
+        cache.forget_subtree(target);
+        assert!(cache.get(target, false).is_none(), "target evicted");
+        assert!(cache.get(child, false).is_none(), "child evicted");
+        assert!(
+            cache.get(sibling, false).is_some(),
+            "prefix-similar sibling must remain cached"
+        );
     }
 }

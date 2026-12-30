@@ -271,6 +271,8 @@ actions!(
         GoBack,
         GoForward,
         Refresh,
+        /// Ctrl+Shift+R: clears all cached data for the current folder and subfolders and refreshes.
+        HardRefresh,
         FocusPathBar,
         FocusFilter,
         FocusPaneFilter,
@@ -411,6 +413,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("forward", GoForward, root),
         KeyBinding::new("f5", Refresh, root),
         KeyBinding::new("ctrl-r", Refresh, root),
+        KeyBinding::new("ctrl-shift-r", HardRefresh, root),
         KeyBinding::new("ctrl-l", FocusPathBar, root),
         KeyBinding::new("alt-d", FocusPathBar, root),
         KeyBinding::new("ctrl-f", FocusPaneFilter, root),
@@ -616,8 +619,16 @@ pub(crate) enum AppEvent {
         job: u64,
         progress: arke_core::archive::ExtractProgress,
     },
+    /// Live estimated byte count while one subfolder's size walk is in progress.
+    FolderSizeProgress {
+        job: u64,
+        dir: PathBuf,
+        name: Arc<str>,
+        bytes: u64,
+    },
     /// One subfolder's size finished (None if unreadable).
     FolderSize {
+        job: u64,
         dir: PathBuf,
         name: Arc<str>,
         bytes: Option<u64>,

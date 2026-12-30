@@ -448,6 +448,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::Refresh
     ),
     command!(
+        "hard_refresh",
+        EXPLORER,
+        ["ctrl-shift-r"],
+        crate::explorer::HardRefresh
+    ),
+    command!(
         "toggle_search_mode",
         EXPLORER,
         ["alt-s"],

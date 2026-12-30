@@ -312,7 +312,9 @@ impl Explorer {
                     None => self.folder_size(&entry.name),
                 };
                 match size {
-                    FolderSize::Known { bytes, .. } => format_size(bytes),
+                    FolderSize::Known { bytes, .. } | FolderSize::Estimating(bytes) => {
+                        format_size(bytes)
+                    }
                     FolderSize::Computing | FolderSize::Unknown => String::new(),
                 }
             }
@@ -1822,7 +1824,7 @@ impl Explorer {
                     move || format!("date:{rel}")
                 }),
             )
-            .child(size_cell(entry, self.hit_size(hit), crate::prefs::size_width()))
+            .child(size_cell(entry, self.hit_size(hit), None, crate::prefs::size_width()))
             .into_any_element()
     }
 

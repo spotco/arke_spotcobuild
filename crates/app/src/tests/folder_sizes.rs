@@ -654,3 +654,95 @@ fn a_folder_size_walk_that_panics_still_lets_the_list_sort(cx: &mut TestAppConte
         crate::explorer::FolderSize::Unknown
     );
 }
+
+/// Live worker progress streams into `FolderSize::Estimating(bytes)` while blocked mid-walk,
+/// and `Ctrl+Shift+R` (`HardRefresh`) evicts cached subfolder sizes and walks fresh from disk.
+#[gpui::test]
+fn live_progress_streams_and_ctrl_shift_r_hard_refreshes_cached_sizes(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    let root = if cfg!(windows) {
+        PathBuf::from(r"C:\hr_root")
+    } else {
+        PathBuf::from("/hr_root")
+    };
+    let root_str = root.to_str().unwrap();
+    let big = root.join("big");
+    let deep = big.join("deep");
+    fs.insert_dir(&root, vec![dir("big")]);
+    fs.insert_dir(&big, vec![dir("deep"), file("a.bin", 1024)]);
+    fs.insert_dir(&deep, vec![file("b.bin", 2048)]);
+
+    // Hold `deep` so we observe live partial progress (1024 B) from `big` before completion.
+    fs.hang(&deep);
+    let shell = Arc::new(FakeShell::default());
+    shell.local_disks.lock().push(PathBuf::from("/"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), shell, root_str);
+    wait_until(cx, &view, "load", loaded(root_str));
+    wait_until(cx, &view, "live estimate reaches 1024 B", |v| {
+        v.folder_size("big") == FolderSize::Estimating(1024)
+    });
+    assert!(view.read_with(cx, |v, _| v.folder_sizes_computing()));
+
+    // Release `deep`: walk completes to 3072 B.
+    fs.release_all();
+    wait_until(cx, &view, "final size settled", |v| {
+        v.folder_size("big")
+            == FolderSize::Known {
+                bytes: 3072,
+                fresh: true,
+            }
+    });
+
+    // Open status-row folder total before hard refresh so we verify it updates with fresh files.
+    fs.add_file(&root, "direct.bin", 100);
+    view.update(cx, |v, cx| v.toggle_status_total(cx));
+    wait_until(cx, &view, "status total settled", |v| {
+        !v.status_total_parts_for_test().is_empty()
+    });
+
+    // Mutate both a direct file and a nested file inside `deep` WITHOUT notifying watchers, then
+    // press Ctrl+Shift+R: hard refresh must evict cached sizes, ignore stale-job events, re-walk
+    // fresh from disk to observe 5120 B, and update the status total with the new direct file.
+    fs.add_file(&root, "direct.bin", 600);
+    fs.add_file(&deep, "b.bin", 4096);
+    fs.hang(&deep);
+    let reads_before = fs.read_dir_calls();
+    cx.simulate_keystrokes("ctrl-shift-r");
+    wait_until(cx, &view, "hard refresh clears stale cache and restarts", |v| {
+        matches!(
+            v.folder_size("big"),
+            FolderSize::Computing | FolderSize::Estimating(1024)
+        )
+    });
+    // Inject a stale-job completion event (job 0): must be ignored and must not corrupt state.
+    view.update(cx, |v, cx| {
+        v.handle_folder_size_for_test(0, &root, Arc::from("big"), Some(999_999), cx);
+    });
+    assert_ne!(
+        view.read_with(cx, |v, _| v.folder_size("big")),
+        FolderSize::Known {
+            bytes: 999_999,
+            fresh: true,
+        },
+        "stale-job FolderSize event must be ignored"
+    );
+    fs.release_all();
+    wait_until(cx, &view, "hard refresh recomputes 5120 B", |v| {
+        !v.folder_sizes_computing()
+            && v.folder_size("big")
+                == FolderSize::Known {
+                    bytes: 5120,
+                    fresh: true,
+                }
+    });
+    assert!(
+        fs.read_dir_calls() > reads_before + 1,
+        "Ctrl+Shift+R must re-walk subfolders from disk"
+    );
+    wait_until(cx, &view, "status total reflects refreshed direct file", |v| {
+        let parts = v.status_total_parts_for_test();
+        parts.iter().any(|p| p.contains("600 B"))
+            && parts.iter().any(|p| p.contains("5.6 KB") || p.contains("5.7 KB"))
+    });
+}

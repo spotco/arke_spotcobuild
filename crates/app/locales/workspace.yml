@@ -3851,6 +3851,24 @@ cmd.refresh:
   uk: Оновити
   sk: Obnoviť
   cs: Aktualizovat
+cmd.hard_refresh:
+  en: Hard refresh
+  zh-TW: 強制重新整理
+  zh-CN: 强制刷新
+  de: Hart aktualisieren
+  es: Actualización forzada
+  pt-BR: Atualização forçada
+  ja: 強制更新
+  ru: "Принудительно обновить"
+  fr: "Actualiser complètement"
+  ko: "강제 새로 고침"
+  th: "รีเฟรชแบบล้างแคช"
+  vi: Làm mới hoàn toàn
+  it: Aggiornamento forzato
+  pl: Wymuś odświeżenie
+  uk: Примусово оновити
+  sk: Vynútené obnovenie
+  cs: Vynucená aktualizace
 cmd.toggle_search_mode:
   en: Switch search mode
   zh-TW: 切換搜尋模式

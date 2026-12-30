@@ -12,7 +12,7 @@
 use std::ops::AddAssign;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::entry::{Entry, EntryKind};
 use crate::fs::{Fs, SizeItem};
@@ -49,6 +49,10 @@ pub struct SubSize {
 
 type SubDir = (PathBuf, Option<SystemTime>);
 
+/// Minimum wall-clock interval between live progress callbacks during a folder size walk so
+/// huge directory trees do not flood the UI event channel.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
+
 /// How a folder size walk goes ([`dir_size_tree_with`]).
 pub struct SizeWalk<'a> {
     /// Stops the walk at the next folder.
@@ -61,6 +65,45 @@ pub struct SizeWalk<'a> {
     /// path and its modified time as its folder lists it: only the folders that changed are
     /// walked again.
     pub known: &'a dyn Fn(&Path, Option<SystemTime>) -> Option<DirSize>,
+    /// Optional throttled callback invoked with cumulative running bytes as the walk progresses.
+    pub progress: Option<&'a dyn Fn(u64)>,
+}
+
+/// Tracks cumulative bytes across a recursive walk and throttles [`SizeWalk::progress`] calls.
+struct ProgressTracker<'a> {
+    bytes: u64,
+    last_sent: u64,
+    last_at: Instant,
+    on_progress: Option<&'a dyn Fn(u64)>,
+}
+
+impl<'a> ProgressTracker<'a> {
+    fn new(on_progress: Option<&'a dyn Fn(u64)>) -> Self {
+        Self {
+            bytes: 0,
+            last_sent: 0,
+            // Start elapsed so the first non-zero batch reports right away.
+            last_at: Instant::now()
+                .checked_sub(PROGRESS_INTERVAL)
+                .unwrap_or_else(Instant::now),
+            on_progress,
+        }
+    }
+
+    fn add(&mut self, delta: u64) {
+        self.bytes = self.bytes.saturating_add(delta);
+    }
+
+    fn maybe_report(&mut self) {
+        let Some(cb) = self.on_progress else {
+            return;
+        };
+        if self.bytes != self.last_sent && self.last_at.elapsed() >= PROGRESS_INTERVAL {
+            self.last_sent = self.bytes;
+            self.last_at = Instant::now();
+            cb(self.bytes);
+        }
+    }
 }
 
 /// Knows no folder's total: everything is walked.
@@ -78,6 +121,7 @@ fn scan(
     dir: &Path,
     turn: Option<&parking_lot::Mutex<()>>,
     total: &mut DirSize,
+    running: &mut ProgressTracker<'_>,
 ) -> Option<Vec<SubDir>> {
     let mut dirs = Vec::new();
     let held = turn.map(parking_lot::Mutex::lock);
@@ -85,6 +129,7 @@ fn scan(
         SizeItem::File(bytes) => {
             total.bytes += bytes;
             total.files += 1;
+            running.add(bytes);
         }
         SizeItem::Dir { name, modified } => dirs.push((dir.join(name), modified)),
         SizeItem::Unreadable => total.partial = true,
@@ -95,6 +140,7 @@ fn scan(
         parking_lot::MutexGuard::unlock_fair(held);
     }
     listed.ok()?;
+    running.maybe_report();
     Some(dirs)
 }
 
@@ -104,12 +150,23 @@ pub fn dir_size(fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<DirSize
         cancel,
         turn: None,
         known: &none_known,
+        progress: None,
     };
     dir_size_with(fs, path, &walk)
 }
 
 /// [`dir_size`], going as `walk` says.
 fn dir_size_with(fs: &dyn Fs, path: &Path, walk: &SizeWalk<'_>) -> Option<DirSize> {
+    let mut running = ProgressTracker::new(walk.progress);
+    dir_size_inner(fs, path, walk, &mut running)
+}
+
+fn dir_size_inner(
+    fs: &dyn Fs,
+    path: &Path,
+    walk: &SizeWalk<'_>,
+    running: &mut ProgressTracker<'_>,
+) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size", path);
     let mut total = DirSize::default();
     let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
@@ -118,11 +175,15 @@ fn dir_size_with(fs: &dyn Fs, path: &Path, walk: &SizeWalk<'_>) -> Option<DirSiz
         if walk.cancel.load(Ordering::Relaxed) {
             return None;
         }
-        match scan(fs, &dir, walk.turn, &mut total) {
+        match scan(fs, &dir, walk.turn, &mut total, running) {
             Some(dirs) => {
                 for (sub, modified) in dirs {
                     match (walk.known)(&sub, modified) {
-                        Some(size) => total += size,
+                        Some(size) => {
+                            total += size;
+                            running.add(size.bytes);
+                            running.maybe_report();
+                        }
                         None => stack.push(sub),
                     }
                 }
@@ -149,6 +210,7 @@ pub fn dir_size_tree(
         cancel,
         turn: None,
         known: &none_known,
+        progress: None,
     };
     dir_size_tree_with(fs, path, depth, &walk, found)
 }
@@ -162,21 +224,35 @@ pub fn dir_size_tree_with(
     walk: &SizeWalk<'_>,
     found: &mut dyn FnMut(SubSize),
 ) -> Option<DirSize> {
+    let mut running = ProgressTracker::new(walk.progress);
+    dir_size_tree_inner(fs, path, depth, walk, found, &mut running)
+}
+
+fn dir_size_tree_inner(
+    fs: &dyn Fs,
+    path: &Path,
+    depth: usize,
+    walk: &SizeWalk<'_>,
+    found: &mut dyn FnMut(SubSize),
+    running: &mut ProgressTracker<'_>,
+) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size_tree", path);
     if depth == 0 {
-        return dir_size_with(fs, path, walk);
+        return dir_size_inner(fs, path, walk, running);
     }
     if walk.cancel.load(Ordering::Relaxed) {
         return None;
     }
     let mut total = DirSize::default();
-    let dirs = scan(fs, path, walk.turn, &mut total)?;
+    let dirs = scan(fs, path, walk.turn, &mut total, running)?;
     for (dir, modified) in dirs {
         if let Some(size) = (walk.known)(&dir, modified) {
             total += size;
+            running.add(size.bytes);
+            running.maybe_report();
             continue;
         }
-        match dir_size_tree_with(fs, &dir, depth - 1, walk, found) {
+        match dir_size_tree_inner(fs, &dir, depth - 1, walk, found, running) {
             Some(size) => {
                 total += size;
                 found(SubSize {
@@ -1606,6 +1682,7 @@ mod tests {
             cancel: &cancel,
             turn: None,
             known: &known,
+            progress: None,
         };
         let reads = fs.read_dir_calls();
         let mut found = Vec::new();
@@ -1643,6 +1720,7 @@ mod tests {
             cancel: &cancel,
             turn: Some(&turn),
             known: &known,
+            progress: None,
         };
         let total = dir_size_tree_with(&*fs, Path::new(r"C:\s"), 1, &walk, &mut |_| {}).unwrap();
         assert_eq!(total.bytes, 3);
@@ -1657,6 +1735,7 @@ mod tests {
                     cancel: &cancel,
                     turn: Some(&turn),
                     known: &none_known,
+                    progress: None,
                 };
                 dir_size_with(&*fs, Path::new(r"C:\s\b"), &walk)
             });
@@ -1687,5 +1766,38 @@ mod tests {
         let listed = real.stat(&root.join("a")).unwrap().modified;
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].size.bytes, found[0].modified), (3200, listed));
+    }
+
+    #[test]
+    fn dir_size_tree_reports_monotonic_live_progress() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let root = tmp_dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("one"), [0u8; 100]).unwrap();
+        std::fs::write(root.join("a/two"), [0u8; 250]).unwrap();
+        std::fs::write(root.join("a/b/three"), [0u8; 500]).unwrap();
+        let cancel = AtomicBool::new(false);
+        let real = crate::fs::RealFs;
+        let seen = parking_lot::Mutex::new(Vec::new());
+        let on_progress = |bytes: u64| seen.lock().push(bytes);
+        let walk = SizeWalk {
+            cancel: &cancel,
+            turn: None,
+            known: &none_known,
+            progress: Some(&on_progress),
+        };
+        let total = dir_size_tree_with(&real, &root, 2, &walk, &mut |_| {}).unwrap();
+        assert_eq!(total.bytes, 850);
+        let reported = seen.into_inner();
+        assert!(!reported.is_empty(), "at least initial progress reported");
+        assert!(
+            reported.windows(2).all(|w| w[0] < w[1]),
+            "progress reports must strictly increase: {reported:?}"
+        );
+        assert!(
+            *reported.last().unwrap() <= total.bytes,
+            "progress must never exceed total: {reported:?} vs {}",
+            total.bytes
+        );
     }
 }

@@ -43,6 +43,10 @@ impl AskedSizes {
         self.rev
     }
 
+    pub(super) fn computing(&self) -> bool {
+        self.sizes.values().any(|t| *t == Total::Calculating)
+    }
+
     /// Forgets them and stops the walks.
     fn clear(&mut self) {
         self.walks.clear();
@@ -129,6 +133,7 @@ impl Explorer {
             },
         );
         self.asked_sizes.walks.push(walk);
+        self.ensure_size_spinner(cx);
         cx.notify();
     }
 
@@ -158,6 +163,7 @@ impl Explorer {
         {
             self.asked_sizes.walks.clear();
         }
+        self.ensure_size_spinner(cx);
         cx.notify();
     }
 
