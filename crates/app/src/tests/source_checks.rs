@@ -912,7 +912,7 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ),
     (
         "workspace/sidebar/tabs.rs",
-        2,
+        1,
         0,
         "a tab after the last one, or on a pane group header",
     ),
@@ -920,7 +920,7 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ("workspace/sidebar/tree.rs", 0, 1, "a folder in the tree"),
     (
         "workspace/tabdrag.rs",
-        3,
+        2,
         2,
         "a tab showing a folder, or a page; tabs reordered on top strip and sidebar",
     ),
@@ -1712,10 +1712,6 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "cache of English UI text per language; never changes for one language",
     ),
     (
-        "workspace/settings_panel/search.rs REVEAL",
-        "set by the Settings page's own handlers, which notify it",
-    ),
-    (
         "workspace/grain.rs TILE_CACHE",
         "the frame's grain tile for the frame color drawn; the color comes from the theme, which \
          redraws the window, and the tile is only made again for it",
@@ -2311,6 +2307,11 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
+    ("app/explorer/sizes.rs handle_folder_size_for_test", SETS_UP),
+    (
+        "app/explorer/status_total.rs status_total_parts_for_test",
+        DRAWN,
+    ),
     ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
     ("app/explorer/view.rs fit_for_test", DRAWN),
     ("app/explorer/view.rs preview_room_for_test", DRAWN),
@@ -2386,9 +2387,14 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         REACHES,
     ),
     (
+        "app/workspace/settings_panel.rs settings_panels_for_test",
+        REACHES,
+    ),
+    (
         "app/workspace/settings_panel/search.rs search_target_for_test",
         DRAWN,
     ),
+    ("app/workspace/sidebar.rs keys_focused_for_test", DRAWN),
     ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),

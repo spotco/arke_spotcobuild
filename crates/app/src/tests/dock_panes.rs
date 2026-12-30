@@ -2905,8 +2905,9 @@ fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
         cx.simulate_keystrokes("tab");
         settle(cx);
         let (in_active, in_other) = cx.update(|window, cx| {
-            let active_f = active_panel.read(cx).focus_handle_for_test();
-            let other_f = other_panel.read(cx).focus_handle_for_test();
+            use gpui::Focusable as _;
+            let active_f = active_panel.focus_handle(cx);
+            let other_f = other_panel.focus_handle(cx);
             (
                 active_f.contains_focused(window, cx),
                 other_f.contains_focused(window, cx),

@@ -1612,7 +1612,11 @@ impl Render for SettingsPanel {
         let search_box = search::search_box(&self.search, window, cx);
         // Settings always renders inside its docked pane (which owns its tab strip above): the
         // search box heads the settings column inside the paper, as wide as the cards under it.
+        // Group it at tab_index(-1) so Tab/F6 from the category list goes directly to the page's
+        // first control (and Shift+Tab from categories reaches the search box).
         let search_row = div()
+            .tab_group()
+            .tab_index(-1)
             .flex_none()
             .w_full()
             .px(theme::s_32())
@@ -1766,13 +1770,15 @@ impl Render for SettingsPanel {
     }
 }
 
+impl gpui::Focusable for SettingsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 /// What tests read of the Settings view.
 #[cfg(test)]
 impl SettingsPanel {
-    pub(crate) fn focus_handle_for_test(&self) -> FocusHandle {
-        self.focus.clone()
-    }
-
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
     }
