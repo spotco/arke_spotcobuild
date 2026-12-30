@@ -55,3 +55,14 @@
 
 ### Post-Implementation (Pre-Merge-to-`master` Gate — Deferred Until Approval)
 - Full `cargo fmt --all -- --check`, `cargo lint`, `cargo xtask i18n check`, and full test suite on promotion to `master`.
+
+---
+
+## Execution Log (`dev`)
+
+| Milestone | Commit | Independent `Gemini Neon (High)` Review | Parity Verification |
+| --- | --- | --- | --- |
+| **M1 — Hotkeys & Vertical Split (`[1]`, `[4a]`)** | `7904b10a` | `APPROVE_WITH_MINOR` (0 blocking; minor test fixes applied) | `cargo xtask i18n check` + `ctrl_p_alt_f_and_split_hotkeys_work`, `tests_commands` |
+| **M2 — Home Search Bar & Collapsed Sidebar Cleanup (`[2]`)** | `63a3cdb3` | `APPROVE_WITH_MINOR` (0 blocking after re-review; minor `.flex()` applied) | `cargo xtask i18n check` + `page_filter`, `scale`, `narrow_window`, `compact_chrome`, `title_bar_tabs`, `keyboard_reach` |
+| **M3 — Live Folder Sizes, Braille Spinner & `Ctrl+Shift+R` (`[3]`)** | `89113938` | `APPROVE_WITH_MINOR` (0 blocking after re-review; minor `shown.request` sync applied) | `cargo xtask i18n check` + `arke-core` (`dirsize`, `service`) + `arke-app` (`folder_sizes`, `cells`, `tests_commands`) |
+| **M4 — ``Ctrl+` `` Tab Focus & 4-Way Sidebar Nav (`[4b]`)** | `6582ae2f` | `APPROVE` (0 blocking after re-review) | `cargo xtask i18n check` + `sidebar_keys` (new cross-platform tests), `sidebar_sections`, `arrange`, `tests_commands` |
