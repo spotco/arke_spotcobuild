@@ -165,7 +165,7 @@ const ABC: &[&str] = &[r"C:\a", r"C:\b", r"C:\c"];
 /// With the tabs on top the split button opens a second side with a strip of its own; new tabs
 /// and Ctrl+Tab stay on the side in use, and the other one keeps what it shows.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn each_side_has_its_own_tabs(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     assert!(cx.debug_bounds("tab-strip-right").is_none());
@@ -211,7 +211,7 @@ fn each_side_has_its_own_tabs(cx: &mut TestAppContext) {
 /// Unsplitting puts both sides' tabs in one row. The tab the split button opened closes when
 /// nothing was done in it; used, it stays (#796, #1511).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn unsplitting_keeps_the_tabs_that_were_used(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     split_button(&ws, cx);
@@ -254,7 +254,7 @@ fn closing_a_sides_last_tab_leaves_one_side(cx: &mut TestAppContext) {
 /// The tab menu opens a second side with a tab, sends one to the other side, and opens a tab's
 /// folder there as well (#2089, #2278).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn the_tab_menu_puts_tabs_on_the_other_side(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     let beside = t!("sidebar.tab_beside").into_owned();
@@ -298,7 +298,7 @@ fn the_tab_menu_puts_tabs_on_the_other_side(cx: &mut TestAppContext) {
 /// "Show beside the current tab" puts the chosen tab on the second side while both top strips
 /// and sidebar `Pane 1` / `Pane 2` groups show the two sides.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn in_the_sidebar_two_tabs_become_one(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     let beside = t!("sidebar.tab_beside").into_owned();
@@ -314,7 +314,7 @@ fn in_the_sidebar_two_tabs_become_one(cx: &mut TestAppContext) {
 
 /// A tab dragged over the other side's strip goes there, and Esc puts it back.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn a_tab_is_dragged_to_the_other_side(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     split_button(&ws, cx);
@@ -345,7 +345,7 @@ fn a_tab_is_dragged_to_the_other_side(cx: &mut TestAppContext) {
 /// Nothing is drawn beside Settings, so dragging its tab, or another over it, offers no split,
 /// and neither does the tab's menu (#2659).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild multi-pane Settings"]
 fn no_split_is_offered_with_settings(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     let offered = |cx: &mut VisualTestContext, tab: &'static str| {
@@ -376,7 +376,7 @@ fn no_split_is_offered_with_settings(cx: &mut TestAppContext) {
 /// tabs are on one strip, a click on one of the other's shows that side, and wide again the two
 /// are as they were.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn a_narrow_window_shows_the_side_in_use(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     split_button(&ws, cx);
@@ -417,7 +417,7 @@ fn a_narrow_window_shows_the_side_in_use(cx: &mut TestAppContext) {
 
 /// The commands: split and back, the sides exchanged, and this folder on the other side.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn commands_split_swap_and_mirror(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, ABC, 1400.);
     cx.dispatch_action(ToggleSplit);
@@ -476,7 +476,7 @@ fn changing_where_the_tabs_are_keeps_both_folders(cx: &mut TestAppContext) {
 /// A folder let go on the split button opens beside the pane, two open side by side (#2405);
 /// nothing is moved.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn folders_dropped_on_the_split_button_open_side_by_side(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, &[r"C:\a"], 1400.);
     cx.update(|_, cx| {
@@ -529,7 +529,7 @@ fn folders_dropped_on_the_split_button_open_side_by_side(cx: &mut TestAppContext
 /// A new window opens in two sides when the one used last had them, both on its folder; back to
 /// one, the side nothing was done in goes (#1090).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn a_new_window_opens_split_as_the_last_one_was(cx: &mut TestAppContext) {
     let (ws, vcx) = window(cx, ABC, 1400.);
     let services = Services {

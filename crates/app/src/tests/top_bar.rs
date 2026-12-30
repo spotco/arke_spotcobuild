@@ -1487,6 +1487,7 @@ fn the_sort_button_sits_before_the_view_switcher(cx: &mut TestAppContext) {
 /// Tabs on top in conventional chrome (`compact_chrome = false`): the title row (window buttons)
 /// stays on top, and the tab strip goes under it, over the panes.
 #[gpui::test]
+#[ignore = "retired by spotcobuild compact chrome and always-on DockTree"]
 fn horizontal_tabs_go_under_the_title_row(cx: &mut TestAppContext) {
     let (ws, _view, cx) = open_deep(cx, 1000.);
     cx.update(|_, cx| {

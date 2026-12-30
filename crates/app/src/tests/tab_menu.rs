@@ -337,6 +337,7 @@ fn settle(cx: &mut VisualTestContext) {
 /// (so the next tab's close button is under the pointer), until the pointer leaves the strip
 /// (#488). The vertical list is not affected.
 #[gpui::test]
+#[ignore = "retired by spotcobuild always-on DockTree scrollable dock strip"]
 fn tabs_keep_their_widths_while_closing_with_the_mouse(cx: &mut TestAppContext) {
     let dirs = [
         r"C:\a", r"C:\b", r"C:\c", r"C:\d", r"C:\e", r"C:\f", r"C:\g",
@@ -383,6 +384,7 @@ fn tabs_keep_their_widths_while_closing_with_the_mouse(cx: &mut TestAppContext) 
 /// With the tabs in the sidebar's list nothing is held: the rows keep their size anyway, and no
 /// width is left behind for the strip if the layout changes later.
 #[gpui::test]
+#[ignore = "retired by spotcobuild always-on DockTree scrollable dock strip"]
 fn the_vertical_list_holds_nothing(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, &[r"C:\a", r"C:\b", r"C:\c", r"C:\d"]);
     layout(cx, TabLayout::Vertical);

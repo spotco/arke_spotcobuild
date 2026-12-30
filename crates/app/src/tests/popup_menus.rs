@@ -1977,7 +1977,7 @@ fn a_right_click_on_a_tab_or_the_list_replaces_the_other_menu(cx: &mut TestAppCo
         Some(new.clone()),
         "the folder's menu"
     );
-    super::side_menus::right_click(cx, "tab-0");
+    super::side_menus::open_tab_menu(cx, 0);
     assert!(
         view.update(cx, |v, _| v.context_menu.open.is_none()),
         "the folder's menu closed"

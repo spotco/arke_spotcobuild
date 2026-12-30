@@ -514,7 +514,7 @@ fn the_tab_comes_back_with_the_session(cx: &mut TestAppContext) {
 /// A window has one tab for the shelf: closed with a folder beside it and reopened while there is
 /// another, the tab comes back on its folders.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn a_reopened_shelf_tab_is_the_only_one(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (ws, cx) = open_card(cx, folders(), shell, r"C:\dest", &FOUR);

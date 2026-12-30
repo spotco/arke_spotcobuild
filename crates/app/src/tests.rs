@@ -3192,8 +3192,9 @@ fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
         gpui::Modifiers::none()
     };
     cx.run_until_parked();
-    // When the sidebar is hidden (0 px), there is no open-home row; use GoHome directly.
-    if cx.debug_bounds("open-home").is_none() {
+    // When the sidebar is hidden (0 px), there is no visible open-home row; use GoHome directly.
+    if crate::theme::sidebar_full_width() <= gpui::px(0.) || cx.debug_bounds("open-home").is_none()
+    {
         assert!(!new_tab, "new-tab Home click requires a visible sidebar");
         cx.dispatch_action(crate::workspace::GoHome);
         cx.run_until_parked();

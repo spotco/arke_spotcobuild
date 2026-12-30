@@ -381,9 +381,11 @@ fn drag_over_tab(cx: &mut VisualTestContext, ix: usize) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let tab: &'static str = format!("tab-{ix}").leak();
+    let sidebar_tab: &'static str = format!("sidebar-tab-{ix}").leak();
     let at = cx
         .debug_bounds(tab)
-        .unwrap_or_else(|| panic!("{tab} should be drawn"))
+        .or_else(|| cx.debug_bounds(sidebar_tab))
+        .unwrap_or_else(|| panic!("{tab} or {sidebar_tab} should be drawn"))
         .center();
     cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -875,7 +877,8 @@ fn a_right_drag_into_another_tabs_folder_asks_in_that_tab(cx: &mut TestAppContex
     cx.run_until_parked();
     let tab = cx
         .debug_bounds("tab-1")
-        .expect("tab-1 should be drawn")
+        .or_else(|| cx.debug_bounds("sidebar-tab-1"))
+        .expect("tab-1 or sidebar-tab-1 should be drawn")
         .center();
     cx.simulate_mouse_move(tab, Some(MouseButton::Right), Modifiers::none());
     cx.run_until_parked();

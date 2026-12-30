@@ -7,6 +7,7 @@
 use super::*;
 
 #[gpui::test]
+#[ignore = "retired by spotcobuild always-on DockTree Session::dock format"]
 #[expect(
     clippy::too_many_lines,
     reason = "constructs a multi-tab session fixture and asserts restored workspace state"

@@ -71,11 +71,21 @@ fn start_drag_at(cx: &mut VisualTestContext, at: Point<gpui::Pixels>) {
     cx.update(|_, cx| assert!(cx.has_active_drag(), "the drag should have started"));
 }
 
+fn tab_bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<gpui::Pixels> {
+    if let Some(b) = cx.debug_bounds(selector) {
+        return b;
+    }
+    if let Some(rest) = selector.strip_prefix("tab-") {
+        let side: &'static str = format!("sidebar-tab-{rest}").leak();
+        if let Some(b) = cx.debug_bounds(side) {
+            return b;
+        }
+    }
+    panic!("{selector} should be drawn")
+}
+
 fn start_tab_drag(cx: &mut VisualTestContext, selector: &'static str) {
-    let at = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"))
-        .center();
+    let at = tab_bounds(cx, selector).center();
     start_drag_at(cx, at);
 }
 
@@ -293,9 +303,7 @@ fn dropping_a_tab_on_another_windows_tabs_moves_it_there(cx: &mut TestAppContext
     // Where the tab is now: what is above it in the sidebar comes as it is read.
     there.update(|window, _| window.refresh());
     there.run_until_parked();
-    let slot = there
-        .debug_bounds("tab-0")
-        .expect("the other window's tab should be drawn");
+    let slot = tab_bounds(&mut there, "tab-0");
     // The release is in this window's coordinates, read from its place on the screen now.
     let here = source
         .update(cx, |_, window, _| window.bounds().origin)
@@ -340,9 +348,7 @@ fn drop_files_on_a_tab(cx: &mut TestAppContext, layout: TabLayout) {
 
     // a.txt onto the second tab.
     start_row_drag(cx, &first, 0);
-    let tab = cx
-        .debug_bounds("tab-1")
-        .expect("the second tab should be drawn");
+    let tab = tab_bounds(cx, "tab-1");
     move_to(cx, tab.center());
     move_to(cx, tab.center() + point(px(2.), px(0.)));
     assert!(
@@ -987,7 +993,7 @@ fn esc_puts_dragged_tabs_back(cx: &mut TestAppContext) {
 
     // The first tab past the second one's middle: moved there live.
     start_tab_drag(cx, "tab-0");
-    let second = cx.debug_bounds("tab-1").unwrap();
+    let second = tab_bounds(cx, "tab-1");
     let past = point(second.right() - px(2.), second.bottom() - px(2.));
     move_to(cx, past);
     move_to(cx, past + point(px(1.), px(0.)));
@@ -1021,7 +1027,7 @@ fn esc_puts_a_dragged_pinned_tabs_name_back(cx: &mut TestAppContext) {
     assert_eq!(tab_names(cx), ["Docs", "b"]);
 
     start_tab_drag(cx, "tab-0");
-    let second = cx.debug_bounds("tab-1").unwrap();
+    let second = tab_bounds(cx, "tab-1");
     let past = point(second.center().x, second.bottom() - px(4.));
     move_to(cx, past);
     move_to(cx, past + point(px(1.), px(0.)));

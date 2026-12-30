@@ -638,7 +638,8 @@ fn the_pane_divider_wins_over_the_right_panes_list(cx: &mut TestAppContext) {
     }
 
     let gutter = |cx: &mut VisualTestContext| {
-        cx.debug_bounds("pane-gutter")
+        cx.debug_bounds("dock-splitter-1")
+            .or_else(|| cx.debug_bounds("pane-gutter"))
             .expect("the pane divider is drawn")
     };
     let list = right.update(cx, |v, _| v.list_bounds_for_test());

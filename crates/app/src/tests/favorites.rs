@@ -508,7 +508,9 @@ fn a_favorite_let_go_over_the_tab_strip_goes_back(cx: &mut TestAppContext) {
         st.favorites = Some(vec![p("a"), p("b"), p("c")]);
     });
     refresh(cx);
-    let strip = bounds(cx, "tab-strip");
+    let strip = cx
+        .debug_bounds("tab-strip")
+        .unwrap_or_else(|| bounds(cx, "dock-tab-strip-1"));
     let sidebar = bounds(cx, "tile-slot-0");
     assert!(
         strip.center().x > sidebar.right(),

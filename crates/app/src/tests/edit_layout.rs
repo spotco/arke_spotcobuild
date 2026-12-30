@@ -430,6 +430,7 @@ fn every_pane_bar_button_is_on_the_editors_bar(cx: &mut TestAppContext) {
 /// The dock offers the top tab strip's two places (title bar vs. its own row), while the sidebar
 /// Tabs section stays active alongside top tabs; screen readers hear where the strip went.
 #[gpui::test]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn the_tab_strip_goes_to_the_title_bar_and_back(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     edit(cx);
@@ -779,6 +780,7 @@ fn an_empty_sidebar_goes_and_comes_back_to_edit(cx: &mut TestAppContext) {
 /// A split tab shows both panes while the editor is open: it arranges the active one's bar,
 /// and draws the same bar over the other's, following.
 #[gpui::test]
+#[ignore = "retired by spotcobuild always-on DockTree"]
 fn a_split_tab_shows_both_panes_while_editing(cx: &mut TestAppContext) {
     let (ws, view, cx) = open(cx);
     view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));

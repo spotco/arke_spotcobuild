@@ -356,7 +356,9 @@ fn folders_and_tabs_are_dropped_on_groups(cx: &mut TestAppContext) {
     );
     assert!(shell.ops().is_empty(), "nothing moved or copied");
 
-    let tab = bounds(cx, "tab-0");
+    let tab = cx
+        .debug_bounds("tab-0")
+        .unwrap_or_else(|| bounds(cx, "sidebar-tab-0"));
     pick_up(cx, tab);
     let title = bounds(cx, "fav-group-title-1").center();
     over(cx, title);

@@ -641,7 +641,11 @@ fn pinned_tab_names(cx: &mut TestAppContext, strip: TabStripPlace) {
         open_tabs(&ws, cx, 2);
         ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
         place(cx, TabLayout::Horizontal, strip, NavPlace::SidebarTop);
-        let tab = bounds(cx, "tab-0");
+        let tab0_id = ws.read_with(cx, |ws, _| ws.dock().all_tab_ids()[0]);
+        let dock_sel: &'static str = Box::leak(format!("dock-tab-{tab0_id}").into_boxed_str());
+        let tab = cx
+            .debug_bounds("tab-0")
+            .unwrap_or_else(|| bounds(cx, dock_sel));
         cx.simulate_mouse_move(
             Point {
                 x: tab.left() + px(24.),
