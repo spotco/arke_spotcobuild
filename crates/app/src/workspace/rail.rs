@@ -206,7 +206,8 @@ impl Sidebar {
                 }),
             )
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                if this.consume_suppressed_menu_click(super::sidebar::SidebarMenuTrigger::ArkeWindow)
+                if this
+                    .consume_suppressed_menu_click(super::sidebar::SidebarMenuTrigger::ArkeWindow)
                 {
                     return;
                 }
@@ -217,9 +218,11 @@ impl Sidebar {
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    if this.menu_closed_trigger.take_if(|(t, _)| {
-                        *t == super::sidebar::SidebarMenuTrigger::ArkeWindow
-                    }).is_some() {
+                    if this
+                        .menu_closed_trigger
+                        .take_if(|(t, _)| *t == super::sidebar::SidebarMenuTrigger::ArkeWindow)
+                        .is_some()
+                    {
                         return;
                     }
                     let from = brand_at_right.get().map(super::sidebar::MenuAt::Below);

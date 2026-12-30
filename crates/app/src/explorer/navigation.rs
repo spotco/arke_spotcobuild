@@ -17,8 +17,7 @@ use super::search_select::Fresh;
 use super::{
     AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
     HardRefresh, PageClosed, PendingNav, Printers, Refresh, ToggleExtensions, ToggleHidden,
-    same_folder,
-    spawn_thread,
+    same_folder, spawn_thread,
 };
 use crate::settings::SettingsStore;
 
@@ -996,6 +995,10 @@ impl Explorer {
             self.dir_service.forget_cached_subtree(path);
         }
         self.folder_sizes.hard_invalidate(target);
+        // Forget the previous listing's size-sort stamp so sorting by Size stays stable while
+        // subfolders re-walk instead of jumping after the 1st subfolder completes.
+        self.resort.sizes = None;
+        self.ensure_size_spinner(cx);
         self.restart_status_total();
         self.refresh_inner(cx);
     }

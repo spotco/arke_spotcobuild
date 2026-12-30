@@ -621,10 +621,7 @@ fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(300.), px(650.)));
     settle(cx);
     let narrow = placeholder(cx);
-    assert_eq!(
-        narrow,
-        format!("{} (Alt+F)", t!("filter.placeholder"))
-    );
+    assert_eq!(narrow, format!("{} (Alt+F)", t!("filter.placeholder")));
     assert!(!narrow.contains("reports"));
     cx.simulate_resize(size(px(1600.), px(650.)));
     settle(cx);
@@ -1680,19 +1677,13 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
             v.filter_placeholder(locale, false, cx)
         })
     };
-    assert_eq!(
-        in_zh(cx, Scope::Here, "zh-TW"),
-        "搜尋「reports」（Alt+F）"
-    );
+    assert_eq!(in_zh(cx, Scope::Here, "zh-TW"), "搜尋「reports」（Alt+F）");
     assert_eq!(
         in_zh(cx, Scope::Subfolders, "zh-TW"),
         "搜尋「reports」的子資料夾"
     );
     assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), "搜尋整台電腦");
-    assert_eq!(
-        in_zh(cx, Scope::Here, "zh-CN"),
-        "搜索“reports”（Alt+F）"
-    );
+    assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), "搜索“reports”（Alt+F）");
     assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), "搜索整台电脑");
 }
 

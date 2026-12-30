@@ -312,8 +312,8 @@ pub(super) struct PcQuery {
     best: iq::BestBy,
     /// The tab is behind another one, or its window isn't on screen (minimized): a change waits
     /// until it is back. A window in sight beside the program that makes the change keeps up.
-    tab_behind: bool,
-    window_hidden: bool,
+    pub(super) tab_behind: bool,
+    pub(super) window_hidden: bool,
     watch: Option<gpui::Subscription>,
 }
 
@@ -942,12 +942,14 @@ impl Explorer {
     /// when it is back.
     pub(crate) fn set_tab_behind(&mut self, behind: bool, cx: &mut Context<Self>) {
         self.pc_query.tab_behind = behind;
+        self.ensure_size_spinner(cx);
         self.ask_again_if_due(cx);
     }
 
     /// [`Self::set_tab_behind`] for the whole window, minimized or shown again.
     pub(super) fn set_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.pc_query.window_hidden = hidden;
+        self.ensure_size_spinner(cx);
         self.ask_again_if_due(cx);
     }
 
@@ -1449,7 +1451,17 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let popup_focused = self
+            .filter_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+            || self.panel.focus.is_focused(window);
         if !self.panel.popup_open {
+            return None;
+        }
+        if !self.pane.active && !popup_focused {
+            self.panel.dismiss();
             return None;
         }
         let viewport = window.viewport_size();

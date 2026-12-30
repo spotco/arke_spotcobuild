@@ -86,7 +86,10 @@ fn interface_scale_and_sidebar_width_persist() {
     )
     .unwrap();
     assert_eq!(old.ui_scale, 100);
-    assert!(old.sidebar_width < 0., "omitted sidebar_width uses default sentinel");
+    assert!(
+        old.sidebar_width < 0.,
+        "omitted sidebar_width uses default sentinel"
+    );
 
     // Legacy v5 settings.json with default `"sidebar_width": 0.0` migrates to `-1.0` (default
     // 248 px) so upgrading users do not lose their sidebar; retired `sidebar_collapsed` /
@@ -136,8 +139,7 @@ fn zero_width_sidebar_skips_keyboard_focus_and_tiny_window_renders_cleanly(
     let list = view.read_with(cx, gpui::Focusable::focus_handle);
     let sidebar_focused = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            !list.is_focused(window)
-                && ws.read(cx).sidebar().read(cx).keys_focused_for_test()
+            !list.is_focused(window) && ws.read(cx).sidebar().read(cx).keys_focused_for_test()
         })
     };
 
@@ -147,13 +149,21 @@ fn zero_width_sidebar_skips_keyboard_focus_and_tiny_window_renders_cleanly(
     cx.run_until_parked();
     assert!(sidebar_focused(cx), "F6 focuses visible sidebar");
     let edge_x = cx.debug_bounds("sidebar-edge").unwrap().center().x;
-    cx.simulate_mouse_down(point(edge_x, px(300.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_down(
+        point(edge_x, px(300.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     cx.simulate_mouse_move(
         point(px(0.), px(300.)),
         Some(MouseButton::Left),
         Modifiers::none(),
     );
-    cx.simulate_mouse_up(point(px(0.), px(300.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(
+        point(px(0.), px(300.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     cx.run_until_parked();
     assert_eq!(theme::sidebar_full_width(), px(0.));
     assert!(
@@ -165,10 +175,7 @@ fn zero_width_sidebar_skips_keyboard_focus_and_tiny_window_renders_cleanly(
     for _ in 0..6 {
         cx.simulate_keystrokes("f6");
         cx.run_until_parked();
-        assert!(
-            !sidebar_focused(cx),
-            "F6 must skip 0 px hidden sidebar"
-        );
+        assert!(!sidebar_focused(cx), "F6 must skip 0 px hidden sidebar");
     }
 
     // Unrestricted tiny window size (160×120) renders without panicking with both hidden and narrow
@@ -176,7 +183,10 @@ fn zero_width_sidebar_skips_keyboard_focus_and_tiny_window_renders_cleanly(
     cx.simulate_resize(gpui::size(px(160.), px(120.)));
     cx.run_until_parked();
     let edge = cx.debug_bounds("sidebar-edge").expect("edge stays drawn");
-    assert!(edge.right() <= px(160.) + px(1.), "edge stays reachable: {edge:?}");
+    assert!(
+        edge.right() <= px(160.) + px(1.),
+        "edge stays reachable: {edge:?}"
+    );
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_width = 248., cx));

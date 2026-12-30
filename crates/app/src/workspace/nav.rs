@@ -326,6 +326,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if back && self.close_non_history_page(window, cx) {
+            return;
+        }
         if Self::across_tabs(cx) {
             self.step_timeline(back, window, cx);
             return;

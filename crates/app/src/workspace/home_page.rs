@@ -225,7 +225,11 @@ impl Workspace {
         self.home_here().map(|p| p.view.focus_handle(cx))
     }
 
-    pub(super) fn home_focus_of(&self, view: gpui::EntityId, cx: &App) -> Option<gpui::FocusHandle> {
+    pub(super) fn home_focus_of(
+        &self,
+        view: gpui::EntityId,
+        cx: &App,
+    ) -> Option<gpui::FocusHandle> {
         use gpui::Focusable as _;
         self.home_of(view).map(|p| p.view.focus_handle(cx))
     }
@@ -642,9 +646,17 @@ impl Workspace {
                 .filter(|p| self.owner_alive(&p.owner, cx))
                 .collect();
         }
-        let Some(page) = self.home_here() else {
+        let visible: Vec<Entity<HomePage>> = self
+            .drawn()
+            .spots()
+            .filter_map(|spot| {
+                self.home_of(self.view_at(spot).entity_id())
+                    .map(|p| p.view.clone())
+            })
+            .collect();
+        if visible.is_empty() {
             return;
-        };
+        }
         let places = Arc::clone(&self.active_view().read(cx).places);
         let sidebar = self.sidebar.read(cx);
         let rename = sidebar
@@ -653,27 +665,42 @@ impl Workspace {
             .map(|r| (r.path.clone(), r.input.clone()))
             .or_else(|| sidebar.favorite_rename_for_home());
         let favorites = sidebar_favorites(&places, cx);
-        // This runs on every frame Home is shown: the settings are lent, not copied.
-        page.view.update(cx, |home, cx| {
-            let store = SettingsStore::global(cx).read(cx);
-            home.set_locations(places, &store.state.get().net_places);
-            home.set_favorites(favorites);
-            home.set_names(&store.settings.place_names, rename);
-        });
+        // This runs on every frame Home is shown: keep all visible docked Home panes in sync.
+        for view in visible {
+            let places = Arc::clone(&places);
+            let favorites = favorites.clone();
+            let rename = rename.clone();
+            view.update(cx, |home, cx| {
+                let store = SettingsStore::global(cx).read(cx);
+                home.set_locations(places, &store.state.get().net_places);
+                home.set_favorites(favorites);
+                home.set_names(&store.settings.place_names, rename);
+            });
+        }
     }
 
-    /// Gives the Home page shown the custom icons of the favorites that have one (#274), at the
-    /// size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
+    /// Gives every visible Home page the custom icons of the favorites that have one (#274), at
+    /// the size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
     /// them) as the sidebar's tiles ask for theirs. None while the favorites are hidden.
     pub(super) fn home_sync_favorite_images(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(page) = self.home_here() else {
+        let visible: Vec<Entity<HomePage>> = self
+            .drawn()
+            .spots()
+            .filter_map(|spot| {
+                self.home_of(self.view_at(spot).entity_id())
+                    .map(|p| p.view.clone())
+            })
+            .collect();
+        if visible.is_empty() {
             return;
-        };
+        }
         let places = Arc::clone(&self.active_view().read(cx).places);
         let favorites = sidebar_favorites(&places, cx);
         let images = self.home_favorite_images(&favorites, window.scale_factor(), cx);
-        page.view
-            .update(cx, |home, cx| home.set_favorite_images(images, cx));
+        for view in visible {
+            let images = images.clone();
+            view.update(cx, |home, cx| home.set_favorite_images(images, cx));
+        }
     }
 
     fn home_favorite_images(
@@ -703,13 +730,13 @@ impl Workspace {
             .collect()
     }
 
-    /// "Remove from recent files" (#696): the row goes at once, the shortcut after it.
+    /// "Remove from recent files" (#696): the row goes at once across all open Home panes.
     pub(in crate::workspace) fn remove_recent_on_home(
         &self,
         path: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = self.home_here() {
+        for page in &self.pages.homes {
             page.view
                 .update(cx, |home, cx| home.remove_recent(path, cx));
         }

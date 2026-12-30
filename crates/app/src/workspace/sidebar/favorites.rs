@@ -619,7 +619,9 @@ impl Sidebar {
     }
 
     /// The favorite currently being renamed when Home renders the input inline (sidebar hidden).
-    pub(in crate::workspace) fn favorite_rename_for_home(&self) -> Option<(PathBuf, Entity<TextInput>)> {
+    pub(in crate::workspace) fn favorite_rename_for_home(
+        &self,
+    ) -> Option<(PathBuf, Entity<TextInput>)> {
         if !self.favorite_rename_on_home() {
             return None;
         }

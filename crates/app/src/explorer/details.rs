@@ -749,7 +749,7 @@ impl Explorer {
                 let text = super::view::cells::size_text(
                     entry,
                     self.folder_size(&entry.name),
-                    Some(self.folder_size_spinner()),
+                    self.folder_size_spinner_for(&entry.name),
                 )
                 .0;
                 text_w(&text, theme::fs_12())
@@ -844,7 +844,7 @@ impl Explorer {
                     Col::Size => size_cell(
                         entry,
                         self.folder_size(&entry.name),
-                        Some(self.folder_size_spinner()),
+                        self.folder_size_spinner_for(&entry.name),
                         width,
                     )
                     .into_any_element(),

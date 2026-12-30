@@ -1553,7 +1553,11 @@ impl Workspace {
         } else {
             leaves[0]
         };
-        let other = if leaves[0] == keep { leaves[1] } else { leaves[0] };
+        let other = if leaves[0] == keep {
+            leaves[1]
+        } else {
+            leaves[0]
+        };
         let keep_tab_id = self.dock.active_tab_of(keep);
         let other_tab_id = self.dock.active_tab_of(other);
         if let Some(compare) = self.dock_pair.compare.take() {
@@ -1927,7 +1931,8 @@ impl Workspace {
                         .dock
                         .leaf_of_tab(left_id)
                         .unwrap_or(self.dock.active_leaf);
-                    self.dock.insert_tab_in_leaf(target_leaf, right_id, None, false);
+                    self.dock
+                        .insert_tab_in_leaf(target_leaf, right_id, None, false);
                 }
             }
         }
@@ -2769,7 +2774,12 @@ impl Workspace {
         let place = self.sidebar.read(cx).tab_drop_place(index);
         let title_el = match self.sidebar.read(cx).tab_rename_input(id) {
             Some(input) => crate::place_names::rename_box(input),
-            None => div().flex_1().min_w_0().truncate().child(title.clone()).into_any_element(),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(title.clone())
+                .into_any_element(),
         };
         let dragged = DraggedTab {
             ix: index,
@@ -3197,10 +3207,8 @@ mod tests {
         cache.strip_tabs.insert(10, (left_leaf, visible_tab));
         // Horizontally scrolled off-screen tab 11 from left leaf whose unscrolled bounds extend
         // across x: 450..650 (overlapping right leaf's area).
-        let offscreen_tab = Bounds::new(
-            gpui::point(px(450.), px(0.)),
-            gpui::size(px(200.), px(32.)),
-        );
+        let offscreen_tab =
+            Bounds::new(gpui::point(px(450.), px(0.)), gpui::size(px(200.), px(32.)));
         cache.strip_tabs.insert(11, (left_leaf, offscreen_tab));
 
         // Inside the visible tab AND inside its owning strip: matches.

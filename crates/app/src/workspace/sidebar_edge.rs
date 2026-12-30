@@ -77,7 +77,10 @@ impl Workspace {
                 .dragging(self.dividers.sidebar)
                 .on_start(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.dividers.sidebar = true;
-                    this.dividers.sidebar_from = theme::sidebar_base();
+                    let base = theme::sidebar_base();
+                    if base > 0. {
+                        this.dividers.sidebar_from = base;
+                    }
                     log::debug!(target: "arke::splitter", "sidebar-edge: dragging");
                     cx.notify();
                 }))

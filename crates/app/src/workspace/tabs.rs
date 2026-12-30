@@ -722,8 +722,25 @@ impl Workspace {
         Some(id)
     }
 
-    /// Tab context menu "Duplicate": opens a tab on the same folder next to it.
+    /// Tab context menu "Duplicate" (`Ctrl+T`): opens a matching tab next to `ix` (supporting
+    /// folders, Home, and Settings without duplicating hidden underlying folders of singleton pages).
     pub(crate) fn duplicate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view_id) = self.tabs.get(ix).map(|t| t.view().entity_id()) else {
+            return;
+        };
+        if self.home_of(view_id).is_some() {
+            self.open_home_tab(window, cx);
+            return;
+        }
+        if self.settings_of(view_id).is_some() {
+            self.open_page_tab(window, cx);
+            self.show_settings(window, cx);
+            return;
+        }
+        if self.page_icon(view_id).is_some() {
+            // Singleton pages (Recycle Bin, What's New, Welcome) do not duplicate a hidden folder.
+            return;
+        }
         let Some(path) = self
             .tabs
             .get(ix)
@@ -1377,7 +1394,11 @@ impl Workspace {
             self.dock.active_leaf = prev_active;
             self.sync_tabs_from_dock();
             cx.notify();
-            return self.tabs.iter().position(|t| t.id == tab_id).unwrap_or(from);
+            return self
+                .tabs
+                .iter()
+                .position(|t| t.id == tab_id)
+                .unwrap_or(from);
         }
         let to = self.clamp_move(from, to);
         if from == to {

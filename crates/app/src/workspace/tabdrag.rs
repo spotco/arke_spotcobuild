@@ -631,20 +631,22 @@ impl Sidebar {
                     this.on_sidebar_tab_drag_move(leaf_id, id, e, cx);
                 },
             ))
-            .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
-                this.tab_drag.clear_dock();
-                let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                this.tab_drag.tabs_origin = None;
-                if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
-                    this.move_tab_to_dock_leaf(
-                        dragged_id,
-                        leaf_id,
-                        Some(pos_in_group),
-                        window,
-                        cx,
-                    );
-                }
-            }))
+            .on_drop(
+                self.on_window(move |this, dragged: &DraggedTab, window, cx| {
+                    this.tab_drag.clear_dock();
+                    let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                    this.tab_drag.tabs_origin = None;
+                    if let Some(dragged_id) = this.tabs.get(from).map(|t| t.id) {
+                        this.move_tab_to_dock_leaf(
+                            dragged_id,
+                            leaf_id,
+                            Some(pos_in_group),
+                            window,
+                            cx,
+                        );
+                    }
+                }),
+            )
             .child(row)
             .into_any_element()
     }

@@ -15,15 +15,13 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{
-    PaneTabGroup, Sidebar, SidebarAction, TabRow, beside_look, here_layer, here_look,
-};
-use crate::workspace::dock::DockLeafId;
+use super::{PaneTabGroup, Sidebar, SidebarAction, TabRow, beside_look, here_layer, here_look};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::TakesDrops as _;
 use crate::theme;
+use crate::workspace::dock::DockLeafId;
 use crate::workspace::{DraggedTab, TooltipBelowExt as _, Workspace};
 
 /// How many tabs the list keeps room for when the tabs lead the sidebar and the line under them
@@ -63,12 +61,39 @@ impl Sidebar {
             self.tabs_revealed.set(Some(reveal));
             return;
         }
-        // When revealing the first tab under the `Pane 1` header (row 1), scroll to item 0 so the
-        // `Pane 1` heading is also cleanly visible at the top of the list.
-        let target = if active == 1 { 0 } else { active };
-        if scroll.bounds_for_item(active).is_some() {
+        // Vertically center the active tab in `tabs_scroll`, while keeping the owning pane group
+        // header (`active - 1`) visible when `active` is the first tab in its pane group.
+        let is_first_in_group = {
+            let mut row = 0usize;
+            let mut first = false;
+            for group in &self.props.tabs.groups {
+                if !group.tabs.is_empty() && row + 1 == active {
+                    first = true;
+                    break;
+                }
+                row += 1 + group.tabs.len();
+            }
+            first
+        };
+        if let Some(item_bounds) = scroll.bounds_for_item(active) {
             self.tabs_revealed.set(Some(reveal));
-            scroll.scroll_to_item(target);
+            let view = scroll.bounds();
+            let offset = scroll.offset();
+            // `bounds_for_item` returns unscrolled layout coordinates (unlike `canvas`), so
+            // `view.center().y - item_bounds.center().y` is the absolute target `offset.y`.
+            let mut target_y = view.center().y - item_bounds.center().y;
+            if is_first_in_group
+                && let Some(head_bounds) = active
+                    .checked_sub(1)
+                    .and_then(|h| scroll.bounds_for_item(h))
+            {
+                let head_top_after = head_bounds.top() + target_y;
+                if head_top_after < view.top() {
+                    target_y += view.top() - head_top_after;
+                }
+            }
+            let y = target_y.min(px(0.)).max(-scroll.max_offset().y);
+            scroll.set_offset(gpui::point(offset.x, y));
         } else {
             // Just opened, so not laid out yet: once more next frame (the list is drawn, so it
             // will be, and this doesn't repeat).
@@ -176,7 +201,7 @@ impl Sidebar {
                 d.aria_keyshortcuts(key)
             })
             .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
-                this.open_palette(&super::super::OpenPalette, window, cx);
+                this.open_new_tab_from_button(window, cx);
             }))
             .tooltip_below(tip)
     }
@@ -518,17 +543,14 @@ impl Sidebar {
 
     /// Compact pane group header (`Pane 1`, `Pane 2`, ...) rendered above each pane's tabs in the
     /// sidebar. Clicking activates that pane; dropping a tab onto it moves the tab into that pane.
-    fn render_pane_group_header(
-        &self,
-        group: &PaneTabGroup,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_pane_group_header(&self, group: &PaneTabGroup, cx: &mut Context<Self>) -> AnyElement {
         let _ = cx;
         let group_num = group.number;
         let target = group.target;
         let active = group.active_pane;
         let label = t!("sidebar.pane_heading", n = group_num).into_owned();
-        div()
+        let row_key = gpui::SharedString::from(format!("sidebar-pane-group-{group_num}"));
+        let row = div()
             .id(("sidebar-pane-group", group_num))
             .debug_selector(move || format!("sidebar-pane-group-{group_num}"))
             .a11y_button(label.clone())
@@ -552,14 +574,16 @@ impl Sidebar {
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 this.run_sidebar_action(SidebarAction::ActivatePane(target), window, cx);
             }))
-            .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
-                this.tab_drag.clear_dock();
-                let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
-                this.tab_drag.tabs_origin = None;
-                if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
-                    this.move_tab_to_dock_leaf(tab_id, target, None, window, cx);
-                }
-            }))
+            .on_drop(
+                self.on_window(move |this, dragged: &DraggedTab, window, cx| {
+                    this.tab_drag.clear_dock();
+                    let from = this.tab_drag.tab.take().unwrap_or(dragged.ix);
+                    this.tab_drag.tabs_origin = None;
+                    if let Some(tab_id) = this.tabs.get(from).map(|t| t.id) {
+                        this.move_tab_to_dock_leaf(tab_id, target, None, window, cx);
+                    }
+                }),
+            )
             .when(active, |d| {
                 d.child(
                     div()
@@ -569,8 +593,25 @@ impl Sidebar {
                         .bg(theme::signal()),
                 )
             })
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .into_any_element()
+            .child(div().flex_1().min_w_0().truncate().child(label));
+        self.nav_row(
+            row,
+            row_key,
+            false,
+            move || crate::workspace::sidebar_keys::NavRow {
+                depth: 1,
+                expanded: None,
+                open: Rc::new(move |this, window, cx| {
+                    this.run_sidebar_action(SidebarAction::ActivatePane(target), window, cx);
+                }),
+                expand: None,
+                menu: None,
+                pin: None,
+                section: None,
+            },
+            self.workspace.clone(),
+        )
+        .into_any_element()
     }
 
     fn sidebar_tab_pin_button(&self, ix: usize, tab_id: u64) -> Stateful<Div> {
@@ -837,7 +878,7 @@ impl Sidebar {
             sidebar_tab_key(tab_id),
             false,
             move || crate::workspace::sidebar_keys::NavRow {
-                depth: 1,
+                depth: 2,
                 expanded: None,
                 open: Rc::new(move |this, window, cx| {
                     this.activate_dock_tab(leaf_id, tab_id, window, cx);

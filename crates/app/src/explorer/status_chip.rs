@@ -157,7 +157,7 @@ impl Explorer {
                 totals.files,
                 totals.dirs,
                 totals.size,
-                totals.asked_dirs_computing > 0,
+                totals.asked_dirs_computing > 0 || totals.computing_dirs > 0,
             );
         }
         Some(t!("sel.count", count = format_count(count)).into_owned())

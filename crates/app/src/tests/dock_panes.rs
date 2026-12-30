@@ -807,9 +807,7 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     assert_eq!(pane_folders(&ws, cx), [r"C:\d", r"C:\b"]);
 
     // 2) 2-pane -> 3-pane L-shape: drag `C:\c` (from left leaf) onto left leaf's Bottom compass.
-    let c_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().leaf_tabs(left_leaf).unwrap()[1]
-    });
+    let c_tab_id = ws.update(cx, |ws, _| ws.dock().leaf_tabs(left_leaf).unwrap()[1]);
     let left_bounds = bounds_of(cx, format!("dock-leaf-{}", left_leaf.0));
     begin_drag(cx, format!("dock-tab-{c_tab_id}"));
     move_drag(cx, left_bounds.center());
@@ -823,9 +821,7 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     assert_dock_invariants(&ws, cx);
 
     // 3) 3-pane -> 4-pane 2x2 grid: drag `C:\a` (from left leaf) onto right leaf's Top compass.
-    let a_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().leaf_tabs(left_leaf).unwrap()[0]
-    });
+    let a_tab_id = ws.update(cx, |ws, _| ws.dock().leaf_tabs(left_leaf).unwrap()[0]);
     let right_bounds = bounds_of(cx, format!("dock-leaf-{}", right_leaf.0));
     begin_drag(cx, format!("dock-tab-{a_tab_id}"));
     move_drag(cx, right_bounds.center());
@@ -844,9 +840,7 @@ fn drag_to_dock_builds_2_pane_l_shape_and_2x2_grid_via_overlay(cx: &mut TestAppC
     assert_eq!(pane_folders(&ws, cx), [r"C:\d", r"C:\c", r"C:\a", r"C:\b"]);
 
     // 4) Also verify Left compass split: drag `C:\b` onto top-left leaf's Left compass cell.
-    let b_tab_id = ws.update(cx, |ws, _| {
-        ws.dock().leaf_tabs(leaves_4[3]).unwrap()[0]
-    });
+    let b_tab_id = ws.update(cx, |ws, _| ws.dock().leaf_tabs(leaves_4[3]).unwrap()[0]);
     let tl_bounds = bounds_of(cx, format!("dock-leaf-{}", leaves_4[0].0));
     begin_drag(cx, format!("dock-tab-{b_tab_id}"));
     move_drag(cx, tl_bounds.center());
@@ -913,10 +907,7 @@ fn center_merge_collapses_pane_and_esc_cancels_overlay(cx: &mut TestAppContext) 
     assert!(ws.update(cx, |ws, _| ws.dock().leaf(l3).is_none()));
     assert_eq!(pane_folders(&ws, cx), [r"C:\c", r"C:\b"]);
     assert_eq!(active_folder(&ws, cx), r"C:\c");
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.dock().leaves()),
-        vec![l1, l2]
-    );
+    assert_eq!(ws.update(cx, |ws, _| ws.dock().leaves()), vec![l1, l2]);
     assert_dock_invariants(&ws, cx);
 }
 
@@ -1017,11 +1008,7 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     });
     wait_active(&ws, cx, r"C:\c");
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![tab_a, tab_b, tab_c]
     );
 
@@ -1032,11 +1019,7 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     drop_drag(cx, after_c);
 
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![tab_b, tab_c, tab_a]
     );
     assert_dock_invariants(&ws, cx);
@@ -1053,19 +1036,11 @@ fn dock_tab_strip_reorders_within_pane_and_moves_across_panes(cx: &mut TestAppCo
     drop_drag(cx, drop_r);
 
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![tab_b, tab_c]
     );
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(right)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap().to_vec()),
         vec![tab_d, tab_a]
     );
     assert_eq!(active_folder(&ws, cx), r"C:\a");
@@ -1319,11 +1294,7 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     settle(cx);
 
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(right)
-            .unwrap()
-            .len()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap().len()),
         2
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\a"]);
@@ -1337,19 +1308,11 @@ fn tab_menu_actions_and_legacy_sides_promotion_in_dock_mode(cx: &mut TestAppCont
     side_menus::pick(cx, &move_label);
     settle(cx);
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .len()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().len()),
         1
     );
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(right)
-            .unwrap()
-            .len()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap().len()),
         3
     );
     assert_eq!(active_folder(&ws, cx), r"C:\d");
@@ -1406,19 +1369,11 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     });
     settle(cx);
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(right)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap().to_vec()),
         vec![tab_b]
     );
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![tab_a]
     );
 
@@ -1546,11 +1501,7 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
     });
     wait_active(&ws, cx, r"C:\c");
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(right)
-            .unwrap()
-            .len()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(right).unwrap().len()),
         2
     );
 
@@ -1562,11 +1513,7 @@ fn switch_from_docked_window_to_saved_split_workspace_and_close_other_tabs(
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(
-        ws.update(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.update(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![tab_a]
     );
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\c"]);
@@ -1679,7 +1626,9 @@ fn ctrl_shift_t_creates_docked_pane_to_the_right(cx: &mut TestAppContext) {
     // Close the newly split pane and Settings to return to the 3 docked panes.
     cx.dispatch_action(crate::workspace::CloseTab);
     settle(cx);
-    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(third, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(third, window, cx)
+    });
     settle(cx);
     cx.dispatch_action(crate::workspace::CloseTab);
     settle(cx);
@@ -1741,7 +1690,10 @@ fn ctrl_alt_t_creates_docked_pane_below(cx: &mut TestAppContext) {
         let dock = ws.dock();
         assert_eq!(dock.leaf_count(), 2);
         let leaves = dock.leaves();
-        assert_eq!(dock.active_leaf, leaves[1], "new bottom leaf must be active");
+        assert_eq!(
+            dock.active_leaf, leaves[1],
+            "new bottom leaf must be active"
+        );
         (leaves[0], leaves[1])
     });
     assert_eq!(pane_folders(&ws, cx), [r"C:\alpha", r"C:\alpha"]);
@@ -1857,8 +1809,7 @@ fn alt_arrows_navigate_spatially_with_dimming_and_active_only_footer(cx: &mut Te
     });
     wait_active(&ws, cx, r"C:\bl");
 
-    let active_leaf =
-        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.dock().active_leaf);
+    let active_leaf = |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.dock().active_leaf);
 
     // Start at BL -> Alt+Up goes to TL; Alt+Up again at top edge is a no-op.
     assert_dock_dimming_and_footer(&ws, cx, bl, 0.35);
@@ -2316,9 +2267,7 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     });
     wait_active(&ws, cx, r"C:\three");
 
-    let left_tabs = ws.read_with(cx, |ws, _| {
-        ws.dock().leaf_tabs(left).unwrap().to_vec()
-    });
+    let left_tabs = ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec());
     let [long_tab_id, other_tab_id, third_tab_id] = [left_tabs[0], left_tabs[1], left_tabs[2]];
     let long_index = tab_index_for_path(&ws, cx, long_dir);
     ws.update(cx, |ws, cx| ws.toggle_pin(long_index, cx));
@@ -2353,11 +2302,7 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     cx.simulate_click(close_long.center(), Modifiers::none());
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![other_tab_id, third_tab_id]
     );
     assert_dock_invariants(&ws, cx);
@@ -2371,11 +2316,7 @@ fn tabs_always_keep_clickable_close_button_even_when_pinned_or_narrow_and_no_doc
     cx.simulate_mouse_up(other_b.center(), MouseButton::Middle, Modifiers::none());
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .to_vec()),
+        ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec()),
         vec![third_tab_id]
     );
     assert_dock_invariants(&ws, cx);
@@ -2452,9 +2393,7 @@ fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &m
     ws.update(cx, |ws, cx| ws.toggle_pin(tab3_ix, cx));
     settle(cx);
 
-    let left_tabs = ws.read_with(cx, |ws, _| {
-        ws.dock().leaf_tabs(left).unwrap().to_vec()
-    });
+    let left_tabs = ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().to_vec());
     assert_eq!(left_tabs.len(), 6);
 
     // Scroll container never overlaps the `+` button on the right of the strip.
@@ -2495,11 +2434,7 @@ fn narrow_docked_leaf_with_many_tabs_scrolls_without_overlapping_controls(cx: &m
     cx.simulate_click(first_close.center(), Modifiers::none());
     settle(cx);
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws
-            .dock()
-            .leaf_tabs(left)
-            .unwrap()
-            .len()),
+        ws.read_with(cx, |ws, _| ws.dock().leaf_tabs(left).unwrap().len()),
         5
     );
     assert_dock_invariants(&ws, cx);
@@ -2654,11 +2589,15 @@ fn sidebar_tabs_grouped_by_pane_with_dock_strips_simultaneously(cx: &mut TestApp
 
     // Exact grouping & indentation beneath each pane header.
     assert!(
-        b_dl.top() >= g1.bottom() - px(1.) && b_pic.top() >= b_dl.bottom() - px(1.) && b_pic.bottom() <= g2.top() + px(1.),
+        b_dl.top() >= g1.bottom() - px(1.)
+            && b_pic.top() >= b_dl.bottom() - px(1.)
+            && b_pic.bottom() <= g2.top() + px(1.),
         "Pane 1 tabs sit between Pane 1 and Pane 2 headers"
     );
     assert!(
-        b_doc.top() >= g2.bottom() - px(1.) && b_mus.top() >= b_doc.bottom() - px(1.) && b_mus.bottom() <= g3.top() + px(1.),
+        b_doc.top() >= g2.bottom() - px(1.)
+            && b_mus.top() >= b_doc.bottom() - px(1.)
+            && b_mus.bottom() <= g3.top() + px(1.),
         "Pane 2 tabs sit between Pane 2 and Pane 3 headers"
     );
     assert!(
@@ -2790,10 +2729,14 @@ fn preview_pane_works_across_1_2_and_3_docked_panes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-pane-group-3").is_some());
 
     // Switching active pane to leaf1 keeps shared-preview active and moves preview host to leaf1.
-    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(leaf1, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(leaf1, window, cx)
+    });
     settle(cx);
     assert!(cx.debug_bounds("shared-preview").is_some());
-    assert!(ws.read_with(cx, |ws, cx| ws.active_view().read(cx).pane.preview_host.is_some()));
+    assert!(ws.read_with(cx, |ws, cx| {
+        ws.active_view().read(cx).pane.preview_host.is_some()
+    }));
 
     // Toggling preview_pane off hides shared-preview; toggling back on shows it again.
     cx.update(|_, cx| {
@@ -2859,7 +2802,10 @@ fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
     cx.dispatch_action(crate::workspace::OpenSettings);
     settle(cx);
     assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
-    assert_eq!(ws.read_with(cx, |ws, _| ws.settings_panels_for_test().len()), 1);
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.settings_panels_for_test().len()),
+        1
+    );
     let b1 = bounds_of(cx, format!("dock-leaf-{}", leaf1.0));
     let b2 = bounds_of(cx, format!("dock-leaf-{}", leaf2.0));
     assert!(
@@ -2935,7 +2881,9 @@ fn settings_and_pages_stay_in_multi_pane_and_support_multiple_settings_panes(
     assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
 
     // Closing Settings in leaf1 closes ONLY leaf1's Settings tab; leaf2's Settings stays open.
-    ws.update_in(cx, |ws, window, cx| ws.activate_dock_leaf(leaf1, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_dock_leaf(leaf1, window, cx)
+    });
     settle(cx);
     cx.simulate_keystrokes("escape");
     settle(cx);

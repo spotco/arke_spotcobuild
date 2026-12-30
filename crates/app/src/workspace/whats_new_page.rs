@@ -1534,6 +1534,14 @@ impl Workspace {
             .is_some_and(|p| self.shows(&p.owner))
     }
 
+    /// Whether the active What's New pane is currently showing interactive Highlights steps.
+    pub(super) fn highlights_open(&self) -> bool {
+        self.pages
+            .whats_new
+            .as_ref()
+            .is_some_and(|p| self.shows(&p.owner) && p.highlights.is_some())
+    }
+
     /// Opens the list in a new tab (or the tab that already has the page, showing `mode`).
     pub(crate) fn open_whats_new(
         &mut self,

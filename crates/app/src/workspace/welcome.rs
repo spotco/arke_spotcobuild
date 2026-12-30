@@ -93,10 +93,7 @@ impl Workspace {
 
     /// Next's focus, while the welcome page is open.
     pub(super) fn welcome_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.pages
-            .welcome
-            .as_ref()
-            .map(|p| p.view.focus_handle(cx))
+        self.pages.welcome.as_ref().map(|p| p.view.focus_handle(cx))
     }
 
     /// Opens the page: over the active tab on a first run (`first_run`), otherwise in a tab of

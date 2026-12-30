@@ -542,13 +542,7 @@ impl Sidebar {
         icons
     }
 
-    fn foot_workspace(
-        &self,
-        ix: usize,
-        saved: &SavedWorkspace,
-        now: bool,
-        cx: &App,
-    ) -> AnyElement {
+    fn foot_workspace(&self, ix: usize, saved: &SavedWorkspace, now: bool, cx: &App) -> AnyElement {
         let name = saved.name.clone();
         let key = SharedString::from(format!("workspace:{name}"));
         let icon = saved.draw(self.workspace_icon_size(&name, &key, cx));

@@ -15,7 +15,7 @@ use super::sidebar::SidebarAction;
 use super::tooltips::{note_drop, note_menu_open};
 use super::{
     ClearShelf, CompareFolders, DraggedTab, DuplicateTab, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, GoHome, OpenPalette, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
+    FocusPaneRight, FocusPaneUp, GoHome, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
     SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes, ToggleSplit,
     ToggleSyncBrowsing, Workspace, drag_area, strip_drag_area, tabmove, tabstrip,
 };
@@ -242,26 +242,44 @@ impl Render for Workspace {
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
-                this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
+                // Ctrl+K from Home/Recycle opens computer-wide search on the underlying pane, and
+                // from Sidebar on a folder tab targets the active folder; never destroy Settings /
+                // What's New / Welcome.
+                if this.home_open() || this.recycle_open() {
+                    this.page_key(window, cx, |e, window, cx| {
+                        e.focus_computer_search(a, window, cx);
+                    });
+                } else if !this.page_shown() {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.focus_computer_search(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusSearch, window, cx| {
-                this.page_key(window, cx, |e, window, cx| e.focus_search(a, window, cx));
+                if !this.page_shown() {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.focus_search(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusFilter, window, cx| {
-                this.page_key(window, cx, |e, window, cx| e.focus_filter(a, window, cx));
+                if !this.page_shown() {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.focus_filter(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPaneFilter, window, cx| {
-                // A page with a search box of its own (the Recycle Bin, Home) keeps Ctrl+F
-                // (#559); otherwise the page steps aside for the folder under it (#77).
-                if !this.focus_page_search(window, cx) {
-                    this.page_key(window, cx, |e, window, cx| e.focus_pane_filter(a, window, cx));
+                // A page with a search box of its own (Recycle Bin) keeps Ctrl+F (#559);
+                // Settings handles Ctrl+F directly; Home / What's New / Welcome never close on Ctrl+F.
+                if !this.focus_page_search(window, cx) && !this.page_shown() {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.focus_pane_filter(a, window, cx));
                 }
             }))
             .on_action(cx.listener(
                 |this, a: &crate::explorer::FocusPaneSubfolders, window, cx| {
-                    this.page_key(window, cx, |e, window, cx| {
-                        e.focus_pane_subfolders(a, window, cx);
-                    });
+                    if !this.page_shown() {
+                        let view = this.active_view().clone();
+                        view.update(cx, |e, cx| e.focus_pane_subfolders(a, window, cx));
+                    }
                 },
             ))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPathBar, window, cx| {
@@ -271,14 +289,22 @@ impl Render for Workspace {
                     view.update(cx, |e, cx| e.edit_path_on_home(home, window, cx));
                     return;
                 }
-                this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));
+                if !this.page_shown() {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.focus_path_bar(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {
-                // Nothing is above Home (#878); its Up button is disabled too.
-                if this.home_open() {
+                // Nothing is above Home (#878), and Ctrl+Alt+Up never dismisses docked Settings /
+                // What's New / Welcome pages.
+                if this.home_open()
+                    || this.settings_open()
+                    || this.whats_new_open()
+                    || this.welcome_open()
+                {
                     return;
                 }
-                // Another page steps aside; from a drive's root Up would open Home over it.
+                // Recycle Bin steps aside; from a drive's root Up would open Home over it.
                 this.page_key(window, cx, |e, window, cx| {
                     if !e.at_drive_root() {
                         e.go_up(a, window, cx);
@@ -288,11 +314,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
                 this.open_home(false, window, cx);
             }))
-            // Back and forward on a page, as the mouse buttons there: the pane steps through its
-            // history, pages included.
+            // Back on Welcome/Settings/What's New closes the page (matching the sidebar Back
+            // button); on folders, Home, and Recycle Bin it steps through pane history.
             .on_action(cx.listener(|this, a: &crate::explorer::GoBack, window, cx| {
-                let view = this.active_view().clone();
-                view.update(cx, |e, cx| e.go_back(a, window, cx));
+                if !this.close_non_history_page(window, cx) {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.go_back(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoForward, window, cx| {
                 let view = this.active_view().clone();
@@ -308,7 +336,9 @@ impl Render for Workspace {
                 view.update(cx, |e, cx| e.redo_file_op(a, window, cx));
             }))
             .capture_action(cx.listener(|this, _: &crate::explorer::GoBack, window, cx| {
-                if Self::across_tabs(cx) {
+                if this.close_non_history_page(window, cx) {
+                    cx.stop_propagation();
+                } else if Self::across_tabs(cx) {
                     cx.stop_propagation();
                     this.step_timeline(true, window, cx);
                 }
@@ -331,6 +361,13 @@ impl Render for Workspace {
                     return;
                 }
                 let back = direction == gpui::NavigationDirection::Back;
+                // Let Welcome and What's New Highlights handle mouse Back themselves to turn steps;
+                // Settings and What's New list close on Back even in AcrossTabs mode.
+                if back && (this.settings_open() || (this.whats_new_open() && !this.highlights_open())) {
+                    cx.stop_propagation();
+                    this.close_non_history_page(window, cx);
+                    return;
+                }
                 if Self::across_tabs(cx) {
                     cx.stop_propagation();
                     this.step_timeline(back, window, cx);
@@ -343,8 +380,10 @@ impl Render for Workspace {
             .on_mouse_up(
                 MouseButton::Navigate(gpui::NavigationDirection::Back),
                 cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                    let view = this.active_view().clone();
-                    view.update(cx, |e, cx| e.go_back(&crate::explorer::GoBack, window, cx));
+                    if !this.close_non_history_page(window, cx) {
+                        let view = this.active_view().clone();
+                        view.update(cx, |e, cx| e.go_back(&crate::explorer::GoBack, window, cx));
+                    }
                 }),
             )
             .on_mouse_up(
@@ -852,6 +891,26 @@ impl Workspace {
         end
     }
 
+    /// Closes Welcome, Settings, or What's New when active (matching the sidebar Back button).
+    pub(super) fn close_non_history_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.welcome_open() {
+            self.close_welcome(window, cx);
+            true
+        } else if self.settings_open() {
+            self.close_settings(&super::settings_panel::CloseSettings, window, cx);
+            true
+        } else if self.whats_new_open() {
+            self.close_whats_new(window, cx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// "+" of a strip: a new tab on its side (`None`: the only strip), as Ctrl+T there.
     pub(super) fn new_tab_on(
         &mut self,
@@ -862,7 +921,7 @@ impl Workspace {
         if let Some(right) = side {
             self.activate_side(right, window, cx);
         }
-        self.open_palette(&OpenPalette, window, cx);
+        self.open_new_tab_from_button(window, cx);
     }
 
     /// What a strip is called for a screen reader: which side's it is, with two.

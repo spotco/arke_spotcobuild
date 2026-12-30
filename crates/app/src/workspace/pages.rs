@@ -529,7 +529,8 @@ impl Workspace {
         self.pages.close_owned_by(here);
     }
 
-    /// If the page is already open in another tab, switches there and returns true.
+    /// If the page is already open in a tab, switches there (or refocuses it if already active)
+    /// and returns true.
     pub(super) fn go_to_page(
         &mut self,
         owner: Option<&Owner>,
@@ -539,7 +540,9 @@ impl Workspace {
         let Some(ix) = owner.and_then(|o| self.tab_of(o)) else {
             return false;
         };
-        if ix != self.active {
+        if ix == self.active {
+            self.focus_active(window, cx);
+        } else {
             self.activate(ix, window, cx);
         }
         true
@@ -636,13 +639,20 @@ impl Workspace {
             && let Some(ix) = self.tab_of(owner)
             && self.tabs.len() > 1
         {
+            let closed_leaf = self.tabs.get(ix).and_then(|t| self.dock.leaf_of_tab(t.id));
             let opener = owner.opener.and_then(|view| {
                 self.tabs
                     .iter()
                     .position(|t| t.panes.iter().any(|p| p.view.entity_id() == view))
             });
+            // Only jump back to `opener` if it lives in the same docked leaf as the closed page
+            // tab (a Settings tab dragged to Pane 2 should stay in Pane 2 when closed).
+            let same_leaf_opener = opener.filter(|&o| {
+                let opener_leaf = self.tabs.get(o).and_then(|t| self.dock.leaf_of_tab(t.id));
+                opener_leaf.is_some() && opener_leaf == closed_leaf
+            });
             self.close_tab(ix, window, cx);
-            if let Some(opener) = opener.map(|o| if o > ix { o - 1 } else { o })
+            if let Some(opener) = same_leaf_opener.map(|o| if o > ix { o - 1 } else { o })
                 && opener != self.active
             {
                 self.activate(opener, window, cx);

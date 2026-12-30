@@ -1074,8 +1074,9 @@ fn ctrl_backtick_focuses_active_tab_and_restores_hidden_sidebar_or_collapsed_tab
 
     // Navigate the active pane to a distinct folder to make sure we stay on its tab.
     ws.update(cx, |ws, cx| {
-        ws.active_view()
-            .update(cx, |e, cx| e.navigate(favs[0].clone(), arke_core::NavKind::New, cx));
+        ws.active_view().update(cx, |e, cx| {
+            e.navigate(favs[0].clone(), arke_core::NavKind::New, cx)
+        });
     });
     let pane2_view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &pane2_view, "pane 2 load", |v| {

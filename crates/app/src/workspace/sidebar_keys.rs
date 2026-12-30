@@ -226,6 +226,9 @@ pub(super) struct SidebarKeys {
     nearest: RefCell<Option<(usize, SharedString)>>,
     /// Scroll the cursor's row into view once it has been drawn.
     pub(super) reveal: Cell<bool>,
+    /// Deferred jump to the first drawn sidebar row (used by `Ctrl+Shift+\`` when Home is hidden
+    /// and the sidebar was unfocused on the previous frame so `rows` is not populated yet).
+    cursor_to_first: Cell<bool>,
     /// Where the favorite under the cursor was just moved with the keyboard, as screen readers
     /// are told it ("2 of 6", #836), until the cursor moves.
     said: RefCell<Option<String>>,
@@ -237,6 +240,14 @@ impl SidebarKeys {
     /// and the part it is in.
     pub(super) fn start_frame(&self) -> Option<(Bounds<Pixels>, Part)> {
         self.enter(Part::Above);
+        if self.cursor_to_first.get() && !self.rows.borrow().is_empty() {
+            if let Some((first, _)) = self.ordered().into_iter().next() {
+                *self.cursor.borrow_mut() = Some(first);
+                self.said.borrow_mut().take();
+                self.reveal.set(true);
+            }
+            self.cursor_to_first.set(false);
+        }
         let cursor = self
             .cursor
             .borrow()
@@ -295,13 +306,16 @@ struct OrderedRow {
 fn group_visual_rows(rows: &[OrderedRow]) -> Vec<Vec<usize>> {
     let mut visual: Vec<Vec<usize>> = Vec::new();
     for (ix, item) in rows.iter().enumerate() {
-        let same_line = visual.last().and_then(|line| line.last()).is_some_and(|&prev_ix| {
-            let prev = &rows[prev_ix];
-            prev.part == item.part
-                && matches!((prev.bounds, item.bounds), (Some(a), Some(b))
+        let same_line = visual
+            .last()
+            .and_then(|line| line.last())
+            .is_some_and(|&prev_ix| {
+                let prev = &rows[prev_ix];
+                prev.part == item.part
+                    && matches!((prev.bounds, item.bounds), (Some(a), Some(b))
                     if (a.center().y - b.center().y).abs() <= gpui::px(8.)
                         && b.left() > a.left())
-        });
+            });
         if same_line {
             if let Some(line) = visual.last_mut() {
                 line.push(ix);
@@ -546,12 +560,19 @@ impl Workspace {
         }
         self.restore_hidden_sidebar(cx);
         if !super::sidebar::section_hidden(crate::settings::SidebarSection::Home, cx) {
+            self.sidebar.read(cx).keys.cursor_to_first.set(false);
             self.focus_sidebar_row(SharedString::from("open-home"), window, cx);
             return;
         }
         self.focus_region(Region::Sidebar, window, cx);
-        if let Some((first, _)) = self.sidebar.read(cx).keys.ordered().into_iter().next() {
-            self.sidebar.read(cx).keys.go_to(first);
+        let keys = &self.sidebar.read(cx).keys;
+        if let Some((first, _)) = keys.ordered().into_iter().next() {
+            keys.cursor_to_first.set(false);
+            keys.go_to(first);
+        } else {
+            *keys.cursor.borrow_mut() = None;
+            keys.cursor_to_first.set(true);
+            keys.reveal.set(true);
         }
     }
 
@@ -616,11 +637,31 @@ impl Workspace {
             .map(Stop::List)
     }
 
+    /// Whether `view` shows a keynav-owned page (Settings, What's New, or Welcome) that runs its
+    /// own internal `Tab` ring via `keynav::next_within`/`prev_within`.
+    fn is_keynav_page(&self, view: gpui::EntityId, cx: &gpui::App) -> bool {
+        self.page_focus_of(view, cx).is_some()
+            && self.home_of(view).is_none()
+            && self
+                .pages
+                .recycle
+                .as_ref()
+                .is_none_or(|p| p.owner.view != view)
+    }
+
     /// Every stop, in the order Tab goes (see [`Stop`]).
     fn stops(&self, cx: &mut gpui::App) -> Vec<Stop> {
         let page = self.page_focus(cx).is_some();
-        let lists = self.drawn().spots().count();
-        let mut ring: Vec<Stop> = (0..lists).map(Stop::List).collect();
+        let drawn = self.drawn();
+        let active_side = drawn.active();
+        let mut ring: Vec<Stop> = drawn
+            .spots()
+            .enumerate()
+            .filter_map(|(side, spot)| {
+                let id = self.view_at(spot).entity_id();
+                (!self.is_keynav_page(id, cx) || side == active_side).then_some(Stop::List(side))
+            })
+            .collect();
         if Self::sidebar_takes_keys() {
             ring.push(Stop::Sidebar);
         }
@@ -629,7 +670,10 @@ impl Workspace {
         // reached with Ctrl+F and F6, the Recycle Bin's command bar (#1042) with F6, and they
         // aren't in the round either (see `step_stop`).
         if !page {
-            ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
+            ring.extend([Stop::PathBar, Stop::Toolbar]);
+            if self.active_view().read(cx).search_region_available() {
+                ring.push(Stop::Search);
+            }
         } else if !Self::sidebar_takes_keys() {
             // With the sidebar hidden the page would be the only stop and Tab would go nowhere:
             // include its search box (Recycle Bin) or Home's path bar in the round (#795).
@@ -703,6 +747,9 @@ impl Workspace {
         if now == Stop::PathBar {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
+        } else if now == Stop::Search {
+            self.active_view()
+                .update(cx, crate::explorer::Explorer::close_search_popup);
         }
         self.focus_stop(next, forward, window, cx);
         true
@@ -716,22 +763,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match stop {
-            Stop::List(pane) => {
-                match self.drawn().get(pane) {
-                    Some(spot) if spot != self.spot_in_use() => {
-                        self.activate_pane(spot.tab, spot.pane, window, cx);
-                        if self.home_open() {
-                            self.home_enter(forward, cx);
-                        }
-                    }
-                    _ => {
-                        if self.home_open() {
-                            self.home_enter(forward, cx);
-                        }
-                        self.focus_active(window, cx);
+            Stop::List(pane) => match self.drawn().get(pane) {
+                Some(spot) if spot != self.spot_in_use() => {
+                    self.activate_pane(spot.tab, spot.pane, window, cx);
+                    if self.home_open() {
+                        self.home_enter(forward, cx);
                     }
                 }
-            }
+                _ => {
+                    if self.home_open() {
+                        self.home_enter(forward, cx);
+                    }
+                    self.focus_active(window, cx);
+                }
+            },
             Stop::Toolbar => self.focus_region(Region::Toolbar, window, cx),
             Stop::Sidebar => self.focus_region(Region::Sidebar, window, cx),
             Stop::PathBar => self.focus_region(Region::PathBar, window, cx),
@@ -749,14 +794,22 @@ impl Workspace {
         // not drawn (#795). A page's own search box is an area of its own, and so is the Recycle
         // Bin's command bar (#1042).
         let page = self.page_focus(cx).is_some();
-        let error = self.active_view().read(cx).error_toast_shown();
-        let tags = self.active_view().read(cx).tag_corner_shown(cx);
+        let active_view = self.active_view().read(cx);
+        let error = active_view.error_toast_shown();
+        let tags = active_view.tag_corner_shown(cx);
+        let folder_search_drawn = active_view.search_region_available();
         let drawn = |region: Region| match region {
             Region::Tags => !page && tags,
             Region::Sidebar => sidebar,
             Region::Toolbar => !page || self.recycle_open(),
             Region::PathBar => !page || self.home_open(),
-            Region::Search => !page || self.shown_page_search(cx).is_some(),
+            Region::Search => {
+                if page {
+                    self.shown_page_search(cx).is_some()
+                } else {
+                    folder_search_drawn
+                }
+            }
             // Only while an error is up (#795).
             Region::Notice => !page && error,
             Region::List => true,
@@ -775,6 +828,9 @@ impl Workspace {
         if now == Region::PathBar {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
+        } else if now == Region::Search {
+            self.active_view()
+                .update(cx, crate::explorer::Explorer::close_search_popup);
         }
         self.focus_region(next, window, cx);
     }
@@ -820,9 +876,9 @@ impl Workspace {
             Region::Search => {
                 if !self.focus_page_search(window, cx) {
                     view.update(cx, |e, cx| {
-                        if e.display.status_chip && !e.search.mode {
+                        if e.pane_filter_shown() {
                             e.focus_pane_filter(&crate::explorer::FocusPaneFilter, window, cx);
-                        } else {
+                        } else if e.search_region_available() {
                             e.focus_filter(&crate::explorer::FocusFilter, window, cx);
                         }
                     });
@@ -1155,10 +1211,7 @@ impl Workspace {
                 }
                 if c > 0 {
                     Some(rows[curr[c - 1]].key.clone())
-                } else if item.row.is_tile()
-                    && r > 0
-                    && rows[visual[r - 1][0]].row.is_tile()
-                {
+                } else if item.row.is_tile() && r > 0 && rows[visual[r - 1][0]].row.is_tile() {
                     visual[r - 1].last().map(|&ix| rows[ix].key.clone())
                 } else {
                     None

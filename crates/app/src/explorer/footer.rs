@@ -654,6 +654,34 @@ impl Explorer {
             .remove_paths(removed.to_vec());
     }
 
+    /// Whether the bottom-left pane filter input is currently rendered in this pane.
+    pub(crate) fn pane_filter_shown(&self) -> bool {
+        if !self.display.status_chip || self.search.mode || self.failed.is_some() {
+            return false;
+        }
+        let blank_disc =
+            self.blank_disc.is_some() && self.base_view().is_none_or(|entries| entries.is_empty());
+        !blank_disc
+    }
+
+    /// Whether a failed page or empty blank disc suppresses the bottom-left pane filter.
+    fn pane_filter_blocked(&self) -> bool {
+        if self.failed.is_some() {
+            return true;
+        }
+        !self.search.mode
+            && self.blank_disc.is_some()
+            && self.base_view().is_none_or(|entries| entries.is_empty())
+    }
+
+    /// Whether the folder pane's search stop / `Region::Search` is reachable right now (either
+    /// the bottom pane filter is rendered, or `status_chip` is off / `search.mode` is active and
+    /// the pane isn't blocked by a failed page or blank disc).
+    pub(crate) fn search_region_available(&self) -> bool {
+        self.pane_filter_shown()
+            || ((!self.display.status_chip || self.search.mode) && !self.pane_filter_blocked())
+    }
+
     /// Action handler for `FocusPaneFilter` (`Ctrl+F`). Falls back to the search popup when the
     /// bottom status bar (`status_chip`) is hidden.
     pub(crate) fn focus_pane_filter(
@@ -662,12 +690,15 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pane_filter_blocked() {
+            return;
+        }
         if !self.display.status_chip {
             self.focus_filter(&super::FocusFilter, window, cx);
             return;
         }
         self.close_search_popup(cx);
-        if self.search.mode {
+        if self.search.mode || !self.query.is_empty() || !self.filter_terms.is_empty() {
             self.reset_filter(cx);
         }
         self.close_footer_view_menu(None, cx);
@@ -688,12 +719,15 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pane_filter_blocked() {
+            return;
+        }
         if !self.display.status_chip {
             self.focus_search(&super::FocusSearch, window, cx);
             return;
         }
         self.close_search_popup(cx);
-        if self.search.mode {
+        if self.search.mode || !self.query.is_empty() || !self.filter_terms.is_empty() {
             self.reset_filter(cx);
         }
         self.close_footer_view_menu(None, cx);
@@ -763,15 +797,19 @@ impl Explorer {
             self.toggle_similar(cx);
             return;
         }
+        // Empty pane filter: return focus to the list without launching row 0.
+        if !self.pane_filter_active() {
+            window.focus(&self.list_focus, cx);
+            cx.notify();
+            return;
+        }
+        // Large folder async filter still computing: do not open a stale row from the old view.
+        if self.text_filter_stale() {
+            return;
+        }
         let ix = self.cursor.unwrap_or(0);
+        window.focus(&self.list_focus, cx);
         if ix < self.list_len() {
-            let shortcut = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-            if self
-                .path_at(ix)
-                .is_some_and(|(path, is_dir)| is_dir || shortcut(&path))
-            {
-                window.focus(&self.list_focus, cx);
-            }
             self.open_index(ix, cx);
         }
     }
@@ -934,10 +972,7 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let blank_disc = !self.search.mode
-            && self.blank_disc.is_some()
-            && self.base_view().is_none_or(|entries| entries.is_empty());
-        if self.search.mode || self.failed.is_some() || blank_disc {
+        if !self.pane_filter_shown() {
             return None;
         }
         let locale = rust_i18n::locale().to_string();
@@ -1431,10 +1466,7 @@ impl Explorer {
         if !self.footer.view_menu_open && self.footer.view_menu_focus.is_focused(window) {
             window.focus(&self.list_focus, cx);
         }
-        let filter_unmounted = !self.display.status_chip
-            || self.search.mode
-            || self.failed.is_some()
-            || (self.pane.split && !self.pane.active);
+        let filter_unmounted = !self.pane_filter_shown() || (self.pane.split && !self.pane.active);
         if filter_unmounted
             && self
                 .footer

@@ -287,20 +287,17 @@ impl Workspace {
             .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
             .child(crate::brand::sidebar_mark())
             .when(!open, |d| d.tooltip_below(tip))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                {
-                    let ws_down = ws_left.clone();
-                    move |_: &gpui::MouseDownEvent, _, cx| {
-                        let _ = ws_down.update(cx, |this, cx| {
-                            this.sidebar_menu_button_down(
-                                super::sidebar::SidebarMenuTrigger::ArkeWindow,
-                                cx,
-                            );
-                        });
-                    }
-                },
-            )
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let ws_down = ws_left.clone();
+                move |_: &gpui::MouseDownEvent, _, cx| {
+                    let _ = ws_down.update(cx, |this, cx| {
+                        this.sidebar_menu_button_down(
+                            super::sidebar::SidebarMenuTrigger::ArkeWindow,
+                            cx,
+                        );
+                    });
+                }
+            })
             .on_click(move |e: &ClickEvent, window, cx| {
                 let _ = ws_left.update(cx, |this, cx| {
                     if this.consume_suppressed_menu_click(
@@ -316,9 +313,11 @@ impl Workspace {
                 move |e: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let _ = ws_right.update(cx, |this, cx| {
-                        if this.menu_closed_trigger.take_if(|(t, _)| {
-                            *t == super::sidebar::SidebarMenuTrigger::ArkeWindow
-                        }).is_some() {
+                        if this
+                            .menu_closed_trigger
+                            .take_if(|(t, _)| *t == super::sidebar::SidebarMenuTrigger::ArkeWindow)
+                            .is_some()
+                        {
                             return;
                         }
                         this.open_arke_window_menu(None, e.position, window, cx);

@@ -391,8 +391,7 @@ impl Explorer {
                 gpui::App::defer(cx, move |cx| {
                     gpui::App::defer(cx, move |cx| {
                         let _ = weak.update(cx, |this, _| {
-                            if is_pane
-                                && this.context_menu.pane_menu_closed_serial == Some(serial)
+                            if is_pane && this.context_menu.pane_menu_closed_serial == Some(serial)
                             {
                                 this.context_menu.pane_menu_closed_serial = None;
                             } else if !is_pane

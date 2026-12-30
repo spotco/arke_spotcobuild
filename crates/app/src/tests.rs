@@ -165,6 +165,7 @@ mod toast_layout;
 mod too_big_for_bin;
 mod top_bar;
 mod touch;
+mod ux_quirks;
 mod version_marks;
 mod views;
 #[cfg(windows)]

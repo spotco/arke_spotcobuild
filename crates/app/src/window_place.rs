@@ -636,10 +636,7 @@ mod tests {
             height: -50.,
             ..place(0., 0., false)
         };
-        assert_eq!(
-            remembered_size(degenerate, usable),
-            size(px(1.), px(1.))
-        );
+        assert_eq!(remembered_size(degenerate, usable), size(px(1.), px(1.)));
         // Tiny saved windows on-screen still restore cleanly without being rejected as off-screen.
         let screens = [(gpui::DisplayId::new(1), screen(0., 0., 1920., 1080.))];
         let restored = place_on_screens(tiny, &screens, Some(screens[0].1))

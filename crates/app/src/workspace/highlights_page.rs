@@ -424,9 +424,9 @@ impl gpui::Render for HighlightsPage {
         self.player.update(cx, |player, _| player.set_size(stage));
         let words = self.words(&ink, cx);
         let picture = self.player.clone().into_any_element();
-        let middle =
-            self.layout
-                .middle("highlights-middle", has_keys, words, (picture, stage));
+        let middle = self
+            .layout
+            .middle("highlights-middle", has_keys, words, (picture, stage));
         let heading = self.heading();
         let item = &self.items[self.at.0];
         let said = format!("{}. {}", item.title, item.lead);

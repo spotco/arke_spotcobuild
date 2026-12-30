@@ -59,14 +59,20 @@ fn hint_ids(
 }
 
 impl Workspace {
-    /// Ctrl+T and the New tab buttons: the "Go to folder" box, or straight to a new tab with Home
-    /// or on the current or a chosen folder, as set in settings (#90, #781).
+    /// Ctrl+P ("Go to folder"): always opens the location palette regardless of the "When you open
+    /// a new tab" preference.
     pub(super) fn open_palette(
         &mut self,
         _: &OpenPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_palette(false, window, cx);
+    }
+
+    /// The `+` new-tab buttons: open the "Go to folder" box, or straight to a new tab with Home
+    /// or on the current or a chosen folder, as set in settings (#90, #781).
+    pub(crate) fn open_new_tab_from_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = &SettingsStore::global(cx).read(cx).settings;
         match (settings.new_tab, settings.new_tab_folder.clone()) {
             (NewTabAction::Folder, Some(folder)) => {

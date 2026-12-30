@@ -720,12 +720,17 @@ fn live_progress_streams_and_ctrl_shift_r_hard_refreshes_cached_sizes(cx: &mut T
     fs.hang(&deep);
     let reads_before = fs.read_dir_calls();
     cx.simulate_keystrokes("ctrl-shift-r");
-    wait_until(cx, &view, "hard refresh clears stale cache and restarts", |v| {
-        matches!(
-            v.folder_size("big"),
-            FolderSize::Computing | FolderSize::Estimating(1024)
-        )
-    });
+    wait_until(
+        cx,
+        &view,
+        "hard refresh clears stale cache and restarts",
+        |v| {
+            matches!(
+                v.folder_size("big"),
+                FolderSize::Computing | FolderSize::Estimating(1024)
+            )
+        },
+    );
     // Inject a stale-job completion event (job 0): must be ignored and must not corrupt state.
     view.update(cx, |v, cx| {
         v.handle_folder_size_for_test(0, &root, Arc::from("big"), Some(999_999), cx);
@@ -751,9 +756,16 @@ fn live_progress_streams_and_ctrl_shift_r_hard_refreshes_cached_sizes(cx: &mut T
         fs.read_dir_calls() > reads_before + 1,
         "Ctrl+Shift+R must re-walk subfolders from disk"
     );
-    wait_until(cx, &view, "status total reflects refreshed direct file", |v| {
-        let parts = v.status_total_parts_for_test();
-        parts.iter().any(|p| p.contains("600 B"))
-            && parts.iter().any(|p| p.contains("5.6 KB") || p.contains("5.7 KB"))
-    });
+    wait_until(
+        cx,
+        &view,
+        "status total reflects refreshed direct file",
+        |v| {
+            let parts = v.status_total_parts_for_test();
+            parts.iter().any(|p| p.contains("600 B"))
+                && parts
+                    .iter()
+                    .any(|p| p.contains("5.6 KB") || p.contains("5.7 KB"))
+        },
+    );
 }

@@ -331,11 +331,7 @@ fn clicking_the_search_box_starts_on_the_default_scope(cx: &mut TestAppContext) 
 
     set_search_default(Scope::Subfolders, cx);
     open_popup(cx);
-    assert_eq!(
-        scope(cx),
-        Scope::Subfolders,
-        "Alt+F starts on the default"
-    );
+    assert_eq!(scope(cx), Scope::Subfolders, "Alt+F starts on the default");
     assert!(
         view.update(cx, |v, _| v.query.is_empty()),
         "nothing typed yet, so the folder's items stay listed (#833)"

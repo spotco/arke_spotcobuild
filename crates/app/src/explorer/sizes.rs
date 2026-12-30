@@ -1043,7 +1043,8 @@ impl Explorer {
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
         // subfolders would show wrong values.
         if self.folder_sizes.dir.is_some() && (!on || self.folder_sizes.dir.as_deref() != shown) {
-            self.folder_sizes.clear_preserving(on.then_some(shown).flatten());
+            self.folder_sizes
+                .clear_preserving(on.then_some(shown).flatten());
             self.ensure_sorted(cx);
         }
         if !on {
@@ -1297,10 +1298,10 @@ impl Explorer {
                 {
                     continue;
                 }
-                if known
-                    .get(&child_key(&folder, name))
-                    .map_or_else(|| self.folder_sizes.sizes.contains_key(name), |k| k.outdated)
-                {
+                if known.get(&child_key(&folder, name)).map_or_else(
+                    || self.folder_sizes.sizes.contains_key(name),
+                    |k| k.outdated,
+                ) {
                     stale.push((Arc::clone(name), *modified));
                 }
             }
@@ -1527,12 +1528,26 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Whether a hard refresh (`Ctrl+Shift+R`) is currently reloading the displayed folder.
+    fn hard_refresh_pending(&self) -> bool {
+        self.folder_sizes.hard_dir.is_some()
+            && self.folder_sizes.hard_dir.as_deref() == self.folder_sizes.dir.as_deref()
+    }
+
+    /// Whether the Braille spinner timer should currently tick (only while this pane is visible
+    /// and folder sizes or a hard refresh are actively running — zero background/minimized CPU).
+    pub(super) fn spinner_needed(&self) -> bool {
+        if self.pc_query.tab_behind || self.pc_query.window_hidden {
+            return false;
+        }
+        self.hard_refresh_pending() || self.folder_sizes.computing() || self.asked_sizes.computing()
+    }
+
     /// Starts or stops the lightweight Braille spinner timer so it runs only while folder sizes
-    /// are actively computing (zero idle CPU cost). Runs even when Windows decorative animations
-    /// are off because the spinner is functional loading feedback.
+    /// are actively computing in a visible pane (zero idle/background CPU cost). Runs even when
+    /// Windows decorative animations are off because the spinner is functional loading feedback.
     pub(super) fn ensure_size_spinner(&mut self, cx: &mut Context<Self>) {
-        let active = self.folder_sizes.computing() || self.asked_sizes.computing();
-        if !active {
+        if !self.spinner_needed() {
             self.folder_sizes.spinner_task = None;
             return;
         }
@@ -1544,15 +1559,12 @@ impl Explorer {
                 cx.background_executor().timer(SPINNER_TICK).await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        let still_active =
-                            this.folder_sizes.computing() || this.asked_sizes.computing();
-                        if !still_active {
+                        if !this.spinner_needed() {
                             this.folder_sizes.spinner_task = None;
                             return false;
                         }
-                        this.folder_sizes.spinner_step =
-                            (this.folder_sizes.spinner_step + 1)
-                                % super::view::cells::SPINNER_FRAMES.len() as u8;
+                        this.folder_sizes.spinner_step = (this.folder_sizes.spinner_step + 1)
+                            % super::view::cells::SPINNER_FRAMES.len() as u8;
                         cx.notify();
                         true
                     })
@@ -1565,10 +1577,25 @@ impl Explorer {
         self.folder_sizes.spinner_task = Some(task);
     }
 
-    /// Current Braille spinner glyph for folders still calculating their size.
+    /// Current Braille spinner glyph for folders actively calculating their size.
     pub(crate) fn folder_size_spinner(&self) -> char {
         super::view::cells::SPINNER_FRAMES
             [usize::from(self.folder_sizes.spinner_step) % super::view::cells::SPINNER_FRAMES.len()]
+    }
+
+    /// Returns the live Braille spinner glyph only when subfolder `name` is actively spinning
+    /// (in-flight worker, hard refresh reload, or asked-size walk), returning `None` for folders
+    /// merely parked in `waiting` (e.g., while a file operation holds the watch) so they never
+    /// render a frozen Braille glyph.
+    pub(super) fn folder_size_spinner_for(&self, name: &str) -> Option<char> {
+        let spinning = self.hard_refresh_pending()
+            || self.folder_sizes.pending.contains(name)
+            || (self.folder_sizes.dir.is_none()
+                && matches!(
+                    self.asked_size(name),
+                    FolderSize::Computing | FolderSize::Estimating(_)
+                ));
+        spinning.then(|| self.folder_size_spinner())
     }
 
     /// The watcher saw a change in the folder shown: cached sizes of it and the folders above it

@@ -831,8 +831,7 @@ pub(crate) fn size_box(width: Pixels) -> gpui::Div {
 }
 
 /// Animated Braille spinner sequence shown next to folder sizes while still computing.
-pub(in crate::explorer) const SPINNER_FRAMES: [char; 8] =
-    ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+pub(in crate::explorer) const SPINNER_FRAMES: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
 
 /// The Size column's cell, `width` wide (the folder's own column, or the app-wide one).
 pub(in crate::explorer) fn size_cell(
@@ -865,12 +864,18 @@ pub(in crate::explorer) fn size_text(
                 }
             }
             FolderSize::Estimating(bytes) => {
-                let ch = spinner.unwrap_or(SPINNER_FRAMES[0]);
-                (format!("{} {ch}", format_size_column(bytes)), true)
+                if let Some(ch) = spinner {
+                    (format!("{} {ch}", format_size_column(bytes)), true)
+                } else {
+                    (format_size_column(bytes), true)
+                }
             }
             FolderSize::Computing => {
-                let ch = spinner.unwrap_or(SPINNER_FRAMES[0]);
-                (format!("{} {ch}", format_size_column(0)), true)
+                if let Some(ch) = spinner {
+                    (format!("{} {ch}", format_size_column(0)), true)
+                } else {
+                    ("…".to_owned(), true)
+                }
             }
             FolderSize::Unknown => (String::new(), false),
         }
@@ -945,7 +950,7 @@ mod whole_pc_hit_tests {
             ),
             (arke_core::format::format_size_column(4096), false)
         );
-        // Static search hit (no active worker): no spinner when spinner is None.
+        // Static / waiting folder (no active spinner): never render a frozen Braille glyph.
         assert_eq!(
             size_text(
                 &folder,
@@ -956,6 +961,14 @@ mod whole_pc_hit_tests {
                 None,
             ),
             (arke_core::format::format_size_column(4096), true)
+        );
+        assert_eq!(
+            size_text(&folder, FolderSize::Computing, None),
+            ("…".to_owned(), true)
+        );
+        assert_eq!(
+            size_text(&folder, FolderSize::Estimating(2048), None),
+            (arke_core::format::format_size_column(2048), true)
         );
     }
 

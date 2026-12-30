@@ -206,7 +206,10 @@ fn the_default_layouts_have_no_top_bar_search(cx: &mut TestAppContext) {
             !drawn(cx, "title-drag"),
             "the window's own title row isn't drawn"
         );
-        assert!(drawn(cx, "dock-tab-strip-1"), "top dock strip is always shown");
+        assert!(
+            drawn(cx, "dock-tab-strip-1"),
+            "top dock strip is always shown"
+        );
         assert!(bounds(cx, "dock-tab-strip-1").top() >= title.bottom() - px(0.5));
         assert!(drawn(cx, "tabs-header"), "sidebar Tabs is also shown");
     }

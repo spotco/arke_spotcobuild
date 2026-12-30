@@ -273,7 +273,12 @@ impl Workspace {
         let leaf_pos = if let Some(ids) = self.dock.leaf_tabs(leaf) {
             let pins_in_leaf = ids
                 .iter()
-                .filter(|&&id| self.tabs.iter().find(|t| t.id == id).is_some_and(|t| t.pinned))
+                .filter(|&&id| {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.pinned)
+                })
                 .count();
             let raw = if slot.at >= self.tabs.len() {
                 ids.len()
@@ -299,10 +304,7 @@ impl Workspace {
                 .insert_tab_in_leaf(leaf, tab_id, Some(leaf_pos), false);
         }
         self.sync_tabs_from_dock();
-        self.tabs
-            .iter()
-            .position(|t| t.id == tab_id)
-            .unwrap_or(0)
+        self.tabs.iter().position(|t| t.id == tab_id).unwrap_or(0)
     }
 
     /// Takes tab `ix` out of the window, removing it from `self.dock` and collapsing any now-empty

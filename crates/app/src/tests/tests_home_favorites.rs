@@ -487,7 +487,7 @@ fn home_that_is_off_opens_nowhere(cx: &mut TestAppContext) {
     assert_eq!(shown_page(cx), None);
     assert_eq!(folder(cx), Some(user.clone()));
     let tabs = tab_names(cx).len();
-    cx.dispatch_action(crate::workspace::OpenPalette);
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     refresh(cx);
     assert_eq!(tab_names(cx).len(), tabs + 1);
     assert_eq!(folder(cx), Some(user));

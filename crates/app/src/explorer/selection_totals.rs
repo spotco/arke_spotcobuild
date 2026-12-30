@@ -42,6 +42,8 @@ pub(crate) struct SelectionTotals {
     pub(crate) uncounted_dirs: usize,
     /// Selected folders whose size the status row was asked for and is being worked out.
     pub(crate) asked_dirs_computing: usize,
+    /// Selected folders whose size is actively computing or estimating (whether automatic or asked).
+    pub(crate) computing_dirs: usize,
     /// Oldest and newest modified time among the selected items that have one.
     pub(crate) modified: Option<(SystemTime, SystemTime)>,
     /// Creation time of the last selected item that has one: the item's own when one is selected
@@ -185,10 +187,13 @@ impl Explorer {
                     FolderSize::Unknown if self.may_ask_size(&entry.name) => {
                         totals.unsized_dirs += 1;
                     }
-                    FolderSize::Computing | FolderSize::Estimating(_) if asked_here => {
-                        totals.asked_dirs_computing += 1;
+                    FolderSize::Computing | FolderSize::Estimating(_) => {
+                        totals.computing_dirs += 1;
+                        if asked_here {
+                            totals.asked_dirs_computing += 1;
+                        }
                     }
-                    FolderSize::Unknown | FolderSize::Computing | FolderSize::Estimating(_) => {}
+                    FolderSize::Unknown => {}
                 }
             } else {
                 totals.files += 1;

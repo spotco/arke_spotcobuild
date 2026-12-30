@@ -500,7 +500,7 @@ impl Explorer {
     /// Whether a text/content filter is active and its currently shown result lags the latest
     /// listing version (still computing in the background). While stale, pruning selection or
     /// disarming pending renames waits for the fresh filter result to land.
-    fn text_filter_stale(&self) -> bool {
+    pub(super) fn text_filter_stale(&self) -> bool {
         if !self.is_filtering() {
             return false;
         }

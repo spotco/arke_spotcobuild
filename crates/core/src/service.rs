@@ -202,7 +202,8 @@ impl NetCache {
     /// Forgets remembered listings for `dir` and all subfolders beneath it.
     fn forget_subtree(&mut self, dir: &Path) {
         let prefix = crate::path::key(dir);
-        self.dirs.retain(|k, _| !crate::path::key_within(k, &prefix));
+        self.dirs
+            .retain(|k, _| !crate::path::key_within(k, &prefix));
         self.order.retain(|k| !crate::path::key_within(k, &prefix));
     }
 

@@ -38,11 +38,25 @@ const EXPLORER_PAGES: &[&str] = &[
 ];
 const LIST: &[&str] = &["FileList"];
 /// Where Tab walks the window's stops (`workspace/sidebar_keys.rs`).
-const TAB_STOPS: &[&str] = &[
+const TAB_STOPS_NEXT: &[&str] = &[
     "FileList",
     "Sidebar",
     "HomePage",
+    "RecycleBin",
     "Toolbar",
+    "PageSearch",
+    "PaneFilter",
+];
+/// Where Shift+Tab walks the window's stops (also `PathBar` and `FilterBar`, which keep `Tab`
+/// for path completion and entering the search panel).
+const TAB_STOPS_PREV: &[&str] = &[
+    "FileList",
+    "Sidebar",
+    "HomePage",
+    "RecycleBin",
+    "Toolbar",
+    "PageSearch",
+    "PaneFilter",
     "PathBar",
     "FilterBar",
 ];
@@ -662,13 +676,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         "focus_next_stop",
-        TAB_STOPS,
+        TAB_STOPS_NEXT,
         ["tab"],
         crate::workspace::sidebar_keys::FocusNextStop
     ),
     command!(
         "focus_prev_stop",
-        TAB_STOPS,
+        TAB_STOPS_PREV,
         ["shift-tab"],
         crate::workspace::sidebar_keys::FocusPrevStop
     ),

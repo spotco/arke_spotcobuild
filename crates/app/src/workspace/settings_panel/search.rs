@@ -71,6 +71,8 @@ pub(super) struct Search {
     flash: Option<Flash>,
     /// The lit row scrolls into view in this panel's scroll view when next drawn.
     reveal: Rc<Cell<bool>>,
+    /// The selected search hit scrolls into view in this panel's scroll view after Up/Down.
+    reveal_cursor: Rc<Cell<bool>>,
     jumps: usize,
 }
 
@@ -87,6 +89,7 @@ impl Search {
             hits: Rc::default(),
             flash: None,
             reveal: Rc::new(Cell::new(false)),
+            reveal_cursor: Rc::new(Cell::new(false)),
             jumps: 0,
         }
     }
@@ -134,6 +137,7 @@ impl Search {
         rows: Vec<Row>,
         pages: &[(SharedString, Icon)],
         focused: bool,
+        scroll: gpui::ScrollHandle,
         cx: &mut Context<SettingsPanel>,
     ) -> AnyElement {
         let mut all: Vec<Row> = pages
@@ -153,7 +157,14 @@ impl Search {
         all.sort_by_key(|r| (r.page, !r.whole_page));
         let hits = matches(&all, query, &english);
         let cursor = self.cursor.min(hits.len().saturating_sub(1));
-        let list = results_list(&hits, pages, focused.then_some(cursor), cx);
+        let list = results_list(
+            &hits,
+            pages,
+            focused.then_some(cursor),
+            &scroll,
+            &self.reveal_cursor,
+            cx,
+        );
         *self.hits.borrow_mut() = hits;
         list
     }
@@ -399,6 +410,8 @@ fn results_list(
     hits: &[Row],
     pages: &[(SharedString, Icon)],
     cursor: Option<usize>,
+    scroll: &gpui::ScrollHandle,
+    reveal_cursor: &Rc<Cell<bool>>,
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
     let page_name = |page: usize| pages.get(page).map_or_default(|(t, _)| t.clone());
@@ -410,7 +423,9 @@ fn results_list(
         .enumerate()
         .map(|(ix, hit)| {
             let icon = pages.get(hit.page).map_or(Icon::Settings, |(_, i)| *i);
-            hit_row(ix, hit, icon, page_name(hit.page), cursor == Some(ix), cx)
+            let on = cursor == Some(ix);
+            let reveal = on.then(|| (scroll.clone(), Rc::clone(reveal_cursor)));
+            hit_row(ix, hit, icon, page_name(hit.page), on, reveal, cx)
         })
         .collect();
     let empty = rows.is_empty();
@@ -450,6 +465,7 @@ fn hit_row(
     icon: Icon,
     page_name: SharedString,
     on: bool,
+    reveal: Option<(gpui::ScrollHandle, Rc<Cell<bool>>)>,
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
     let title = hit.title.clone();
@@ -462,6 +478,7 @@ fn hit_row(
         })
         .aria_selected(on)
         .aria_position_in_set(ix)
+        .relative()
         .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
         .min_h(theme::s_32() + theme::s_12())
         .px(theme::s_16())
@@ -472,6 +489,22 @@ fn hit_row(
         .cursor_pointer()
         .when(on, |d| d.bg(theme::list_selection(true)))
         .when(!on, |d| d.hover(|s| s.bg(theme::wash())))
+        .when_some(reveal, |d, (scroll, flag)| {
+            d.child(
+                canvas(
+                    move |bounds, window, _| {
+                        if flag.replace(false) {
+                            crate::keynav::show_in(&scroll, bounds, window);
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+        })
         .child(super::row_icon(icon, theme::text_muted()))
         .child(div().flex_1().min_w_0().truncate().child(title))
         .when(!hit.whole_page, |d| {
@@ -534,6 +567,7 @@ fn clear_button(cx: &mut Context<SettingsPanel>) -> impl IntoElement {
     .on_click(cx.listener(|this, _, window, cx| {
         let input = this.search.input.clone();
         this.search.cursor = 0;
+        this.search.hits.borrow_mut().clear();
         input.update(cx, |i, cx| i.set_text("", cx));
         window.focus(&input.focus_handle(cx), cx);
         cx.notify();
@@ -554,16 +588,23 @@ impl SettingsPanel {
             InputEvent::Changed => {
                 self.search.cursor = 0;
                 self.search.flash = None;
+                if self.search.query(cx).is_empty() {
+                    self.search.hits.borrow_mut().clear();
+                }
                 // The hits start at the top, whatever the page was scrolled to.
                 self.scroll.set_offset(point(px(0.), px(0.)));
             }
             InputEvent::Confirm => {
+                if self.search.query(cx).is_empty() {
+                    return;
+                }
                 let cursor = self.search.cursor;
                 self.settings_search_go(cursor, window, cx);
                 return;
             }
             InputEvent::Cancel => {
                 self.search.cursor = 0;
+                self.search.hits.borrow_mut().clear();
                 if input.read(cx).text().is_empty() {
                     window.focus(&self.focus, cx);
                 } else {
@@ -617,6 +658,7 @@ impl SettingsPanel {
         } else {
             at.saturating_sub(1)
         };
+        self.search.reveal_cursor.set(true);
         cx.notify();
         true
     }
@@ -629,6 +671,9 @@ impl SettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.search.query(cx).is_empty() {
+            return;
+        }
         let Some(hit) = self.search.hits.borrow().get(ix).cloned() else {
             return;
         };

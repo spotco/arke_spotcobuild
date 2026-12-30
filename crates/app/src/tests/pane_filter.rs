@@ -888,9 +888,11 @@ fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &m
 /// selects the first match (when any exists) WITHOUT automatically opening or navigating into it.
 /// Pressing Escape clears the search filter.
 #[gpui::test]
-fn alt_f_search_enter_selects_first_result_without_opening_and_esc_clears(
-    cx: &mut TestAppContext,
-) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers folder, file, empty, Escape, and Subfolders Alt+F search Enter scenarios in one flow"
+)]
+fn alt_f_search_enter_selects_first_result_without_opening_and_esc_clears(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
         DIR,
@@ -1019,7 +1021,11 @@ fn alt_f_search_enter_selects_first_result_without_opening_and_esc_clears(
     settle(cx);
     cx.simulate_input("nested");
     wait_until(cx, &view, "subfolders hit", |v| {
-        v.search.mode && v.search.results.as_ref().is_some_and(|r| !r.hits.is_empty())
+        v.search.mode
+            && v.search
+                .results
+                .as_ref()
+                .is_some_and(|r| !r.hits.is_empty())
     });
     cx.simulate_keystrokes("enter");
     settle(cx);

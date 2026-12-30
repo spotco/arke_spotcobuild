@@ -490,7 +490,8 @@ pub(crate) struct Workspace {
     dock_bounds: Rc<std::cell::RefCell<DockBoundsCache>>,
     /// Per-leaf horizontal scroll handles for `dock-tab-scroll` so newly active off-screen tabs
     /// auto-reveal cleanly.
-    dock_scrolls: std::cell::RefCell<std::collections::HashMap<dock::DockLeafId, gpui::ScrollHandle>>,
+    dock_scrolls:
+        std::cell::RefCell<std::collections::HashMap<dock::DockLeafId, gpui::ScrollHandle>>,
     /// Last `(active_tab_id, strip_width)` revealed per docked leaf.
     dock_revealed:
         std::cell::RefCell<std::collections::HashMap<dock::DockLeafId, (u64, gpui::Pixels)>>,
@@ -1000,11 +1001,7 @@ fn strip_drag_area_for(
     id: impl Into<gpui::ElementId>,
     cx: &mut Context<Workspace>,
 ) -> gpui::Stateful<gpui::Div> {
-    drag_area_opening(
-        id,
-        cx.entity().downgrade(),
-        Workspace::open_strip_menu,
-    )
+    drag_area_opening(id, cx.entity().downgrade(), Workspace::open_strip_menu)
 }
 
 /// What a right click on a drag area opens: the menu at the pointer.

@@ -599,11 +599,7 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| {
         assert_eq!(
             all_pane_paths(ws, cx),
-            [
-                vec![p(r"C:\t")],
-                vec![p(r"C:\t\one")],
-                vec![p(r"C:\t\two")]
-            ]
+            [vec![p(r"C:\t")], vec![p(r"C:\t\one")], vec![p(r"C:\t\two")]]
         );
         assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
         assert_eq!(ws.active, 2, "the tab that was active when saved");
@@ -855,10 +851,9 @@ fn synchronized_browsing_repeats_moves_in_the_other_pane(cx: &mut TestAppContext
     );
 
     // Off: moves no longer repeat, and the flag is saved with the session.
-    assert!(ws.update(cx, |ws, cx| ws
-        .session_snapshot(cx)
-        .dock
-        .is_some_and(|d| d.synced)));
+    assert!(ws.update(cx, |ws, cx| {
+        ws.session_snapshot(cx).dock.is_some_and(|d| d.synced)
+    }));
     cx.dispatch_action(ToggleSyncBrowsing);
     left.update(cx, |e, cx| e.navigate(p(r"C:\l"), NavKind::New, cx));
     wait_until(cx, &left, "left up", loaded(r"C:\l"));
@@ -2147,7 +2142,11 @@ fn home_in_a_split_tab_takes_only_its_side(cx: &mut TestAppContext) {
     open_home(cx, false);
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
-    assert_eq!(tab_names(cx), vec![home.clone(), home], "both sides show Home");
+    assert_eq!(
+        tab_names(cx),
+        vec![home.clone(), home],
+        "both sides show Home"
+    );
 }
 
 /// #490: Home where the tab starts has nothing before it, so Back stops there.
@@ -2281,8 +2280,8 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
 
-    // The other pages over a tab do the same. Settings opens in a tab of its own: Ctrl+K closes
-    // that tab and searches from the folder tab it was opened from.
+    // Docked Settings keeps its tab open on folder-only shortcuts like Ctrl+K rather than
+    // silently dismissing the Settings pane.
     cx.simulate_keystrokes("escape");
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
@@ -2290,15 +2289,8 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
     cx.simulate_keystrokes("ctrl-k");
     cx.run_until_parked();
-    assert_eq!(shown_page(cx), None);
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.tab_views().count()),
-        1,
-        "no stray tab"
-    );
-    let shown = ws.update(cx, |ws, _| ws.active_view().clone());
-    assert_eq!(shown.entity_id(), view.entity_id());
-    shown.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
+    assert!(shown_page(cx).is_some(), "Ctrl+K must not close Settings");
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
 }
 
 /// Enter on a folder found from the search box opens it with the cursor in the list, as a click
@@ -3300,9 +3292,9 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 1);
 
-    // A new tab on the current folder, straight away.
+    // A new tab on the current folder, straight away (via `+` new-tab button).
     change(cx, |s| s.new_tab = NewTabAction::CurrentFolder);
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert!(ws.palette.open.is_none());
@@ -3312,7 +3304,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
 
     // A new tab with Home.
     change(cx, |s| s.new_tab = NewTabAction::Home);
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
     ws.update(cx, |ws, _| {
@@ -3327,7 +3319,7 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
         s.new_tab = NewTabAction::Folder;
         s.new_tab_folder = Some(p(r"C:\b"));
     });
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx).last(), Some(&Some(p(r"C:\b"))));
@@ -3728,7 +3720,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
     for (tabs, active_tab) in [(2, 1), (3, 2)] {
-        cx.simulate_keystrokes("ctrl-p");
+        ws.update_in(cx, Workspace::open_new_tab_from_button);
         cx.run_until_parked();
         ws.update(cx, |ws, _| {
             assert_eq!((ws.tab_views().count(), ws.active), (tabs, active_tab));
@@ -3737,7 +3729,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     }
     // From another tab too: a new one, not a switch to the tab with Home.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!((ws.tab_views().count(), ws.active), (4, 3));
@@ -3965,10 +3957,9 @@ fn a_pinned_split_tab_keeps_both_sides(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert!(!ws.update(cx, |ws, cx| ws
-        .session_snapshot(cx)
-        .split
-        .is_some_and(|s| s.synced)));
+    assert!(!ws.update(cx, |ws, cx| {
+        ws.session_snapshot(cx).split.is_some_and(|s| s.synced)
+    }));
 
     right.update(cx, |e, cx| e.navigate(p(r"C:\r\sub"), NavKind::New, cx));
     cx.run_until_parked();
@@ -4383,7 +4374,7 @@ fn a_new_home_tab_leaves_the_home_tab_it_came_from(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 1);
@@ -4418,7 +4409,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     start_on_home(&ws, cx);
     cx.run_until_parked();
     for _ in 0..2 {
-        cx.simulate_keystrokes("ctrl-p");
+        ws.update_in(cx, Workspace::open_new_tab_from_button);
         cx.run_until_parked();
     }
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
@@ -4451,7 +4442,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 3, "the new tab is the last one");
@@ -4472,7 +4463,7 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
     let home = t!("home.title").into_owned();
     // Home over b: its history has Home after b. A second tab starts on Home.
     open_home(cx, false);
-    cx.simulate_keystrokes("ctrl-p");
+    ws.update_in(cx, Workspace::open_new_tab_from_button);
     cx.run_until_parked();
     let second = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(tab_names(cx), [home.clone(), home.clone()]);

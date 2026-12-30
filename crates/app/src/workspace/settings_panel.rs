@@ -87,7 +87,8 @@ actions!(
         DropdownAccept,
         NextControl,
         PrevControl,
-        OtherArea
+        OtherArea,
+        OtherAreaPrev
     ]
 );
 
@@ -107,7 +108,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NextControl, Some("SettingsPage")),
         KeyBinding::new("shift-tab", PrevControl, Some("SettingsPage")),
         KeyBinding::new("f6", OtherArea, Some("SettingsPage")),
-        KeyBinding::new("shift-f6", OtherArea, Some("SettingsPage")),
+        KeyBinding::new("shift-f6", OtherAreaPrev, Some("SettingsPage")),
     ]);
     reset::bind_keys(cx);
     sorting::bind_keys(cx);
@@ -551,11 +552,7 @@ impl Workspace {
 
     /// Removes and returns the Settings page whose panel entity is `panel`.
     fn take_settings_by_panel(&mut self, panel: &Entity<SettingsPanel>) -> Option<SettingsPage> {
-        let ix = self
-            .pages
-            .settings
-            .iter()
-            .position(|p| p.panel == *panel)?;
+        let ix = self.pages.settings.iter().position(|p| p.panel == *panel)?;
         Some(self.pages.settings.remove(ix))
     }
 
@@ -1257,12 +1254,29 @@ impl SettingsPanel {
         crate::keynav::prev_within(&self.focus, window, cx);
     }
 
-    /// F6 and Shift+F6: between the categories and this pane's controls.
+    /// F6: Settings container -> categories -> page controls -> propagate to workspace regions.
     fn other_area(&mut self, _: &OtherArea, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dropdown(cx);
-        if self.nav_focus.is_focused(window) {
+        if self.focus.is_focused(window) {
+            window.focus(&self.nav_focus, cx);
+        } else if self.nav_focus.is_focused(window) {
             // The categories come first in Tab order: the next stop is this pane's first control.
             crate::keynav::next_within(&self.focus, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// Shift+F6: page controls -> categories -> propagate to workspace regions (or wrap back to
+    /// page controls when the sidebar is hidden so Shift+F6 never loops on an empty region ring).
+    fn other_area_prev(&mut self, _: &OtherAreaPrev, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_dropdown(cx);
+        if self.focus.is_focused(window) || self.nav_focus.is_focused(window) {
+            if super::Workspace::sidebar_takes_keys() {
+                cx.propagate();
+            } else {
+                crate::keynav::prev_within(&self.focus, window, cx);
+            }
         } else {
             window.focus(&self.nav_focus, cx);
         }
@@ -1596,7 +1610,10 @@ impl SettingsPanel {
             .map(|def| (page_title(def), def.icon))
             .collect();
         let focused = self.search.input.focus_handle(cx).is_focused(window);
-        vec![self.search.results(&query, found, &pages, focused, cx)]
+        vec![
+            self.search
+                .results(&query, found, &pages, focused, self.scroll.clone(), cx),
+        ]
     }
 }
 
@@ -1704,6 +1721,7 @@ impl Render for SettingsPanel {
             .on_action(cx.listener(Self::next_control))
             .on_action(cx.listener(Self::prev_control))
             .on_action(cx.listener(Self::other_area))
+            .on_action(cx.listener(Self::other_area_prev))
             .on_action(cx.listener(Self::focus_settings_search))
             .flex_1()
             .min_w_0()

@@ -1108,7 +1108,11 @@ impl Workspace {
         trigger: SidebarMenuTrigger,
         cx: &mut Context<Self>,
     ) {
-        if self.menu.as_ref().is_some_and(|m| m.trigger == Some(trigger)) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.trigger == Some(trigger))
+        {
             self.menu = None;
             self.menu_closed_trigger = None;
             self.menu_suppress_click = Some(trigger);

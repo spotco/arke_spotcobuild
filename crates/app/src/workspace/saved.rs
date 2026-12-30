@@ -1014,9 +1014,9 @@ impl Workspace {
         })
         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             let _ = ws.update(cx, |this, cx| {
-                if this.consume_suppressed_menu_click(
-                    super::sidebar::SidebarMenuTrigger::Workspaces,
-                ) {
+                if this
+                    .consume_suppressed_menu_click(super::sidebar::SidebarMenuTrigger::Workspaces)
+                {
                     return;
                 }
                 this.open_workspaces(window, cx);
