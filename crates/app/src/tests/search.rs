@@ -182,7 +182,17 @@ fn live_filter_small_and_large_directories(cx: &mut TestAppContext) {
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("bra");
     assert_eq!(view.update(cx, |v, _| view_names(v)), ["bravo.txt"]);
-    // Enter opens the first match.
+    // Enter selects the first match in the list without opening it; a second Enter opens it.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(
+        shell.opened.lock().is_empty(),
+        "Enter in Alt+F search must not open the first match"
+    );
+    assert_eq!(
+        view.update(cx, |v, _| selected_name(v)).as_deref(),
+        Some("bravo.txt")
+    );
     cx.simulate_keystrokes("enter");
     let deadline = Instant::now() + Duration::from_secs(20);
     while shell.opened.lock().is_empty() {

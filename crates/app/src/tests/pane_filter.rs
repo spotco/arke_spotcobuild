@@ -884,6 +884,158 @@ fn alt_shift_f_opens_popup_search_with_auto_selected_input_and_no_top_bar(cx: &m
     assert_eq!(visible_names(cx, &view).len(), 5);
 }
 
+/// Pressing Enter in the `Alt+F` popup search closes the popup, focuses the pane list, and
+/// selects the first match (when any exists) WITHOUT automatically opening or navigating into it.
+/// Pressing Escape clears the search filter.
+#[gpui::test]
+fn alt_f_search_enter_selects_first_result_without_opening_and_esc_clears(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            dir("alpha_dir"),
+            dir("log"),
+            file("alpha.txt", 10),
+            file("beta.txt", 20),
+            file("gamma.rs", 30),
+        ],
+    );
+    fs.insert_dir(
+        Path::new(DIR).join("alpha_dir"),
+        vec![file("nested.txt", 40)],
+    );
+    fs.insert_dir(
+        Path::new(DIR).join("log"),
+        vec![file("development.log", 60)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load root", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+
+    let list_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.focus_handle(cx).is_focused(window))
+    };
+
+    // 1. Folder match first ("alpha" -> ["alpha_dir", "alpha.txt"]): Enter selects "alpha_dir"
+    //    in the current pane without navigating into it.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    cx.simulate_input("alpha");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["alpha_dir", "alpha.txt"]);
+
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("search-panel").is_none(),
+        "Enter dismisses the Alt+F search popup"
+    );
+    assert!(list_focused(cx), "Enter returns focus to the pane list");
+    assert_eq!(
+        view.read_with(cx, |v, _| v.current_path().map(Path::to_path_buf)),
+        Some(PathBuf::from(DIR)),
+        "Enter in Alt+F search must NOT navigate into the first matching folder"
+    );
+    assert!(
+        shell.opened.lock().is_empty(),
+        "Enter in Alt+F search must NOT launch any file"
+    );
+    assert_eq!(
+        view.read_with(cx, |v, _| selected_names(v)),
+        ["alpha_dir"],
+        "Enter in Alt+F search must select the first matching result"
+    );
+
+    // Pressing Escape clears the filter and restores all items.
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view).len(), 5);
+
+    // 2. File match first ("gamma" -> ["gamma.rs"]): Enter selects "gamma.rs" without opening it.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    cx.simulate_input("gamma");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["gamma.rs"]);
+
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(list_focused(cx));
+    assert!(
+        shell.opened.lock().is_empty(),
+        "Enter in Alt+F search must NOT open the first matching file"
+    );
+    assert_eq!(
+        view.read_with(cx, |v, _| selected_names(v)),
+        ["gamma.rs"],
+        "Enter in Alt+F search must select the first matching file"
+    );
+
+    // A second Enter (now in the list) opens the selected file as usual.
+    cx.simulate_keystrokes("enter");
+    let expected = PathBuf::from(DIR).join("gamma.rs");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shell.opened.lock().contains(&expected) {
+        assert!(Instant::now() < deadline, "second Enter should open file");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    shell.opened.lock().clear();
+
+    // 3. Zero matches: Enter closes popup, focuses list, selects nothing, opens nothing.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    cx.simulate_input("zzz_no_match");
+    settle(cx);
+    assert!(visible_names(cx, &view).is_empty());
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(list_focused(cx));
+    assert!(view.read_with(cx, |v, _| selected_names(v)).is_empty());
+    assert!(shell.opened.lock().is_empty());
+
+    // 4. Escape directly inside Alt+F popup clears the filter and closes the popup.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    cx.simulate_input("beta");
+    settle(cx);
+    assert_eq!(visible_names(cx, &view), ["beta.txt"]);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(list_focused(cx));
+    assert_eq!(visible_names(cx, &view).len(), 5);
+
+    // 5. Subfolders search mode: Enter selects the first search hit without opening it.
+    cx.simulate_keystrokes("alt-f");
+    settle(cx);
+    cx.simulate_keystrokes("alt-down right");
+    settle(cx);
+    cx.simulate_input("nested");
+    wait_until(cx, &view, "subfolders hit", |v| {
+        v.search.mode && v.search.results.as_ref().is_some_and(|r| !r.hits.is_empty())
+    });
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(cx.debug_bounds("search-panel").is_none());
+    assert!(list_focused(cx));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.search.cursor),
+        Some(0),
+        "Enter in Subfolders search selects the first hit"
+    );
+    assert!(
+        shell.opened.lock().is_empty(),
+        "Enter in Subfolders search must NOT open the first hit"
+    );
+}
+
 /// Wires `FakeShell` operations onto `FakeFs` without emitting watcher events on nested folders,
 /// matching real Windows behavior where only the root folder is watched.
 fn wire_nested_disk_shell(fs: &Arc<FakeFs>) -> Arc<FakeShell> {

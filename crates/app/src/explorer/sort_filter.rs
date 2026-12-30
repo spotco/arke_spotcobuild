@@ -634,16 +634,13 @@ impl Explorer {
                     return;
                 }
                 self.close_search_popup(cx);
-                // Enter opens the item under the cursor, or the first one if there's no cursor.
-                let ix = if self.search.mode {
-                    self.search.cursor
-                } else {
-                    self.cursor
-                }
-                .unwrap_or(0);
                 window.focus(&self.list_focus, cx);
-                if ix < self.list_len() {
-                    self.open_index(ix, cx);
+                // Select the first matching result (if any) without opening it; a subsequent
+                // Enter in the list opens the selected item as usual.
+                if self.list_len() > 0 {
+                    self.select_index(0, cx);
+                } else {
+                    cx.notify();
                 }
             }
             InputEvent::Cancel => {
