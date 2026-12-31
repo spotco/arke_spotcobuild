@@ -1,3 +1,6 @@
+# Optional machine-local overrides (gitignored, e.g. redirecting build.target-dir off the root SSD).
+include = [{ path = "config.local.toml", optional = true }]
+
 # Static CRT so arke.exe runs without the VC++ redistributable. Windows (MSVC) only: on other
 # targets it stops proc-macros from building (#57).
 [target.'cfg(all(windows, target_env = "msvc"))']

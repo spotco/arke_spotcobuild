@@ -3,3 +3,5 @@
 /dist
 /dist-fast
 ssh-peers.json
+/.cargo/config.local.toml
+/LOCAL_NOTES.md
