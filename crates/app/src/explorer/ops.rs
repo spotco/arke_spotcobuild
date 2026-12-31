@@ -2302,14 +2302,22 @@ impl Explorer {
                 .collect();
         }
         if let Some((model, picked)) = self.level_pick() {
-            return vec![(model.path.join(&*picked.name), Arc::clone(&picked.name))];
+            return vec![(
+                arke_core::site::join_child(&model.path, &picked.name),
+                Arc::clone(&picked.name),
+            )];
         }
         let (Some(model), Some(view)) = (self.model.as_ref(), self.view()) else {
             return Vec::new();
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), Arc::clone(&e.name)))
+            .map(|e| {
+                (
+                    arke_core::site::join_child(&model.path, &e.name),
+                    Arc::clone(&e.name),
+                )
+            })
             .collect()
     }
 

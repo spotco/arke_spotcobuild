@@ -161,7 +161,12 @@ impl Explorer {
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), e.is_dir_like()))
+            .map(|e| {
+                (
+                    arke_core::site::join_child(&model.path, &e.name),
+                    e.is_dir_like(),
+                )
+            })
             .collect()
     }
 

@@ -73,11 +73,12 @@ fn is_ssh_peer_root(path: &Path) -> bool {
     matches!(site_of(path), Site::Server(url) if url.scheme.is_ssh_peer() && url.is_root())
 }
 
-/// Whether `name` is a Windows drive root entry (`C:`, `D:`, etc.) that must never be
-/// auto-walked by folder-size computation.
+/// Whether `name` is a Windows drive root entry (`C`, `D`, or legacy `C:`, `D:`) at an SSH peer
+/// root that must never be auto-walked by folder-size computation.
 fn is_windows_drive_entry(name: &str) -> bool {
     let b = name.as_bytes();
-    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+    (b.len() == 1 && b[0].is_ascii_alphabetic())
+        || (b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
 }
 use parking_lot::Mutex;
 

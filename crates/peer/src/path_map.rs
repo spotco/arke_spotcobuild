@@ -186,8 +186,8 @@ pub fn verify_within_root(root: &Path, candidate: &Path, follow_leaf: bool) -> i
     }
 }
 
-/// Maps a normalized URL path (`/`, `/C:`, `/C:/Users/me`) to a Windows path representation.
-/// Pure string logic, runnable and tested on both Linux and Windows.
+/// Maps a normalized URL path (`/`, `/C`, `/C/Users/me`, or legacy `/C:`, `/C:/Users/me`) to a
+/// Windows path representation. Pure string logic, runnable and tested on both Linux and Windows.
 pub fn resolve_windows_url(normalized_url_path: &str) -> io::Result<ResolvedPath> {
     let trimmed = normalized_url_path.trim_start_matches('/');
     if trimmed.is_empty() {
@@ -196,7 +196,9 @@ pub fn resolve_windows_url(normalized_url_path: &str) -> io::Result<ResolvedPath
     let mut parts = trimmed.split('/');
     let first = parts.next().unwrap_or_default();
     let bytes = first.as_bytes();
-    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    let is_drive = (bytes.len() == 1 && bytes[0].is_ascii_alphabetic())
+        || (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':');
+    if is_drive {
         let drive = bytes[0].to_ascii_uppercase() as char;
         let mut win = format!("{drive}:\\");
         let mut first_seg = true;
@@ -218,13 +220,14 @@ pub fn resolve_windows_url(normalized_url_path: &str) -> io::Result<ResolvedPath
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         format!(
-            "Windows peer paths must start with a drive letter like /C:/...: {normalized_url_path}"
+            "Windows peer paths must start with a drive letter like /C/...: {normalized_url_path}"
         ),
     ))
 }
 
 /// Converts a Windows filesystem path (`C:\Users\me`) back into a normalized URL path
-/// (`/C:/Users/me`). Pure string logic, tested on both Linux and Windows.
+/// (`/C/Users/me`, colon-free so Windows clients never confuse a remote drive segment with a
+/// local `PrefixComponent` in `Path::join`). Pure string logic, tested on both Linux and Windows.
 pub fn windows_os_to_url(path: &str) -> Option<String> {
     let stripped = path.strip_prefix(r"\\?\").unwrap_or(path);
     let bytes = stripped.as_bytes();
@@ -234,9 +237,9 @@ pub fn windows_os_to_url(path: &str) -> Option<String> {
     let drive = bytes[0].to_ascii_uppercase() as char;
     let rest = stripped[2..].trim_start_matches(['\\', '/']);
     if rest.is_empty() {
-        return Some(format!("/{drive}:"));
+        return Some(format!("/{drive}"));
     }
-    let mut out = format!("/{drive}:");
+    let mut out = format!("/{drive}");
     for seg in rest.split(['\\', '/']).filter(|s| !s.is_empty()) {
         out.push('/');
         out.push_str(seg);
@@ -267,7 +270,9 @@ pub fn os_path_to_url(path: &Path, root_override: Option<&Path>) -> Option<Strin
     }
 }
 
-/// Lists available Windows drive roots (`C:`, `D:`, ...) as directory entries.
+/// Lists available Windows drive roots (`C`, `D`, ...) as directory entries (colon-free so
+/// Windows clients calling `Path::join(remote_url, name)` never treat a remote drive entry as a
+/// local Windows `PrefixComponent` that replaces the base URL).
 #[cfg(windows)]
 pub fn list_windows_drives() -> Vec<Entry> {
     let mut out = Vec::new();
@@ -275,7 +280,7 @@ pub fn list_windows_drives() -> Vec<Entry> {
         let drive = letter as char;
         let root = format!("{drive}:\\");
         if Path::new(&root).exists() {
-            out.push(Entry::new(format!("{drive}:"), EntryKind::Dir, 0, None, 0));
+            out.push(Entry::new(format!("{drive}"), EntryKind::Dir, 0, None, 0));
         }
     }
     out
@@ -310,8 +315,16 @@ mod tests {
             ResolvedPath::WindowsDriveRoot
         );
         assert_eq!(
+            resolve_windows_url("/c").unwrap(),
+            ResolvedPath::Fs(PathBuf::from(r"C:\"))
+        );
+        assert_eq!(
             resolve_windows_url("/c:").unwrap(),
             ResolvedPath::Fs(PathBuf::from(r"C:\"))
+        );
+        assert_eq!(
+            resolve_windows_url("/E/dev/arke_spotcobuild/日本語.txt").unwrap(),
+            ResolvedPath::Fs(PathBuf::from(r"E:\dev\arke_spotcobuild\日本語.txt"))
         );
         assert_eq!(
             resolve_windows_url("/E:/dev/arke_spotcobuild/日本語.txt").unwrap(),
@@ -319,10 +332,10 @@ mod tests {
         );
         assert!(resolve_windows_url("/not_a_drive/foo").is_err());
 
-        assert_eq!(windows_os_to_url(r"C:\").as_deref(), Some("/C:"));
+        assert_eq!(windows_os_to_url(r"C:\").as_deref(), Some("/C"));
         assert_eq!(
             windows_os_to_url(r"\\?\E:\dev\arke").as_deref(),
-            Some("/E:/dev/arke")
+            Some("/E/dev/arke")
         );
     }
 
