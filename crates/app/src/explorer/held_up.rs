@@ -100,10 +100,14 @@ impl Explorer {
                 return Some(detail.clone());
             }
         }
-        let why = self
-            .held_up
-            .why
-            .or_else(|| self.services.fs.held_up(&pending.path));
+        let why = self.held_up.why.or_else(|| {
+            matches!(
+                arke_core::site::site_of(&pending.path),
+                arke_core::site::Site::Server(url) if url.scheme.is_ssh_peer()
+            )
+            .then(|| self.services.fs.held_up(&pending.path))
+            .flatten()
+        });
         why.map(|why| match why {
             HeldUp::DeviceRereading => t!("info.device_rereading").into_owned(),
             HeldUp::PeerWaking => t!("ssh_peer.status_waking").into_owned(),

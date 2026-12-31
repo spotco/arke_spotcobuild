@@ -273,6 +273,7 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
             "recycle_bin",
             "shelf",
             "network",
+            "ssh_peers",
             "tabs"
         ]
     );
