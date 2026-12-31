@@ -2603,7 +2603,7 @@ impl Shell for RemoteShell {
                     self.remotes
                         .ssh_peer_terminal_command(&url)
                         .map_err(|err| match err {
-                            RemoteError::Unsupported => ShellError::Unsupported,
+                            RemoteError::Unsupported => ShellError::NotOnRemote,
                             other => ShellError::Io(std::io::Error::other(other.to_string())),
                         })?;
                 let spec = TerminalCommand {
@@ -2614,7 +2614,9 @@ impl Shell for RemoteShell {
                 };
                 self.inner.open_terminal_command(&spec)
             }
-            _ => Err(ShellError::Unsupported),
+            Site::Server(_) => Err(ShellError::NotOnRemote),
+            Site::Archive(_) => Err(ShellError::NotInArchive),
+            Site::Unknown => Err(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
         }
     }
     fn open_terminal_command(&self, command: &TerminalCommand) -> Result<(), ShellError> {

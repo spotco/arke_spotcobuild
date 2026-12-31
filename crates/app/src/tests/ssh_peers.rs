@@ -717,11 +717,11 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
         .unwrap();
     assert!(matches!(
         shell.open_terminal(Path::new("arke-ssh://no-term/home/spotco")),
-        Err(crate::shell::ShellError::Unsupported)
+        Err(crate::shell::ShellError::NotOnRemote)
     ));
     assert!(matches!(
         shell.open_terminal(Path::new("sftp://example.com/home/spotco")),
-        Err(crate::shell::ShellError::Unsupported)
+        Err(crate::shell::ShellError::NotOnRemote)
     ));
 
     let calls = fake.terminal_commands.lock().clone();
