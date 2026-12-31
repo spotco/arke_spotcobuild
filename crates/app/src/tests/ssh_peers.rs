@@ -647,3 +647,123 @@ fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
         "expanding drive C under Windows peer lists Users"
     );
 }
+
+/// "Open in Terminal" for `arke-ssh://` paths dispatches through `RemoteShell::open_terminal`
+/// into `Shell::open_terminal_command` ONLY when terminal args are configured in `ssh-peers.json`,
+/// and stays refused for unconfigured peers and non-SSH remotes.
+#[test]
+fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
+    use crate::shell::Shell as _;
+
+    let json = br#"{
+        "version": 1,
+        "enabled": true,
+        "default_terminal_args": ["--interactive-cwd-b64", "{dir_b64}"],
+        "peers": [
+            {
+                "id": "macbook2016",
+                "label": "macbook2016 (Linux)",
+                "command": "/bin/bash",
+                "args": ["/opt/ssh/macbook2016.sh"],
+                "peer_binary": "/home/spotco/.local/bin/arke-peer",
+                "start_path": "/home/spotco",
+                "env": { "PYTHONDONTWRITEBYTECODE": "1" }
+            },
+            {
+                "id": "asus2025",
+                "label": "asus2025 (Windows)",
+                "command": "/opt/ssh/asus2025.sh",
+                "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
+                "start_path": "/"
+            },
+            {
+                "id": "no-term",
+                "label": "No Terminal",
+                "command": "/opt/ssh/other.sh",
+                "terminal": { "enabled": false }
+            }
+        ]
+    }"#;
+    let reg = SshPeerRegistry::from_json_bytes(json, None, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let remotes = crate::remote_shell::test_remotes_with_ssh_peers(
+        SshPeersConfigSource::Explicit(reg),
+        tmp.path().to_path_buf(),
+    );
+    let fake = Arc::new(FakeShell::default());
+    let inner: Arc<dyn crate::shell::Shell> = fake.clone();
+    let shell = crate::remote_shell::RemoteShell::new(inner, Arc::clone(&remotes));
+
+    // Menu gating predicate: true only for peers with terminal enabled.
+    assert!(crate::remote_shell::ssh_peer_supports_terminal(
+        &remotes,
+        Path::new("arke-ssh://macbook2016/home/spotco")
+    ));
+    assert!(crate::remote_shell::ssh_peer_supports_terminal(
+        &remotes,
+        Path::new("arke-ssh://asus2025/E/dev")
+    ));
+    assert!(!crate::remote_shell::ssh_peer_supports_terminal(
+        &remotes,
+        Path::new("arke-ssh://no-term/home/spotco")
+    ));
+    assert!(!crate::remote_shell::ssh_peer_supports_terminal(
+        &remotes,
+        Path::new("sftp://example.com/home/spotco")
+    ));
+
+    // Open terminal on Linux peer, Windows peer subfolder, and Windows synthetic drives root.
+    shell
+        .open_terminal(Path::new("arke-ssh://macbook2016/home/spotco"))
+        .unwrap();
+    shell
+        .open_terminal(Path::new("arke-ssh://asus2025/E/dev"))
+        .unwrap();
+    shell
+        .open_terminal(Path::new("arke-ssh://asus2025/"))
+        .unwrap();
+
+    // Unconfigured peer and SFTP stay unsupported.
+    assert!(matches!(
+        shell.open_terminal(Path::new("arke-ssh://no-term/home/spotco")),
+        Err(crate::shell::ShellError::Unsupported)
+    ));
+    assert!(matches!(
+        shell.open_terminal(Path::new("sftp://example.com/home/spotco")),
+        Err(crate::shell::ShellError::Unsupported)
+    ));
+
+    let calls = fake.terminal_commands.lock().clone();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].title, "macbook2016 (Linux)");
+    assert_eq!(calls[0].program, std::ffi::OsString::from("/bin/bash"));
+    assert_eq!(
+        calls[0].args,
+        vec![
+            std::ffi::OsString::from("/opt/ssh/macbook2016.sh"),
+            std::ffi::OsString::from("--interactive-cwd-b64"),
+            std::ffi::OsString::from("L2hvbWUvc3BvdGNv"),
+        ]
+    );
+    assert_eq!(
+        calls[0].env,
+        vec![("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned())]
+    );
+
+    assert_eq!(calls[1].title, "asus2025 (Windows)");
+    assert_eq!(
+        calls[1].program,
+        std::ffi::OsString::from("/opt/ssh/asus2025.sh")
+    );
+    assert_eq!(
+        calls[1].args,
+        vec![
+            std::ffi::OsString::from("--interactive-cwd-b64"),
+            std::ffi::OsString::from("RTpcZGV2"),
+        ]
+    );
+
+    // Windows synthetic root `/` omits cwd args so it lands in remote home.
+    assert_eq!(calls[2].title, "asus2025 (Windows)");
+    assert!(calls[2].args.is_empty());
+}

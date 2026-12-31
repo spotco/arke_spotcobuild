@@ -51,7 +51,7 @@ use crate::shell::WindowRef;
 use crate::shell::{
     ClipboardFiles, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd, FileOp, Found,
     ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, PickRequest, Place, Placed,
-    RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, Undo,
+    RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, TerminalCommand, Undo,
 };
 
 /// Largest file opened from a server (it is downloaded first).
@@ -64,6 +64,12 @@ pub(crate) const STAGE_MAX: u64 = 512 * 1024 * 1024;
 /// the Windows shell asks [`on_disk`] or [`off_disk`].
 fn remote(path: &Path) -> Option<RemoteUrl> {
     RemoteUrl::from_path(path)
+}
+
+/// Whether `path` points at a configured `arke-ssh://` peer with "Open in Terminal" enabled
+/// (O(1), UI-thread safe, never connects or touches the network).
+pub(crate) fn ssh_peer_supports_terminal(remotes: &Remotes, path: &Path) -> bool {
+    remote(path).is_some_and(|url| remotes.ssh_peer_supports_terminal(&url))
 }
 
 /// Lets only a path on this PC's file system on to the Windows shell.
@@ -2590,8 +2596,29 @@ impl Shell for RemoteShell {
         self.inner.sets_default_app()
     }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
-        on_disk(dir)?;
-        self.inner.open_terminal(dir)
+        match site_of(dir) {
+            Site::Disk => self.inner.open_terminal(dir),
+            Site::Server(url) if url.scheme.is_ssh_peer() => {
+                let cmd =
+                    self.remotes
+                        .ssh_peer_terminal_command(&url)
+                        .map_err(|err| match err {
+                            RemoteError::Unsupported => ShellError::Unsupported,
+                            other => ShellError::Io(std::io::Error::other(other.to_string())),
+                        })?;
+                let spec = TerminalCommand {
+                    title: cmd.title,
+                    program: cmd.program.into(),
+                    args: cmd.args.into_iter().map(Into::into).collect(),
+                    env: cmd.env,
+                };
+                self.inner.open_terminal_command(&spec)
+            }
+            _ => Err(ShellError::Unsupported),
+        }
+    }
+    fn open_terminal_command(&self, command: &TerminalCommand) -> Result<(), ShellError> {
+        self.inner.open_terminal_command(command)
     }
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         on_disk(dir)?;

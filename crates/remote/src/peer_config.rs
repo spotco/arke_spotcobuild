@@ -25,7 +25,9 @@ use std::time::Duration;
 use arke_core::remote::RemoteUrl;
 use arke_peer::client::PeerConnState;
 use arke_peer::launch::{PeerLaunchSpec, RemoteShellKind};
-use arke_peer::path_map::normalize_url_path;
+use arke_peer::path_map::{ResolvedPath, normalize_url_path, resolve_windows_url};
+use arke_peer::proto::PeerOs;
+use base64::Engine as _;
 use serde::Deserialize;
 
 /// Environment variable pointing to an explicit `ssh-peers.json` (exclusive when set).
@@ -154,9 +156,36 @@ pub struct SshPeersFile {
     /// Default keepalive reply timeout in seconds.
     #[serde(default = "default_keepalive_timeout_secs")]
     pub default_keepalive_timeout_secs: u64,
+    /// Optional default launcher arguments appended when opening an interactive terminal in a
+    /// peer folder (supports `{dir}`, `{dir_b64}`, `{dir_sh}`). Disabled unless configured here
+    /// or per-peer.
+    #[serde(default)]
+    pub default_terminal_args: Option<Vec<String>>,
     /// Explicit configured SSH peers.
     #[serde(default)]
     pub peers: Vec<PeerEntryConfig>,
+}
+
+/// Optional per-peer interactive terminal launcher override inside `ssh-peers.json`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerTerminalConfig {
+    /// Whether "Open in Terminal" is enabled for this peer (defaults to `true` when present).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Optional launcher command override (defaults to the peer's `command`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Optional base arguments override (defaults to the peer's `args`).
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    /// Arguments appended for the target directory, supporting `{dir}`, `{dir_b64}`, `{dir_sh}`.
+    /// When omitted, inherits `default_terminal_args` (or empty if none).
+    #[serde(default)]
+    pub cwd_args: Option<Vec<String>>,
+    /// Extra environment variables merged on top of the peer's `env` (`ComSpec` forbidden).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 /// One peer entry inside `ssh-peers.json`.
@@ -206,6 +235,35 @@ pub struct PeerEntryConfig {
     /// Extra environment variables applied to the launcher child process (`ComSpec` forbidden).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Optional interactive terminal launcher configuration for "Open in Terminal".
+    #[serde(default)]
+    pub terminal: Option<PeerTerminalConfig>,
+}
+
+/// Validated, immutable interactive terminal launcher configuration for one peer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedPeerTerminal {
+    /// Launcher command string (relative paths already resolved against config parent dir).
+    pub command: String,
+    /// Fixed launcher arguments placed before `cwd_args`.
+    pub base_args: Vec<String>,
+    /// Arguments expanded and appended when a remote directory is targeted.
+    pub cwd_args: Vec<String>,
+    /// Merged validated environment variables.
+    pub env: Vec<(String, String)>,
+}
+
+/// Ready-to-spawn interactive terminal invocation resolved for a specific `arke-ssh://` folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerTerminalCommand {
+    /// Friendly window/tab title (e.g. peer label).
+    pub title: String,
+    /// Local launcher program to run inside the terminal.
+    pub program: String,
+    /// Expanded argv passed to `program`.
+    pub args: Vec<String>,
+    /// Environment variables for the launched command.
+    pub env: Vec<(String, String)>,
 }
 
 /// Validated, immutable runtime configuration for one enabled SSH peer.
@@ -237,6 +295,8 @@ pub struct ResolvedPeerConfig {
     pub keepalive_timeout: Duration,
     /// Validated extra environment variables.
     pub env: Vec<(String, String)>,
+    /// Optional validated "Open in Terminal" configuration.
+    pub terminal: Option<ResolvedPeerTerminal>,
 }
 
 impl ResolvedPeerConfig {
@@ -271,6 +331,8 @@ pub struct ConfiguredPeerInfo {
     pub endpoint: String,
     /// Current live connection state (O(1) snapshot).
     pub state: PeerConnState,
+    /// Whether "Open in Terminal" is configured for this peer.
+    pub supports_terminal: bool,
 }
 
 /// Validated in-memory registry of configured SSH peers.
@@ -469,6 +531,11 @@ fn parse_and_validate(bytes: &[u8], config_dir: Option<&Path>) -> Result<SshPeer
     if parsed.default_connect_timeout_secs == 0 {
         return Err("default_connect_timeout_secs must be >= 1".to_owned());
     }
+    if let Some(ref default_term_args) = parsed.default_terminal_args {
+        for arg in default_term_args {
+            validate_no_ctrl_strict("default_terminal_args", arg)?;
+        }
+    }
 
     let mut ordered_ids = Vec::new();
     let mut peers = HashMap::new();
@@ -565,7 +632,7 @@ fn parse_and_validate(bytes: &[u8], config_dir: Option<&Path>) -> Result<SshPeer
         for (k, v) in entry.env {
             validate_no_ctrl("env key", &k)?;
             validate_no_ctrl("env value", &v)?;
-            if k.is_empty() || k.contains('=') {
+            if k.is_empty() || k.contains('=') || k.starts_with('-') {
                 return Err(format!("peer {id:?}: invalid env key {k:?}"));
             }
             if k.eq_ignore_ascii_case("COMSPEC") {
@@ -595,6 +662,16 @@ fn parse_and_validate(bytes: &[u8], config_dir: Option<&Path>) -> Result<SshPeer
             .format_launch(&launch)
             .map_err(|msg| format!("peer {id:?}: invalid peer launch config: {msg}"))?;
 
+        let terminal = resolve_terminal_config(
+            &id,
+            &command,
+            &entry.args,
+            &env,
+            parsed.default_terminal_args.as_deref(),
+            entry.terminal,
+            config_dir,
+        )?;
+
         ordered_ids.push(id.clone());
         peers.insert(
             id.clone(),
@@ -612,6 +689,7 @@ fn parse_and_validate(bytes: &[u8], config_dir: Option<&Path>) -> Result<SshPeer
                 keepalive_interval,
                 keepalive_timeout,
                 env,
+                terminal,
             },
         );
     }
@@ -624,6 +702,268 @@ fn parse_and_validate(bytes: &[u8], config_dir: Option<&Path>) -> Result<SshPeer
         ordered_ids,
         peers,
         load_error: None,
+    })
+}
+
+fn validate_no_ctrl_strict(field: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!("{field} cannot contain control characters"));
+    }
+    Ok(())
+}
+
+/// Validates and resolves optional per-peer or file-default terminal configuration.
+fn resolve_terminal_config(
+    id: &str,
+    peer_command: &str,
+    peer_args: &[String],
+    peer_env: &[(String, String)],
+    default_terminal_args: Option<&[String]>,
+    override_cfg: Option<PeerTerminalConfig>,
+    config_dir: Option<&Path>,
+) -> Result<Option<ResolvedPeerTerminal>, String> {
+    match override_cfg {
+        None => {
+            let Some(cwd_args) = default_terminal_args else {
+                return Ok(None);
+            };
+            validate_no_ctrl_strict("terminal.command", peer_command)?;
+            for arg in peer_args {
+                validate_no_ctrl_strict("terminal.args", arg)?;
+            }
+            for (k, v) in peer_env {
+                validate_no_ctrl_strict("terminal.env key", k)?;
+                validate_no_ctrl_strict("terminal.env value", v)?;
+            }
+            Ok(Some(ResolvedPeerTerminal {
+                command: peer_command.to_owned(),
+                base_args: peer_args.to_vec(),
+                cwd_args: cwd_args.to_vec(),
+                env: peer_env.to_vec(),
+            }))
+        }
+        Some(term) => {
+            if !term.enabled {
+                return Ok(None);
+            }
+            let command = match term.command {
+                Some(raw) => {
+                    validate_no_ctrl_strict("terminal.command", &raw)?;
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        return Err(format!("peer {id:?}: terminal.command cannot be empty"));
+                    }
+                    resolve_relative_command(trimmed, config_dir)
+                }
+                None => {
+                    validate_no_ctrl_strict("terminal.command", peer_command)?;
+                    peer_command.to_owned()
+                }
+            };
+            let base_args = match term.args {
+                Some(args) => {
+                    for arg in &args {
+                        validate_no_ctrl_strict("terminal.args", arg)?;
+                    }
+                    args
+                }
+                None => {
+                    for arg in peer_args {
+                        validate_no_ctrl_strict("terminal.args", arg)?;
+                    }
+                    peer_args.to_vec()
+                }
+            };
+            let cwd_args = match term.cwd_args {
+                Some(args) => {
+                    for arg in &args {
+                        validate_no_ctrl_strict("terminal.cwd_args", arg)?;
+                    }
+                    args
+                }
+                None => default_terminal_args.map_or_else(Vec::new, ToOwned::to_owned),
+            };
+            let mut merged_env: BTreeMap<String, String> = peer_env.iter().cloned().collect();
+            for (k, v) in term.env {
+                validate_no_ctrl_strict("terminal.env key", &k)?;
+                validate_no_ctrl_strict("terminal.env value", &v)?;
+                if k.is_empty() || k.contains('=') || k.starts_with('-') {
+                    return Err(format!("peer {id:?}: invalid terminal.env key {k:?}"));
+                }
+                if k.eq_ignore_ascii_case("COMSPEC") {
+                    return Err(format!(
+                        "peer {id:?}: overriding ComSpec in terminal.env is forbidden"
+                    ));
+                }
+                merged_env.insert(k, v);
+            }
+            for (k, v) in &merged_env {
+                validate_no_ctrl_strict("terminal.env key", k)?;
+                validate_no_ctrl_strict("terminal.env value", v)?;
+            }
+            Ok(Some(ResolvedPeerTerminal {
+                command,
+                base_args,
+                cwd_args,
+                env: merged_env.into_iter().collect(),
+            }))
+        }
+    }
+}
+
+/// Whether `cfg` targets a Windows peer (from live `PeerOs`, explicit shell pref, or `.exe` binary).
+fn is_windows_peer(cfg: &ResolvedPeerConfig, live_os: Option<PeerOs>) -> bool {
+    if let Some(os) = live_os {
+        return os == PeerOs::Windows;
+    }
+    if matches!(
+        cfg.remote_shell,
+        RemoteShellPref::WindowsCmd | RemoteShellPref::PowerShell
+    ) {
+        return true;
+    }
+    cfg.launch.binary.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// Translates an `arke-ssh://` URL path into the remote native directory path, or `None` when
+/// targeting a synthetic Windows drives root (`arke-ssh://<win-peer>/`) so the terminal opens
+/// in the remote user's default home directory.
+pub fn resolve_peer_terminal_dir(
+    url_path: &str,
+    cfg: &ResolvedPeerConfig,
+    live_os: Option<PeerOs>,
+) -> Result<Option<String>, String> {
+    validate_no_ctrl_strict("remote path", url_path)?;
+
+    if let Some(ref root) = cfg.launch.root {
+        // Check raw segments across both `/` and `\` before normalization so backslash traversal
+        // or drive/ADS colon segments cannot bypass confinement.
+        for seg in url_path.split(['/', '\\']) {
+            if seg == ".." {
+                return Err("remote path escapes configured remote_root".to_owned());
+            }
+            if seg.contains(':') {
+                return Err("remote path segment under remote_root cannot contain ':'".to_owned());
+            }
+        }
+        let norm = normalize_url_path(url_path).map_err(|e| e.to_string())?;
+        let rel = norm.trim_start_matches('/');
+        if rel.is_empty() {
+            return Ok(Some(root.clone()));
+        }
+        let sep = if root.contains('\\') || is_windows_peer(cfg, live_os) {
+            '\\'
+        } else {
+            '/'
+        };
+        let mut out = root.trim_end_matches(['/', '\\']).to_owned();
+        if out.len() == 2 && out.as_bytes()[0].is_ascii_alphabetic() && out.as_bytes()[1] == b':' {
+            out.push('\\');
+        } else if !out.ends_with(sep) {
+            out.push(sep);
+        }
+        if sep == '\\' {
+            out.push_str(&rel.replace('/', "\\"));
+        } else {
+            out.push_str(rel);
+        }
+        return Ok(Some(out));
+    }
+
+    let norm = normalize_url_path(url_path).map_err(|e| e.to_string())?;
+
+    if is_windows_peer(cfg, live_os) {
+        return match resolve_windows_url(&norm).map_err(|e| e.to_string())? {
+            ResolvedPath::WindowsDriveRoot => Ok(None),
+            ResolvedPath::Fs(path) => Ok(Some(path.to_string_lossy().into_owned())),
+        };
+    }
+
+    // Explicit `/C:` / `/C:/...` drive syntax only when OS is not yet confirmed as non-Windows.
+    if live_os.is_none() {
+        let bytes = norm.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+            && (bytes.len() == 3 || bytes[3] == b'/')
+        {
+            return match resolve_windows_url(&norm).map_err(|e| e.to_string())? {
+                ResolvedPath::WindowsDriveRoot => Ok(None),
+                ResolvedPath::Fs(path) => Ok(Some(path.to_string_lossy().into_owned())),
+            };
+        }
+    }
+
+    Ok(Some(norm))
+}
+
+fn posix_single_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push_str("'\"'\"'");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Single-pass placeholder substitution so substituted directory text (e.g. a folder literally
+/// named `{dir}`) is never re-scanned or substituted again.
+fn expand_terminal_template(template: &str, dir: &str, dir_b64: &str, dir_sh: &str) -> String {
+    let mut out = String::with_capacity(template.len() + dir.len());
+    let mut rest = template;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("{dir_b64}") {
+            out.push_str(dir_b64);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{dir_sh}") {
+            out.push_str(dir_sh);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{dir}") {
+            out.push_str(dir);
+            rest = after;
+        } else {
+            let mut chars = rest.chars();
+            if let Some(ch) = chars.next() {
+                out.push(ch);
+                rest = chars.as_str();
+            }
+        }
+    }
+    out
+}
+
+/// Builds the ready-to-spawn [`PeerTerminalCommand`] for `cfg` at `url_path`.
+pub fn build_peer_terminal_command(
+    cfg: &ResolvedPeerConfig,
+    url_path: &str,
+    live_os: Option<PeerOs>,
+) -> Result<PeerTerminalCommand, String> {
+    let term = cfg
+        .terminal
+        .as_ref()
+        .ok_or_else(|| format!("peer {:?} has no terminal configuration", cfg.id))?;
+    let (program, mut args) =
+        crate::ssh_peer::resolve_launcher_argv(&term.command, &term.base_args, cfg.config_dir.as_deref())
+            .map_err(|err| format!("peer {:?}: {err}", cfg.id))?;
+    let remote_dir = resolve_peer_terminal_dir(url_path, cfg, live_os)?;
+    if let Some(dir) = remote_dir {
+        let dir_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(dir.as_bytes());
+        let dir_sh = posix_single_quote(&dir);
+        for template in &term.cwd_args {
+            args.push(expand_terminal_template(template, &dir, &dir_b64, &dir_sh));
+        }
+    }
+    Ok(PeerTerminalCommand {
+        title: cfg.label.clone(),
+        program,
+        args,
+        env: term.env.clone(),
     })
 }
 
@@ -795,5 +1135,192 @@ mod tests {
             p.open_url().to_string(),
             "arke-ssh://asus2025/C:/Users/spotco"
         );
+        assert!(p.terminal.is_none());
+    }
+
+    #[test]
+    fn terminal_config_inherits_defaults_expands_placeholders_and_handles_windows_roots() {
+        let reg = SshPeerRegistry::from_json_bytes(
+            br#"{
+                "version": 1,
+                "enabled": true,
+                "default_terminal_args": ["--interactive-cwd-b64", "{dir_b64}"],
+                "peers": [
+                    {
+                        "id": "macbook2016",
+                        "label": "macbook2016 (Linux)",
+                        "command": "/bin/bash",
+                        "args": ["/home/spotco/dev/sptmp2_network_computers/ssh/unix/macbook2016.sh"],
+                        "peer_binary": "/home/spotco/.local/bin/arke-peer",
+                        "start_path": "/home/spotco",
+                        "env": { "PYTHONDONTWRITEBYTECODE": "1" }
+                    },
+                    {
+                        "id": "asus2025",
+                        "label": "asus2025 (Windows)",
+                        "command": "/home/spotco/dev/sptmp2_network_computers/ssh/unix/asus2025.sh",
+                        "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
+                        "start_path": "/"
+                    },
+                    {
+                        "id": "no-term",
+                        "command": "/bin/true",
+                        "terminal": { "enabled": false }
+                    }
+                ]
+            }"#,
+            None,
+            None,
+        );
+        assert!(reg.is_active(), "{:?}", reg.load_error);
+
+        // Linux peer expands POSIX dir to URL-safe base64.
+        let mb = reg.peers.get("macbook2016").unwrap();
+        let cmd =
+            build_peer_terminal_command(mb, "/home/spotco/my dir", Some(PeerOs::Linux)).unwrap();
+        assert_eq!(cmd.title, "macbook2016 (Linux)");
+        assert_eq!(cmd.program, "/bin/bash");
+        let expected_b64 =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/home/spotco/my dir");
+        assert_eq!(
+            cmd.args,
+            vec![
+                "/home/spotco/dev/sptmp2_network_computers/ssh/unix/macbook2016.sh",
+                "--interactive-cwd-b64",
+                &expected_b64,
+            ]
+        );
+        assert_eq!(
+            cmd.env,
+            vec![("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned())]
+        );
+
+        // Windows peer converts both `/E/dev/sub` (colon-free peer format) and `/E:/dev/sub`,
+        // plus `/C` -> `C:\`.
+        let win = reg.peers.get("asus2025").unwrap();
+        let cmd_colon_free = build_peer_terminal_command(win, "/E/dev/sub", None).unwrap();
+        let expected_win =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br"E:\dev\sub");
+        assert_eq!(
+            cmd_colon_free.args,
+            vec!["--interactive-cwd-b64", expected_win.as_str()]
+        );
+
+        let cmd_sub = build_peer_terminal_command(win, "/E:/dev/sub", None).unwrap();
+        assert_eq!(
+            cmd_sub.args,
+            vec!["--interactive-cwd-b64", expected_win.as_str()]
+        );
+
+        let cmd_drive = build_peer_terminal_command(win, "/C", None).unwrap();
+        let expected_drive = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br"C:\");
+        assert_eq!(
+            cmd_drive.args,
+            vec!["--interactive-cwd-b64", expected_drive.as_str()]
+        );
+
+        // Linux peer keeps `/C` as a normal POSIX directory `/C` (not a Windows drive).
+        let cmd_linux_c = build_peer_terminal_command(mb, "/C", Some(PeerOs::Linux)).unwrap();
+        let expected_linux_c = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/C");
+        assert_eq!(
+            cmd_linux_c.args.last().map(String::as_str),
+            Some(expected_linux_c.as_str())
+        );
+
+        // Synthetic Windows drives root `/` omits cwd_args so terminal lands in remote home.
+        let cmd_root = build_peer_terminal_command(win, "/", None).unwrap();
+        assert!(cmd_root.args.is_empty());
+
+        // Opt-out peer has no terminal.
+        let no_term = reg.peers.get("no-term").unwrap();
+        assert!(no_term.terminal.is_none());
+        assert!(build_peer_terminal_command(no_term, "/", None).is_err());
+
+        // Confirmed Linux peer keeps literal `/C:` as POSIX path (does not rewrite to `C:\`).
+        let cmd_linux_colon = build_peer_terminal_command(mb, "/C:", Some(PeerOs::Linux)).unwrap();
+        let expected_linux_colon =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/C:");
+        assert_eq!(
+            cmd_linux_colon.args.last().map(String::as_str),
+            Some(expected_linux_colon.as_str())
+        );
+
+        // Single-pass template expansion prevents `{dir_sh}` -> `{dir}` re-substitution injection.
+        let sh_reg = SshPeerRegistry::from_json_bytes(
+            br#"{
+                "version": 1,
+                "enabled": true,
+                "peers": [{
+                    "id": "rawssh",
+                    "command": "ssh",
+                    "terminal": {
+                        "args": ["-tt", "u@h"],
+                        "cwd_args": ["cd -- {dir_sh} && exec $SHELL -l"]
+                    }
+                }]
+            }"#,
+            None,
+            None,
+        );
+        let rawssh = sh_reg.peers.get("rawssh").unwrap();
+        let injected =
+            build_peer_terminal_command(rawssh, "/tmp/{dir}';id;'", Some(PeerOs::Linux)).unwrap();
+        assert_eq!(
+            injected.args.last().map(String::as_str),
+            Some("cd -- '/tmp/{dir}'\"'\"';id;'\"'\"'' && exec $SHELL -l")
+        );
+
+        // `remote_root` rejects backslash traversal and colon segments; control chars & leading `-` env keys rejected.
+        let jailed_reg = SshPeerRegistry::from_json_bytes(
+            br#"{
+                "version": 1,
+                "enabled": true,
+                "default_terminal_args": ["--interactive-cwd", "{dir}"],
+                "peers": [{
+                    "id": "jailed",
+                    "command": "/bin/true",
+                    "remote_root": "/srv/jail"
+                }]
+            }"#,
+            None,
+            None,
+        );
+        let jailed = jailed_reg.peers.get("jailed").unwrap();
+        assert!(build_peer_terminal_command(jailed, r"/foo\..\..\etc", Some(PeerOs::Linux)).is_err());
+        assert!(build_peer_terminal_command(jailed, "/C:evil", Some(PeerOs::Linux)).is_err());
+        assert!(build_peer_terminal_command(jailed, "/ok\x1bdir", Some(PeerOs::Linux)).is_err());
+
+        // Relative launcher paths without config_dir fail closed (never resolve against CWD).
+        let rel_reg = SshPeerRegistry::from_json_bytes(
+            br#"{
+                "version": 1,
+                "enabled": true,
+                "default_terminal_args": ["--interactive-cwd-b64", "{dir_b64}"],
+                "peers": [{
+                    "id": "rel",
+                    "command": "./relative-launcher.sh"
+                }]
+            }"#,
+            None,
+            None,
+        );
+        let rel = rel_reg.peers.get("rel").unwrap();
+        assert!(build_peer_terminal_command(rel, "/", Some(PeerOs::Linux)).is_err());
+
+        // Leading `-` env keys are rejected so `/usr/bin/env` cannot interpret them as flags.
+        let bad_env = SshPeerRegistry::from_json_bytes(
+            br#"{
+                "version": 1,
+                "enabled": true,
+                "peers": [{
+                    "id": "badenv",
+                    "command": "/bin/true",
+                    "env": { "-u": "PATH" }
+                }]
+            }"#,
+            None,
+            None,
+        );
+        assert!(!bad_env.is_active());
     }
 }

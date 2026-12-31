@@ -332,16 +332,21 @@ fn anchor_program(program: String, config_dir: Option<&Path>) -> io::Result<Stri
 ///   tokenized with a deterministic zero-shell-expansion parser.
 /// - Any relative path program (containing `/`, `\`, or leading `.`) is unconditionally anchored
 ///   to `cfg.config_dir` and NEVER resolved against untrusted process CWD.
-pub fn resolve_command_argv(cfg: &ResolvedPeerConfig) -> io::Result<(String, Vec<String>)> {
-    let config_dir = cfg.config_dir.as_deref();
-    if !cfg.args.is_empty() {
-        let program = anchor_program(cfg.command.clone(), config_dir)?;
-        return Ok((program, cfg.args.clone()));
+/// Resolves an arbitrary launcher command + optional explicit args, anchoring relative paths to
+/// `config_dir` (never process CWD) and deterministically tokenizing `command` when `args` is empty.
+pub(crate) fn resolve_launcher_argv(
+    command: &str,
+    args: &[String],
+    config_dir: Option<&Path>,
+) -> io::Result<(String, Vec<String>)> {
+    if !args.is_empty() {
+        let program = anchor_program(command.to_owned(), config_dir)?;
+        return Ok((program, args.to_vec()));
     }
     // Check absolute path or config_dir-anchored file directly (never probe process CWD!).
-    let raw_path = Path::new(&cfg.command);
+    let raw_path = Path::new(command);
     if raw_path.is_absolute() && raw_path.is_file() {
-        return Ok((cfg.command.clone(), Vec::new()));
+        return Ok((command.to_owned(), Vec::new()));
     }
     if !raw_path.is_absolute()
         && let Some(dir) = config_dir
@@ -351,7 +356,7 @@ pub fn resolve_command_argv(cfg: &ResolvedPeerConfig) -> io::Result<(String, Vec
             return Ok((joined.to_string_lossy().into_owned(), Vec::new()));
         }
     }
-    let mut tokens = tokenize_command_line(&cfg.command)?;
+    let mut tokens = tokenize_command_line(command)?;
     if tokens.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -360,6 +365,12 @@ pub fn resolve_command_argv(cfg: &ResolvedPeerConfig) -> io::Result<(String, Vec
     }
     let program = anchor_program(tokens.remove(0), config_dir)?;
     Ok((program, tokens))
+}
+
+/// Resolves the configured peer's launcher command and arguments (`command` + `args`),
+/// anchoring relative paths to `cfg.config_dir` (never process CWD).
+pub fn resolve_command_argv(cfg: &ResolvedPeerConfig) -> io::Result<(String, Vec<String>)> {
+    resolve_launcher_argv(&cfg.command, &cfg.args, cfg.config_dir.as_deref())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1405,6 +1416,7 @@ mod tests {
             keepalive_interval: None,
             keepalive_timeout: Duration::from_secs(15),
             env: Vec::new(),
+            terminal: None,
         };
         let (prog, args) = resolve_command_argv(&cfg).unwrap();
         assert_eq!(prog, script.to_string_lossy());

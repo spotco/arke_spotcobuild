@@ -61,6 +61,7 @@ pub use hub::{
     NoProgress, PeerStateEvent, PeerStateReceiver, Remotes, RemotesConfig, TransferSink,
 };
 pub use peer_config::{
-    ConfiguredPeerInfo, RemoteShellPref, ResolvedPeerConfig, SshPeerRegistry, SshPeersConfigSource,
+    ConfiguredPeerInfo, PeerTerminalCommand, RemoteShellPref, ResolvedPeerConfig,
+    ResolvedPeerTerminal, SshPeerRegistry, SshPeersConfigSource,
 };
 pub use routing::RoutingFs;

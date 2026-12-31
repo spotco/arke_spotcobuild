@@ -675,7 +675,9 @@ impl Explorer {
         } else if off_disk {
             let remotes = &self.services.remotes;
             let allows = place.and_then(|place| crate::remote_shell::device_allows(remotes, place));
-            phone_menu(remote_menu(entries), allows)
+            let ssh_terminal = place
+                .is_some_and(|place| crate::remote_shell::ssh_peer_supports_terminal(remotes, place));
+            phone_menu(remote_menu_for(entries, ssh_terminal), allows)
         } else {
             self.without_empty_more_options(entries, &targets)
         };
@@ -1856,7 +1858,19 @@ const fn local_only(command: &MenuCommand) -> bool {
 /// The menu for items on a server: without local-only commands and "Show more options" (the
 /// Windows menu needs local files). Arke's own submenus lose theirs too ("New" › "Shortcut").
 pub(crate) fn remote_menu(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    menu_without(entries, local_only)
+    remote_menu_for(entries, false)
+}
+
+/// Like [`remote_menu`], optionally retaining [`MenuCommand::OpenTerminal`] for configured
+/// `arke-ssh://` peers whose `ssh-peers.json` enables interactive terminal launching.
+pub(crate) fn remote_menu_for(entries: Vec<MenuEntry>, allow_terminal: bool) -> Vec<MenuEntry> {
+    if allow_terminal {
+        menu_without(entries, |c| {
+            local_only(c) && !matches!(c, MenuCommand::OpenTerminal)
+        })
+    } else {
+        menu_without(entries, local_only)
+    }
 }
 
 /// Commands that put something into the folder.

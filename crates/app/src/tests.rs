@@ -527,6 +527,8 @@ struct FakeShell {
     ran: Mutex<Vec<(String, PathBuf)>>,
     /// Folders a terminal was opened in.
     terminals: Mutex<Vec<PathBuf>>,
+    /// Remote/custom terminal commands opened (`Shell::open_terminal_command`).
+    terminal_commands: Mutex<Vec<crate::shell::TerminalCommand>>,
     /// A terminal and File Explorer can't be started.
     refuse_programs: std::sync::atomic::AtomicBool,
     /// When dragging out to another app, simulate dragging back into Arke.
@@ -1934,6 +1936,21 @@ impl Shell for FakeShell {
             return Err(ShellError::Unsupported);
         }
         self.terminals.lock().push(dir.to_path_buf());
+        Ok(())
+    }
+
+    fn open_terminal_command(
+        &self,
+        command: &crate::shell::TerminalCommand,
+    ) -> Result<(), ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_terminal_command called on the UI thread"
+        );
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
+        self.terminal_commands.lock().push(command.clone());
         Ok(())
     }
 
