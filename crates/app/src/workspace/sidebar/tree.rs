@@ -37,7 +37,7 @@ use crate::workspace::sidebar_keys::{Expand, NavRow};
 use crate::workspace::{TooltipBelowExt as _, Workspace};
 
 /// One tree indent level.
-fn tree_indent() -> gpui::Pixels {
+pub(super) fn tree_indent() -> gpui::Pixels {
     crate::theme::scaled_px(16.)
 }
 /// Drive usage bar: a hairline under the label, inside the row (a drive's row is a little taller,
@@ -160,7 +160,7 @@ impl Tree {
 
     /// The row's cue, if `path` in the tree under the favorites (`favorite`) or This PC was just
     /// toggled.
-    fn cue_of(&self, path: &Path, favorite: bool) -> Option<&crate::motion::Cue> {
+    pub(super) fn cue_of(&self, path: &Path, favorite: bool) -> Option<&crate::motion::Cue> {
         (self.cue.0.as_deref() == Some(path) && self.cue_fav == favorite).then_some(&self.cue.1)
     }
 
@@ -666,6 +666,9 @@ impl Sidebar {
                     expand: (!leaf).then(|| -> Expand {
                         Rc::new(move |this, want, cx| {
                             if this.sidebar.read(cx).tree.is_open(&at, favorite) != want {
+                                if want {
+                                    this.allow_ssh_peer_connect(&at);
+                                }
                                 this.toggle_expand(at.to_path_buf(), favorite, cx);
                             }
                         })
@@ -829,7 +832,7 @@ impl Sidebar {
 
     /// Expand chevron: right when collapsed, down when expanded. `cue`: just toggled, so it turns.
     /// `path` is the row's own copy, shared with its other handlers.
-    fn tree_chevron(
+    pub(super) fn tree_chevron(
         path: Rc<Path>,
         depth: usize,
         favorite: bool,
@@ -1129,7 +1132,7 @@ fn has_subfolder(fs: &dyn arke_core::Fs, dir: &Path, hiding: Hiding) -> bool {
 
 /// What a folder is called under its parent: its name, also a share's under its server
 /// (`\\nas\docs` is a root, so [`display_name`] gives all of it).
-fn child_name(path: &Path) -> String {
+pub(super) fn child_name(path: &Path) -> String {
     let name = display_name(path);
     match name.strip_prefix(r"\\").map(|s| s.trim_end_matches('\\')) {
         Some(share) => share.rsplit('\\').next().unwrap_or(share).to_owned(),
@@ -1157,8 +1160,18 @@ fn list_subfolders(
                 .shares(server)
                 .map_or_default(|shares| arke_core::net::share_entries(&shares))
         } else {
-            fs.read_dir(dir)
-                .map_or_default(|iter| iter.filter_map(Result::ok).collect())
+            match fs.read_dir(dir) {
+                Ok(iter) => iter.filter_map(Result::ok).collect(),
+                Err(err)
+                    if matches!(
+                        arke_core::site::site_of(dir),
+                        arke_core::site::Site::Server(_)
+                    ) =>
+                {
+                    return Err((err.to_string(), arke_core::net::FailKind::Offline));
+                }
+                Err(_) => Vec::new(),
+            }
         };
     let mut folders: Vec<arke_core::Entry> = entries
         .into_iter()
@@ -1169,7 +1182,7 @@ fn list_subfolders(
     folders.truncate(TREE_MAX_CHILDREN);
     let dirs: Vec<PathBuf> = folders
         .iter()
-        .map(|e| arke_core::site::canonical(dir.join(&*e.name)))
+        .map(|e| arke_core::site::join_child(dir, &e.name))
         .collect();
     // Subfolders without nested folders get no chevron.
     let leaves = if local {
@@ -1319,7 +1332,7 @@ pub(super) fn cut_off(
 }
 
 /// Placeholder row while a tree node is listing its children.
-fn loading_row(indent: Pixels) -> AnyElement {
+pub(super) fn loading_row(indent: Pixels) -> AnyElement {
     div()
         .flex_none()
         .h(theme::h_row_side())
@@ -1451,7 +1464,7 @@ impl Workspace {
             .collect();
         let new: Vec<PathBuf> = new
             .iter()
-            .map(|n| arke_core::site::canonical(dir.join(&**n)))
+            .map(|n| arke_core::site::join_child(dir, n))
             .collect();
         self.tree_folders_changed(&gone, &new, cx);
     }

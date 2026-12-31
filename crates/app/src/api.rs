@@ -112,6 +112,8 @@ pub(crate) enum Request {
         selection: bool,
     },
     Commands,
+    /// Live SSH Peers store + config status (`{"v":1,"cmd":"ssh_peers"}`).
+    SshPeers,
     Open {
         path: PathBuf,
         new_tab: bool,
@@ -264,6 +266,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Request, ApiError> {
             Some(_) => Err(bad("\"selection\" is not true or false")),
         },
         "commands" => Ok(Request::Commands),
+        "ssh_peers" => Ok(Request::SshPeers),
         "open" => parse_open(object),
         "run" => match object.get("id") {
             Some(Value::String(id)) => Ok(Request::Run { id: id.clone() }),
@@ -407,6 +410,7 @@ pub(crate) fn encode_request(request: &Request) -> String {
             json!({ "v": VERSION, "cmd": "state", "selection": false })
         }
         Request::Commands => json!({ "v": VERSION, "cmd": "commands" }),
+        Request::SshPeers => json!({ "v": VERSION, "cmd": "ssh_peers" }),
         Request::Open {
             path,
             new_tab,
@@ -692,6 +696,7 @@ fn respond(
     match request {
         Request::State { selection } => Ok((state_json(&env.snapshot(), selection), None)),
         Request::Commands => Ok((commands_json(), None)),
+        Request::SshPeers => Ok((ssh_peers_json(), None)),
         Request::FreshRedraw => Ok((ok_json(), Some(Action::FreshRedraw))),
         Request::Search(search) => {
             // A `WM_COPYDATA` is answered in the window procedure, on the UI thread, which a
@@ -1265,6 +1270,29 @@ struct Published {
 
 /// Each workspace window's state, by GPUI window id.
 static WINDOWS: Mutex<BTreeMap<u64, Published>> = Mutex::new(BTreeMap::new());
+static SSH_PEERS: Mutex<Option<Value>> = Mutex::new(None);
+
+/// Publishes the running process's live SSH Peers store snapshot for `arke --api '{"v":1,"cmd":"ssh_peers"}'`.
+pub(crate) fn publish_ssh_peers(snapshot: Value) {
+    *SSH_PEERS.lock() = Some(snapshot);
+}
+
+fn ssh_peers_json() -> Value {
+    let live = SSH_PEERS.lock().clone();
+    if let Some(mut out) = live {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("v".to_owned(), json!(VERSION));
+            obj.insert("running".to_owned(), json!(true));
+        }
+        return out;
+    }
+    let mut out = crate::cli::ssh_peers_static_json();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("v".to_owned(), json!(VERSION));
+        obj.insert("running".to_owned(), json!(false));
+    }
+    out
+}
 
 /// The pane is showing search results.
 fn searching(explorer: &Explorer) -> bool {

@@ -91,7 +91,7 @@ fn handshake_error(err: &russh::Error) -> RemoteError {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     known: Arc<KnownHosts>,
     pattern: String,
     /// Why the host key was refused, read after the handshake fails.
@@ -148,12 +148,13 @@ async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -
         .unwrap_or(Err(RemoteError::Timeout))
 }
 
-/// Connects and signs in.
-pub(crate) async fn connect(
+/// Connects over TCP, verifies the server's host key against `known`, and authenticates with
+/// `auth`. Shared by both SFTP (`sftp://`) and SSH Arke peers (`arke-ssh://`).
+pub(crate) async fn connect_ssh(
     url: &RemoteUrl,
     auth: &SshAuth,
     known: Arc<KnownHosts>,
-) -> RemoteResult<SftpConn> {
+) -> RemoteResult<Handle<Client>> {
     let user = url.user.clone().ok_or(RemoteError::NeedsLogin)?;
     let host = url.host.clone();
     let addrs: Vec<std::net::SocketAddr> = timed(CONNECT_TIMEOUT, async {
@@ -161,7 +162,7 @@ pub(crate) async fn connect(
             .await
             .map(Iterator::collect)
             .map_err(|e| {
-                log::info!("sftp: {host} not found: {e}");
+                log::info!("ssh: {host} not found: {e}");
                 RemoteError::NoSuchHost(host.clone())
             })
     })
@@ -170,7 +171,7 @@ pub(crate) async fn connect(
         tokio::net::TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| {
-                log::info!("sftp: can't connect to {}: {e}", url.host_port());
+                log::info!("ssh: can't connect to {}: {e}", url.host_port());
                 RemoteError::Unreachable(url.host_port())
             })
     })
@@ -195,12 +196,25 @@ pub(crate) async fn connect(
             Err(err) => {
                 let refused = refused.lock().take();
                 return Err(refused.unwrap_or_else(|| {
-                    log::info!("sftp: no handshake with {}: {err}", url.host_port());
+                    log::info!("ssh: no handshake with {}: {err}", url.host_port());
                     handshake_error(&err)
                 }));
             }
         };
         sign_in(&mut handle, &user, auth).await?;
+        Ok(handle)
+    })
+    .await
+}
+
+/// Connects and opens an SFTP subsystem session.
+pub(crate) async fn connect(
+    url: &RemoteUrl,
+    auth: &SshAuth,
+    known: Arc<KnownHosts>,
+) -> RemoteResult<SftpConn> {
+    let handle = connect_ssh(url, auth, known).await?;
+    timed(HANDSHAKE_TIMEOUT, async {
         let channel = handle.channel_open_session().await.map_err(ssh_error)?;
         channel
             .request_subsystem(true, "sftp")
@@ -215,7 +229,7 @@ pub(crate) async fn connect(
     .await
 }
 
-fn ssh_error(err: russh::Error) -> RemoteError {
+pub(crate) fn ssh_error(err: russh::Error) -> RemoteError {
     match err {
         russh::Error::Disconnect | russh::Error::HUP | russh::Error::SendError => RemoteError::Lost,
         other => RemoteError::Server(other.to_string()),

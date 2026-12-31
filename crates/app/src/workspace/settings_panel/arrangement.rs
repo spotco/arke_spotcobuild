@@ -30,13 +30,14 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
         .key_stop()
         .track_focus(&panel.layout_edit_focus)
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SettingsEvent::EditLayout)));
+    let ssh_peers = crate::ssh_peers::is_enabled(cx);
     let reset = Button::new(
         "settings-layout-reset",
         t!("settings.layout_reset").into_owned(),
     )
     .in_row()
     .key_stop()
-    .disabled(layout::is_all_builtin(p.s))
+    .disabled(layout::is_all_builtin_for(p.s, ssh_peers))
     .track_focus(&panel.layout_reset_focus)
     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.reset_layout(window, cx)));
     let buttons = two_controls(edit, theme::s_8(), reset);
@@ -44,7 +45,7 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
     let undo = panel.layout_undo.is_some().then(|| undo_line(panel, cx));
     let hidden: Vec<Item> = AREAS
         .iter()
-        .flat_map(|area| layout::hidden_items(*area, p.s))
+        .flat_map(|area| layout::active_hidden_items(*area, p.s, ssh_peers))
         .collect();
     let heading = (!hidden.is_empty()).then(|| {
         div()

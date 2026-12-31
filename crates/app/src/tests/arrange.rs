@@ -273,6 +273,7 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
             "recycle_bin",
             "shelf",
             "network",
+            "ssh_peers",
             "tabs"
         ]
     );
@@ -302,7 +303,8 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
             "shelf",
             "this_pc",
             "tabs",
-            "network"
+            "network",
+            "ssh_peers"
         ]
     );
     assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 3, 5)));

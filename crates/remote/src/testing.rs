@@ -33,6 +33,22 @@ pub const PASSWORD: &str = "correct horse";
 struct Ssh {
     root: PathBuf,
     channels: HashMap<ChannelId, Channel<Msg>>,
+    peer_delay: Option<std::time::Duration>,
+    /// When set, the server drops active SSH peer channels once flipped (for disconnect tests).
+    drop_peers: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Number of `exec_request` peer sessions launched (observable by tests).
+    peer_sessions: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+/// Optional fault/latency knobs for [`serve_ssh_peer_with`].
+#[derive(Clone, Default)]
+pub struct PeerServerOptions {
+    /// Artificial delay per streamed listing batch / folder-size step.
+    pub inject_delay: Option<std::time::Duration>,
+    /// Flipping this to `true` forcibly drops active peer channels to simulate network loss.
+    pub drop_peers: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Counter incremented every time a client opens a new SSH peer `exec` session.
+    pub peer_sessions: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl russh::server::Handler for Ssh {
@@ -75,6 +91,146 @@ impl russh::server::Handler for Ssh {
             }
             _ => session.channel_failure(id)?,
         }
+        Ok(())
+    }
+
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let cmd = String::from_utf8_lossy(data);
+        let Some(mut channel) = self.channels.remove(&id) else {
+            session.channel_failure(id)?;
+            return Ok(());
+        };
+        if !cmd.contains("arke-peer") || !cmd.contains("--stdio") {
+            let _ = channel
+                .extended_data(1, b"unknown exec command\n".as_slice())
+                .await;
+            let _ = channel.exit_status(127).await;
+            let _ = channel.close().await;
+            session.channel_success(id)?;
+            return Ok(());
+        }
+        if let Some(counter) = &self.peer_sessions {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        session.channel_success(id)?;
+
+        let root = self.root.clone();
+        let delay = self.peer_delay;
+        let drop_flag = self.drop_peers.clone();
+        let (c2s_tx, c2s_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        let (s2c_tx, s2c_rx) = flume::bounded::<Vec<u8>>(64);
+
+        // Run the real headless `arke-peer` server loop on a background thread.
+        std::thread::spawn(move || {
+            let reader = TestPipeReader {
+                rx: c2s_rx,
+                buf: Vec::new(),
+                pos: 0,
+            };
+            let writer = TestPipeWriter { tx: s2c_tx };
+            let cfg = arke_peer::server::ServerConfig {
+                root_override: Some(root),
+                inject_delay: delay,
+            };
+            let _ = arke_peer::server::serve_stdio(
+                reader,
+                writer,
+                Arc::new(arke_core::fs::RealFs),
+                cfg,
+            );
+        });
+
+        // Pump bytes between the encrypted SSH channel and the peer server thread.
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(20));
+            loop {
+                tokio::select! {
+                    msg = channel.wait() => {
+                        match msg {
+                            Some(russh::ChannelMsg::Data { data }) => {
+                                if c2s_tx.send(data.to_vec()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => {
+                                break;
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    out = s2c_rx.recv_async() => {
+                        if let Ok(bytes) = out {
+                            if channel.data(&bytes[..]).await.is_err() {
+                                break;
+                            }
+                        } else {
+                            let _ = channel.eof().await;
+                            let _ = channel.exit_status(0).await;
+                            let _ = channel.close().await;
+                            break;
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        if drop_flag
+                            .as_ref()
+                            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+                        {
+                            let _ = channel.close().await;
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
+struct TestPipeReader {
+    rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl std::io::Read for TestPipeReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.pos >= self.buf.len() {
+            match self.rx.blocking_recv() {
+                Some(chunk) => {
+                    self.buf = chunk;
+                    self.pos = 0;
+                }
+                None => return Ok(0),
+            }
+        }
+        let avail = &self.buf[self.pos..];
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+struct TestPipeWriter {
+    tx: flume::Sender<Vec<u8>>,
+}
+
+impl std::io::Write for TestPipeWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        self.tx
+            .send(data.to_vec())
+            .map_err(|_closed| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
@@ -301,11 +457,23 @@ impl russh_sftp::server::Handler for Sftp {
     }
 }
 
-/// Serves `root` over SFTP on 127.0.0.1 from its own runtime thread; returns the port. The
-/// host key comes from `seed`.
+/// Serves `root` over SFTP and SSH `exec` (`arke-peer --stdio`) on 127.0.0.1; returns the port.
+/// The host key comes from `seed`.
 pub fn serve_sftp(root: PathBuf, seed: u8) -> u16 {
     let key = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]);
-    serve_with(root, key.into(), russh::Preferred::DEFAULT)
+    serve_with(
+        root,
+        key.into(),
+        russh::Preferred::DEFAULT,
+        PeerServerOptions::default(),
+    )
+}
+
+/// Serves `root` over real encrypted SSH `exec` (`arke-peer --stdio`) with custom fault/latency
+/// options; returns the listening port on 127.0.0.1.
+pub fn serve_ssh_peer_with(root: PathBuf, seed: u8, options: PeerServerOptions) -> u16 {
+    let key = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]);
+    serve_with(root, key.into(), russh::Preferred::DEFAULT, options)
 }
 
 /// [`serve_sftp`] with an RSA host key alone, made for the test; with `sha1`, one it signs with in
@@ -317,10 +485,15 @@ pub fn serve_sftp_rsa(root: PathBuf, sha1: bool) -> u16 {
     if sha1 {
         offered.key = vec![rsa(None)].into();
     }
-    serve_with(root, key, offered)
+    serve_with(root, key, offered, PeerServerOptions::default())
 }
 
-fn serve_with(root: PathBuf, key: PrivateKey, preferred: russh::Preferred) -> u16 {
+fn serve_with(
+    root: PathBuf,
+    key: PrivateKey,
+    preferred: russh::Preferred,
+    options: PeerServerOptions,
+) -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -339,6 +512,9 @@ fn serve_with(root: PathBuf, key: PrivateKey, preferred: russh::Preferred) -> u1
                 let handler = Ssh {
                     root: root.clone(),
                     channels: HashMap::new(),
+                    peer_delay: options.inject_delay,
+                    drop_peers: options.drop_peers.clone(),
+                    peer_sessions: options.peer_sessions.clone(),
                 };
                 let config = Arc::clone(&config);
                 tokio::spawn(async move {

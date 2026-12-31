@@ -58,8 +58,28 @@ use arke_core::archive_path::in_archive;
 use arke_core::dirsize::DirSize;
 use arke_core::fs::{Fs, WatchEvent};
 use arke_core::path::{child_key, key, key_within};
-use arke_core::site::off_disk;
+use arke_core::site::{Site, off_disk, site_of};
 use gpui::{App, Context, Global};
+
+/// Whether `path` is on a headless SSH Arke peer (`arke-ssh://`), which supports server-side
+/// streaming folder size walks without per-item round trips.
+fn is_ssh_peer(path: &Path) -> bool {
+    matches!(site_of(path), Site::Server(url) if url.scheme.is_ssh_peer())
+}
+
+/// Whether `path` is the root of an SSH Arke peer (`arke-ssh://user@host`), where Windows peers
+/// list physical drives (`C:`, `D:`).
+fn is_ssh_peer_root(path: &Path) -> bool {
+    matches!(site_of(path), Site::Server(url) if url.scheme.is_ssh_peer() && url.is_root())
+}
+
+/// Whether `name` is a Windows drive root entry (`C`, `D`, or legacy `C:`, `D:`) at an SSH peer
+/// root that must never be auto-walked by folder-size computation.
+fn is_windows_drive_entry(name: &str) -> bool {
+    let b = name.as_bytes();
+    (b.len() == 1 && b[0].is_ascii_alphabetic())
+        || (b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
 use parking_lot::Mutex;
 
 use super::{AppEvent, Explorer, spawn_thread};
@@ -518,6 +538,14 @@ impl SharedSizes {
             return Some(size);
         }
         under_way.reading();
+        // SSH Arke peers execute the recursive walk natively on the remote host and stream
+        // incremental byte progress and cancellation back over SSH.
+        if let Some(remote) = fs.remote_dir_size(path, cancel, on_progress) {
+            drop(turn);
+            let size = remote.ok()?;
+            under_way.put(path, size, modified);
+            return Some(size);
+        }
         let known = |sub: &Path, modified: Option<SystemTime>| {
             if reuse {
                 self.reusable_size(sub, modified)
@@ -681,7 +709,7 @@ impl TotalWalk {
             spawn_thread("folder-total", move || done(archived_total(&*fs, &path)));
             return walk;
         }
-        if off_disk(&path) {
+        if off_disk(&path) && !is_ssh_peer(&path) {
             done(None);
             return walk;
         }
@@ -716,7 +744,7 @@ impl TotalWalk {
             });
             return walk;
         }
-        if off_disk(&path) {
+        if off_disk(&path) && !is_ssh_peer(&path) {
             done(Total::Unknown);
             return walk;
         }
@@ -755,7 +783,7 @@ impl TotalWalk {
                 }
                 let bytes = if in_archive(&path) {
                     archived_total(&*fs, &path)
-                } else if off_disk(&path) {
+                } else if off_disk(&path) && !is_ssh_peer(&path) {
                     None
                 } else {
                     shared.total_of(&*fs, &path, &cancel)
@@ -1083,15 +1111,16 @@ impl Explorer {
             return;
         }
         let path = model.path.clone();
-        // Skip network locations; while the local check is still running, wait (it redraws when
-        // done).
-        if !self.media.update(cx, |m, _| m.media_allowed(&path)) {
+        // Skip network locations other than SSH Arke peers (which compute folder sizes natively
+        // on the remote host).
+        if !is_ssh_peer(&path) && !self.media.update(cx, |m, _| m.media_allowed(&path)) {
             return;
         }
+        let peer_root = is_ssh_peer_root(&path);
         let dirs: Subfolders = model
             .entries
             .iter()
-            .filter(|e| e.kind == EntryKind::Dir)
+            .filter(|e| e.kind == EntryKind::Dir && !(peer_root && is_windows_drive_entry(&e.name)))
             .map(|e| (Arc::clone(&e.name), e.modified))
             .collect();
         self.folder_sizes.checked_version = model.version;
@@ -1266,10 +1295,11 @@ impl Explorer {
             return;
         }
         self.folder_sizes.checked_version = model.version;
+        let peer_root = is_ssh_peer_root(&model.path);
         let changed: Subfolders = model
             .entries
             .iter()
-            .filter(|e| e.kind == EntryKind::Dir)
+            .filter(|e| e.kind == EntryKind::Dir && !(peer_root && is_windows_drive_entry(&e.name)))
             .filter(|e| self.folder_sizes.seen.get(&e.name) != Some(&e.modified))
             .map(|e| (Arc::clone(&e.name), e.modified))
             .collect();

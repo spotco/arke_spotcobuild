@@ -255,20 +255,22 @@ impl SidebarKeys {
             .borrow()
             .clone()
             .filter(|key| !super::shelf_view::is_item(key));
-        let (reveal, cursor_in_rows) = {
+        let reveal = {
             let rows = self.rows.borrow();
-            let entry = cursor.as_ref().and_then(|key| rows.get(key));
-            let reveal = self
-                .reveal
+            self.reveal
                 .get()
-                .then(|| entry.and_then(|(_, at, part)| Some((at.get()?, *part))))
-                .flatten();
-            (reveal, entry.is_some())
+                .then(|| {
+                    cursor
+                        .as_ref()
+                        .and_then(|key| rows.get(key))
+                        .and_then(|(_, at, part)| Some((at.get()?, *part)))
+                })
+                .flatten()
         };
-        // Rows note where they are only once drawn while focused; keep `reveal` set until the
-        // cursor's row has appeared in `rows` (e.g., on the first focused frame or right after
-        // expanding a collapsed section).
-        if reveal.is_some() || cursor.is_none() || cursor_in_rows {
+        // Rows note where they are only once painted while focused (`nav_row` skips the bounds
+        // `canvas` when unfocused even if `a11y::active()` recorded the row). Keep `reveal` set
+        // until the focused row's bounds have actually been read and handed to `reveal_row`.
+        if reveal.is_some() || cursor.is_none() {
             self.reveal.set(false);
         }
         self.rows.borrow_mut().clear();
@@ -292,6 +294,24 @@ impl SidebarKeys {
         *self.cursor.borrow_mut() = Some(key);
         self.said.borrow_mut().take();
         self.reveal.set(true);
+    }
+
+    /// Whether a pending cursor reveal still needs one more painted frame so the newly drawn row's
+    /// `canvas` bounds are available to [`super::sidebar::Sidebar::reveal_row`].
+    /// Whether a pending cursor reveal still needs one more painted frame so the newly drawn row's
+    /// `canvas` bounds are available to [`super::sidebar::Sidebar::reveal_row`].
+    pub(super) fn needs_reveal_frame(&self) -> bool {
+        if !self.focused.get() || (!self.reveal.get() && !self.cursor_to_first.get()) {
+            return false;
+        }
+        let rows = self.rows.borrow();
+        if self.cursor_to_first.get() {
+            return !rows.is_empty();
+        }
+        self.cursor
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| rows.contains_key(key))
     }
 }
 
@@ -587,12 +607,23 @@ impl Workspace {
                 .next()
                 .map(|(path, ..)| SharedString::from(format!("tile-{}", path.display())));
             let first_fav = first_tile.or_else(|| {
-                SettingsStore::global(cx)
-                    .read(cx)
-                    .settings
-                    .pinned
-                    .first()
-                    .map(|path| SharedString::from(format!("ftree-0-{}", path.display())))
+                let settings = &SettingsStore::global(cx).read(cx).settings;
+                let first_group = settings.favorite_groups.first();
+                let ungrouped = settings.ungrouped();
+                if ungrouped > 0 {
+                    settings
+                        .pinned
+                        .first()
+                        .map(|path| SharedString::from(format!("ftree-0-{}", path.display())))
+                } else {
+                    first_group
+                        .map(|g| SharedString::from(format!("group-{}", g.name)))
+                        .or_else(|| {
+                            settings.pinned.first().map(|path| {
+                                SharedString::from(format!("ftree-0-{}", path.display()))
+                            })
+                        })
+                }
             });
             if let Some(target) = first_fav {
                 self.sidebar.read(cx).keys.cursor_to_first.set(false);
@@ -898,7 +929,9 @@ impl Workspace {
                 keys.reveal.set(true);
                 let focus = self.sidebar.read(cx).focus.clone();
                 window.focus(&focus, cx);
-                // Where the rows are is known one frame later (`start_frame`).
+                // Where the rows are is known one frame later (`start_frame`); notify the
+                // sidebar view directly so cached renders always pick up the focus/reveal change.
+                self.sidebar.update(cx, |_, cx| cx.notify());
                 crate::redraw::after_this_frame(window);
                 cx.notify();
             }
@@ -943,7 +976,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.focus_region(Region::Sidebar, window, cx);
-        self.sidebar.read(cx).keys.go_to(key);
+        self.sidebar.update(cx, |s, cx| {
+            s.keys.go_to(key);
+            cx.notify();
+        });
     }
 
     /// Moves the cursor to the row `pick` chooses from the rows in order and the cursor's place.
@@ -960,7 +996,11 @@ impl Workspace {
             .as_ref()
             .and_then(|c| rows.iter().position(|(k, _)| k == c));
         if let Some(to) = pick(&rows, at).and_then(|ix| rows.get(ix)) {
-            keys.go_to(to.0.clone());
+            let key = to.0.clone();
+            self.sidebar.update(cx, |s, cx| {
+                s.keys.go_to(key);
+                cx.notify();
+            });
             cx.notify();
         }
     }

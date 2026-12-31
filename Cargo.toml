@@ -8,6 +8,7 @@ members = [
     "crates/indexd",
     "crates/lang",
     "crates/notes",
+    "crates/peer",
     "crates/platform",
     "crates/remote",
     "crates/ui",
@@ -54,6 +55,7 @@ arke-formats = { path = "crates/formats" }
 arke-indexd = { path = "crates/indexd" }
 arke-lang = { path = "crates/lang" }
 arke-notes = { path = "crates/notes" }
+arke-peer = { path = "crates/peer" }
 arke-platform = { path = "crates/platform" }
 arke-remote = { path = "crates/remote" }
 arke-ui = { path = "crates/ui" }

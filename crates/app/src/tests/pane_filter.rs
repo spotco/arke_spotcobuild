@@ -1922,3 +1922,101 @@ fn narrow_footer_filter_action_clicks_preserve_or_exit_expanded_state(cx: &mut T
     );
     assert!(cx.debug_bounds("pane-footer-controls").is_some());
 }
+
+/// Cycling folder sort order (`footer-folder-order` / `Ctrl+Alt+Shift+I`) is a pane-level setting:
+/// it persists across folder navigation on the pane where it was toggled, does not save into
+/// per-folder `FolderViewStore`, and stays isolated from other panes in split view.
+#[gpui::test]
+fn folder_sort_order_cycle_persists_per_pane_across_navigation(cx: &mut TestAppContext) {
+    use crate::folder_views::FolderViewStore;
+    use crate::settings::FolderOrder;
+
+    let (ws, view, fs, cx) = open_tree(cx, 1200.);
+    fs.insert_dir(
+        OTHER,
+        vec![dir("zeta_sub"), file("a.txt", 1), file("b.txt", 2)],
+    );
+
+    // Cycle pane 1 to FilesFirst via the footer button.
+    click_sel(cx, "footer-folder-order");
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::FilesFirst
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha.txt", "beta.txt", "gamma.rs", "alpha_dir", "log"]
+    );
+
+    // Cycling on the pane must NOT pollute FolderViewStore for `DIR`.
+    let remembered = cx.update(|_, cx| FolderViewStore::global(cx).read(cx).peek(Path::new(DIR)));
+    assert_eq!(
+        remembered.and_then(|v| v.picked.folders),
+        None,
+        "pane-level folder sort order toggle must not save per-folder"
+    );
+
+    // Navigating to a child folder and to an unrelated folder must KEEP FilesFirst on this pane.
+    let child_path = Path::new(DIR).join("alpha_dir");
+    let child_str = child_path.to_string_lossy().into_owned();
+    view.update(cx, |v, cx| {
+        v.navigate(child_path.clone(), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "nav to child", loaded(&child_str));
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::FilesFirst,
+        "child folder must keep pane's FilesFirst setting"
+    );
+
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "nav to other", loaded(OTHER));
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::FilesFirst,
+        "unrelated folder must keep pane's FilesFirst setting"
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["a.txt", "b.txt", "only_file.txt", "only_dir", "zeta_sub"],
+        "files must still sort before folders after navigating"
+    );
+
+    // Cycle again to Mixed, then navigate back to `DIR` — pane keeps Mixed.
+    click_sel(cx, "footer-folder-order");
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::Mixed
+    );
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(DIR), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "nav back to root", loaded(DIR));
+    assert_eq!(
+        view.read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::Mixed,
+        "navigating back must keep pane's Mixed setting"
+    );
+    assert_eq!(
+        visible_names(cx, &view),
+        ["alpha.txt", "alpha_dir", "beta.txt", "gamma.rs", "log"]
+    );
+
+    // Split into a second pane: pane 2 starts with default FoldersFirst while pane 1 keeps Mixed.
+    view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    settle(cx);
+    let panes = ws.update(cx, |ws, _| ws.pane_views());
+    assert_eq!(panes.len(), 2);
+    assert_eq!(
+        panes[0].read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::Mixed,
+        "pane 1 keeps Mixed after splitting"
+    );
+    assert_ne!(
+        panes[1].read_with(cx, |v, _| FolderOrder::of(&v.sort)),
+        FolderOrder::Mixed,
+        "pane 2 starts independent of pane 1's folder order toggle"
+    );
+}

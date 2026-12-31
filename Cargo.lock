@@ -459,6 +459,20 @@ name = "arke-notes"
 version = "0.0.0"
 
 [[package]]
+name = "arke-peer"
+version = "0.0.0"
+dependencies = [
+ "arke-channel",
+ "arke-core",
+ "env_logger",
+ "libc",
+ "log",
+ "parking_lot",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "arke-platform"
 version = "0.0.0"
 dependencies = [
@@ -495,9 +509,11 @@ version = "0.0.0"
 dependencies = [
  "arke-channel",
  "arke-core",
+ "arke-peer",
  "base64 0.22.1",
  "encoding_rs",
  "jiff",
+ "libc",
  "log",
  "num-bigint 0.5.1",
  "parking_lot",
@@ -507,6 +523,8 @@ dependencies = [
  "russh",
  "russh-sftp",
  "rust-i18n",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",

@@ -395,10 +395,14 @@ impl Workspace {
             // "Move to group ›" (#1272).
             SidebarAction::GroupsFor(path) => super::groups::group_rows(path, settings),
             SidebarAction::Layout(LayoutAction::Hidden(area)) => {
-                let mut rows: Vec<SidebarRow> = crate::layout::hidden_items(*area, settings)
-                    .into_iter()
-                    .map(|item| row(item.name(), SidebarAction::Layout(LayoutAction::Show(item))))
-                    .collect();
+                let ssh_peers = crate::ssh_peers::is_enabled(cx);
+                let mut rows: Vec<SidebarRow> =
+                    crate::layout::active_hidden_items(*area, settings, ssh_peers)
+                        .into_iter()
+                        .map(|item| {
+                            row(item.name(), SidebarAction::Layout(LayoutAction::Show(item)))
+                        })
+                        .collect();
                 // The places taken off the sidebar one by one (#670), named as the sidebar names
                 // them, after its sections.
                 if *area == crate::layout::Area::Sidebar {

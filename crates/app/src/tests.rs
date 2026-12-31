@@ -144,6 +144,7 @@ mod sides;
 mod similar_results;
 mod small_behaviors;
 mod sort_options;
+mod ssh_peers;
 mod status_chip;
 mod stuck_drag;
 mod system_look;

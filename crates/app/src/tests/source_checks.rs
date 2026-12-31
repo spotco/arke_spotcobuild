@@ -860,6 +860,12 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "the layout editor's pieces",
     ),
     (
+        "workspace/sidebar/ssh_peers.rs",
+        0,
+        1,
+        "an SSH peer row in the sidebar",
+    ),
+    (
         "workspace/edit_layout/places.rs",
         1,
         0,
@@ -989,6 +995,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "api.rs WINDOWS",
         "what the integration API reports of each window; never drawn",
+    ),
+    (
+        "api.rs SSH_PEERS",
+        "live SSH Peers snapshot reported by the integration API; never drawn",
     ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     (
@@ -1904,6 +1914,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "folder_views.rs GlobalFolderViews",
         "holds the FolderViewStore entity, which views follow",
+    ),
+    (
+        "ssh_peers.rs GlobalSshPeers",
+        "holds the SshPeersStore entity, which views follow",
     ),
     (
         "global_search.rs GlobalSearchHandle",

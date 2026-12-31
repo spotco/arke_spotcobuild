@@ -263,7 +263,7 @@ fn fire(
                 state.origin = Some((view.downgrade(), here));
             }
             view.update(cx, |e, cx| match action {
-                Action::Open(path) => e.navigate(path.clone(), arke_core::NavKind::New, cx),
+                Action::Open(path) => e.navigate_spring(path.clone(), cx),
                 Action::Back => e.go_back(&crate::explorer::GoBack, window, cx),
                 Action::Levels(levels) => e.open_levels_for_drag(levels.clone(), window, cx),
                 Action::Expand(..) | Action::Activate(_) => {}

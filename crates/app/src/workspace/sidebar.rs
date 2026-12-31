@@ -55,6 +55,7 @@ mod layout;
 mod menu;
 mod pin_drag;
 mod sections;
+mod ssh_peers;
 mod submenu;
 mod tabs;
 mod tiles;
@@ -288,6 +289,12 @@ pub(super) enum SidebarAction {
     HideHomePart(crate::settings::HomePart),
     /// Settings, at what Home shows: where a hidden part comes back.
     HomeSettings,
+    /// Single-flight reconnect (cancels in-progress wake/connect or resets session) for an SSH peer.
+    SshPeerReconnect(String),
+    /// Explicitly disconnects an active or connecting SSH peer (suppresses auto-wake).
+    SshPeerDisconnect(String),
+    /// Copies the canonical `arke-ssh://...` address of a configured SSH peer.
+    SshPeerCopyAddress(PathBuf),
 }
 
 /// The menu of a part's heading on Home, in the words the sidebar's headings use.
@@ -668,7 +675,8 @@ impl Sidebar {
                     | Stores::UNDO
                     | Stores::UPDATE
                     | Stores::BIN
-                    | Stores::DRIVES,
+                    | Stores::DRIVES
+                    | Stores::SSH_PEERS,
                 cx,
             ),
             tree: Tree::default(),
@@ -933,6 +941,12 @@ impl Sidebar {
     /// Scrolls the places `y` down from the top.
     pub(crate) fn scroll_places(&mut self, y: Pixels, cx: &mut Context<Self>) {
         self.places_scroll.set_offset(gpui::point(px(0.), -y));
+        cx.notify();
+    }
+
+    /// Scrolls the tabs `y` down from the top.
+    pub(crate) fn scroll_tabs(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        self.tabs_scroll.set_offset(gpui::point(px(0.), -y));
         cx.notify();
     }
 }
@@ -1435,6 +1449,15 @@ impl Render for Sidebar {
         // still playing.
         if self.frame_wanted.take() {
             window.request_animation_frame();
+        }
+        // When `Ctrl+`` / `Ctrl+Shift+`` / F6 focused an unfocused sidebar, row bounds are
+        // recorded during this frame's paint; notify `Sidebar` on the next frame so `start_frame`
+        // immediately scrolls the cursor row into view without waiting for another keystroke.
+        if self.keys.needs_reveal_frame() {
+            let entity = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
         }
         column
     }

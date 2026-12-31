@@ -84,11 +84,35 @@ impl Explorer {
         }
     }
 
-    /// What the status row says of what holds up the folder being opened.
+    /// What the status row and loading view say of what holds up the folder being opened.
+    /// Checks live WOL/connect detail synced from `SshPeersStore` first so status updates appear
+    /// immediately with zero 1-second timer lag.
     pub(crate) fn held_up_text(&self) -> Option<String> {
-        self.pending.as_ref()?;
-        self.held_up.why.map(|why| match why {
+        let pending = self.pending.as_ref()?;
+        if !self.display.peer_details.is_empty() {
+            let cur_key = arke_core::path::key(&pending.path);
+            if let Some((_, detail)) = self
+                .display
+                .peer_details
+                .iter()
+                .find(|(root_key, _)| crate::ssh_peers::key_within_origin(&cur_key, root_key))
+            {
+                return Some(detail.clone());
+            }
+        }
+        let why = self.held_up.why.or_else(|| {
+            matches!(
+                arke_core::site::site_of(&pending.path),
+                arke_core::site::Site::Server(url) if url.scheme.is_ssh_peer()
+            )
+            .then(|| self.services.fs.held_up(&pending.path))
+            .flatten()
+        });
+        why.map(|why| match why {
             HeldUp::DeviceRereading => t!("info.device_rereading").into_owned(),
+            HeldUp::PeerWaking => t!("ssh_peer.status_waking").into_owned(),
+            HeldUp::PeerConnecting => t!("ssh_peer.status_connecting").into_owned(),
+            HeldUp::PeerReconnecting => t!("ssh_peer.status_reconnecting").into_owned(),
         })
     }
 }

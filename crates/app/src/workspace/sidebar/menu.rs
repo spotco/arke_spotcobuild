@@ -93,7 +93,8 @@ pub(super) const fn place_entry(action: &SidebarAction) -> Option<&'static str> 
             "rename_place"
         }
         A::HidePlace(_) => "hide_place",
-        A::DisconnectDrive(_) => "disconnect",
+        A::DisconnectDrive(_) | A::SshPeerDisconnect(_) => "disconnect",
+        A::SshPeerReconnect(_) => "reconnect",
         A::EjectDrive(_) => "eject",
         A::FormatDrive(_) => "format",
         A::DiskCleanup(_) => "cleanup",
@@ -150,7 +151,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::DiskCleanup(_) | A::EmptyRecycleBin | A::DeleteWorkspace(_) | A::DeleteUnsavedTabs => {
             Icon::Trash
         }
-        A::DisconnectDrive(_) => Icon::Power,
+        A::DisconnectDrive(_) | A::SshPeerDisconnect(_) => Icon::Power,
         A::MapDrive => Icon::NetDrive,
         A::RequireSecure(_) => Icon::Globe,
         A::ForgetShare(_)
@@ -162,10 +163,10 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseSide(_)
         | A::DeleteGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
-        A::CopyTabPath(_) => Icon::CopyPath,
+        A::CopyTabPath(_) | A::SshPeerCopyAddress(_) => Icon::CopyPath,
         A::NewTab | A::SaveWorkspace | A::NewGroup(_) => Icon::Plus,
         A::WorkspaceWindow(_) => Icon::External,
-        A::UpdateWorkspace(_) => Icon::Refresh,
+        A::UpdateWorkspace(_) | A::SshPeerReconnect(_) => Icon::Refresh,
         A::OpenCommandPalette => Icon::Bolt,
         A::ReopenClosedTab | A::RestoreAllRecycled => Icon::Restore,
         A::ShelfToHere { is_move: true } => Icon::Cut,
@@ -261,7 +262,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameWorkspace(_) | A::RenameGroup(_) => {
             "rename"
         }
-        A::DisconnectDrive(_) => "disconnect",
+        A::DisconnectDrive(_) | A::SshPeerDisconnect(_) => "disconnect",
+        A::SshPeerReconnect(_) => "reconnect",
         A::EjectDrive(_) => "eject",
         A::FormatDrive(_) => "format",
         A::DiskCleanup(_) => "cleanup",
@@ -277,7 +279,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::RevealFile(_) => "file_location",
         A::TogglePinTab(_) => "pin_tab",
         A::DuplicateTab(_) => "dup_tab",
-        A::CopyTabPath(_) => "copy_tab_path",
+        A::CopyTabPath(_) | A::SshPeerCopyAddress(_) => "copy_tab_path",
         A::CloseTab(_) => "close_tab",
         A::CloseOtherTabs(_) => "close_others",
         A::CloseAllTabs => "close_all",
@@ -408,7 +410,9 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::ForgetShare(_)
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
-        | A::MapDrive => 2,
+        | A::MapDrive
+        | A::SshPeerReconnect(_)
+        | A::SshPeerDisconnect(_) => 2,
         A::OpenTerminal(_)
         | A::OpenInExplorer(_)
         | A::CutItem(_)
@@ -417,6 +421,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::RenameFolder(_)
         | A::DeleteFolder { .. }
         | A::CopyPath(_)
+        | A::SshPeerCopyAddress(_)
         | A::Properties(..)
         | A::MoreOptions(_) => 3,
         A::TogglePinTab(_) | A::RenameTab(_) | A::DuplicateTab(_) | A::CopyTabPath(_) => 4,

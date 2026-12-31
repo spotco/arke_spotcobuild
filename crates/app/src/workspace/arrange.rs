@@ -163,13 +163,14 @@ pub(super) fn area_rows(area: Area, cx: &App) -> Vec<SidebarRow> {
         return Vec::new();
     };
     let s = &store.read(cx).settings;
+    let ssh_peers = crate::ssh_peers::is_enabled(cx);
     let mut rows = Vec::new();
     // The sidebar's list has the places taken off one by one too (#670).
     let places = area == Area::Sidebar && !s.hidden_places.is_empty();
-    if places || !layout::hidden_items(area, s).is_empty() {
+    if places || !layout::active_hidden_items(area, s, ssh_peers).is_empty() {
         rows.push(row(t!("layout.show_hidden"), LayoutAction::Hidden(area)));
     }
-    if !layout::is_builtin(area, s) {
+    if !layout::is_builtin_for(area, s, ssh_peers) {
         rows.push(row(area.reset_label(), LayoutAction::Reset(area)));
     }
     rows
@@ -241,7 +242,7 @@ pub(super) fn sidebar_shown(cx: &App) -> Vec<Item> {
         return Vec::new();
     };
     let s = &store.read(cx).settings;
-    layout::sections(s)
+    layout::active_sections(s, crate::ssh_peers::is_enabled(cx))
         .into_iter()
         .filter(|item| !layout::is_hidden(*item, s))
         .collect()

@@ -228,6 +228,11 @@ pub fn known_hosts_file() -> Option<PathBuf> {
     roaming_file("known_hosts")
 }
 
+/// `ssh-peers.json` in the roaming folder (or portable `data/` folder): opt-in SSH peers config.
+pub fn ssh_peers_file() -> Option<PathBuf> {
+    roaming_file("ssh-peers.json")
+}
+
 /// `arke.log` in the local folder.
 pub fn log_file() -> Option<PathBuf> {
     local_file("arke.log")

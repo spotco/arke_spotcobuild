@@ -117,6 +117,8 @@ pub(crate) enum Item {
     Shelf,
     ThisPc,
     Network,
+    /// Opt-in SSH peers section directly below Network (hidden/omitted unless configured).
+    SshPeers,
     /// The vertical tabs (with the tabs on top, the sidebar has none).
     Tabs,
 }
@@ -151,6 +153,7 @@ impl Region {
                 Item::Shelf,
                 Item::ThisPc,
                 Item::Network,
+                Item::SshPeers,
                 Item::Tabs,
             ],
         }
@@ -204,7 +207,7 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 27] = [
         Self::Back,
         Self::Forward,
         Self::Refresh,
@@ -230,6 +233,7 @@ impl Item {
         Self::Shelf,
         Self::ThisPc,
         Self::Network,
+        Self::SshPeers,
         Self::Tabs,
     ];
 
@@ -261,6 +265,7 @@ impl Item {
             Self::Shelf => "shelf",
             Self::ThisPc => "this_pc",
             Self::Network => "network",
+            Self::SshPeers => "ssh_peers",
             Self::Tabs => "tabs",
         }
     }
@@ -288,6 +293,7 @@ impl Item {
             | Self::Shelf
             | Self::ThisPc
             | Self::Network
+            | Self::SshPeers
             | Self::Tabs => Region::Sidebar,
         }
     }
@@ -334,6 +340,7 @@ impl Item {
             Self::Shelf => t!("shelf.title"),
             Self::ThisPc => t!("sidebar.this_pc"),
             Self::Network => t!("sidebar.network"),
+            Self::SshPeers => t!("sidebar.ssh_peers"),
             Self::Tabs => t!("sidebar.tabs"),
         }
     }
@@ -347,6 +354,7 @@ impl Item {
             Self::Shelf => SidebarSection::Shelf,
             Self::ThisPc => SidebarSection::ThisPc,
             Self::Network => SidebarSection::Network,
+            Self::SshPeers => SidebarSection::SshPeers,
             Self::Tabs => SidebarSection::Tabs,
             _ => return None,
         })
@@ -361,6 +369,7 @@ impl Item {
             SidebarSection::Shelf => Self::Shelf,
             SidebarSection::ThisPc => Self::ThisPc,
             SidebarSection::Network => Self::Network,
+            SidebarSection::SshPeers => Self::SshPeers,
             SidebarSection::Tabs => Self::Tabs,
         }
     }
@@ -869,22 +878,60 @@ pub(crate) fn hidden_text(item: Item, hidden: bool) -> String {
     .into_owned()
 }
 
+/// The sidebar's sections in their order, omitting [`Item::SshPeers`] completely when SSH peers
+/// are disabled/unconfigured so out-of-the-box sidebar layout and menus are 100% unchanged.
+pub(crate) fn active_sections(s: &Settings, ssh_peers: bool) -> Vec<Item> {
+    let mut list = sections(s);
+    if !ssh_peers {
+        list.retain(|i| *i != Item::SshPeers);
+    }
+    list
+}
+
 /// The items of `area` taken off, in their order (the Shelf after the favorites).
 pub(crate) fn hidden_items(area: Area, s: &Settings) -> Vec<Item> {
     area.hideable().filter(|item| is_hidden(*item, s)).collect()
 }
 
+/// [`hidden_items`] excluding [`Item::SshPeers`] when SSH peers are disabled/unconfigured.
+pub(crate) fn active_hidden_items(area: Area, s: &Settings, ssh_peers: bool) -> Vec<Item> {
+    let mut list = hidden_items(area, s);
+    if !ssh_peers {
+        list.retain(|i| *i != Item::SshPeers);
+    }
+    list
+}
+
 /// Whether `area` is arranged as built in: nothing moved, nothing hidden.
+#[cfg(test)]
 pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
+    is_builtin_for(area, s, true)
+}
+
+/// [`is_builtin`] ignoring stale `SshPeers` entries in `hidden_sections` / `sidebar_order` when
+/// SSH peers are disabled.
+pub(crate) fn is_builtin_for(area: Area, s: &Settings, ssh_peers: bool) -> bool {
     match area {
         Area::Nav => {
             s.nav_hidden.is_none() && s.nav_sidebar_top.is_empty() && s.nav_pane_bar.is_empty()
         }
         Area::PaneBar => s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_none(),
         Area::Sidebar => {
-            s.sidebar_order.is_empty()
+            let order_builtin = if ssh_peers {
+                s.sidebar_order.is_empty()
+            } else {
+                active_sections(s, false) == active_sections(&Settings::default(), false)
+            };
+            let hidden_builtin = if ssh_peers {
+                s.hidden_sections.is_empty()
+            } else {
+                s.hidden_sections
+                    .iter()
+                    .all(|sec| *sec == SidebarSection::SshPeers)
+            };
+            order_builtin
                 && s.sidebar_foot.is_none()
-                && s.hidden_sections.is_empty()
+                && hidden_builtin
                 && s.hidden_places.is_empty()
                 && s.place_order.is_empty()
                 && s.recycle_pinned
@@ -1045,6 +1092,18 @@ pub(crate) fn is_all_builtin(s: &Settings) -> bool {
     Snapshot::of(s) == Snapshot::of(&Settings::default())
 }
 
+/// [`is_all_builtin`] ignoring stale `SshPeers` entries when SSH peers are disabled.
+pub(crate) fn is_all_builtin_for(s: &Settings, ssh_peers: bool) -> bool {
+    if ssh_peers {
+        is_all_builtin(s)
+    } else {
+        is_builtin_for(Area::Nav, s, false)
+            && is_builtin_for(Area::PaneBar, s, false)
+            && is_builtin_for(Area::Sidebar, s, false)
+            && s.tab_strip_place == Settings::default().tab_strip_place
+    }
+}
+
 /// The pane bar's arrangement as a pane draws it, worked out when the settings change
 /// (`Explorer::on_settings_changed`), not on every frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1150,6 +1209,17 @@ mod tests {
                 Item::ThisPc,
                 Item::Favorites,
                 Item::Network,
+                Item::SshPeers,
+                Item::Tabs
+            ]
+        );
+        assert_eq!(
+            active_sections(&s, false),
+            [
+                Item::Home,
+                Item::ThisPc,
+                Item::Favorites,
+                Item::Network,
                 Item::Tabs
             ]
         );
@@ -1212,7 +1282,8 @@ mod tests {
                 "shelf",
                 "this_pc",
                 "tabs",
-                "network"
+                "network",
+                "ssh_peers"
             ]
         );
         // The pane bar's two segments are one stored list, each ordered by its own keys.

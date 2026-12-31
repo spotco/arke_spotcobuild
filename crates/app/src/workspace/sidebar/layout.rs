@@ -153,6 +153,7 @@ impl SectionRuns {
     /// The runs as arranged now (the sidebar Tabs section is always active alongside top tabs
     /// unless explicitly hidden in `hidden_sections`).
     pub(in crate::workspace) fn of(cx: &App) -> Self {
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
         let Some(store) = SettingsStore::try_global(cx) else {
             return Self {
                 sticky_home: true,
@@ -160,7 +161,11 @@ impl SectionRuns {
                     .items()
                     .iter()
                     .copied()
-                    .filter(|i| !crate::layout::fits_foot(*i) && *i != Item::Tabs)
+                    .filter(|i| {
+                        !crate::layout::fits_foot(*i)
+                            && *i != Item::Tabs
+                            && (ssh_peers || *i != Item::SshPeers)
+                    })
                     .collect(),
                 below: Vec::new(),
                 above_drawn: true,
@@ -170,8 +175,8 @@ impl SectionRuns {
         };
         let s = &store.read(cx).settings;
         // The Shelf and the Recycle Bin have the bottom row (`foot.rs`), unless they were moved
-        // among the sections.
-        let order = crate::layout::sections(s);
+        // among the sections. Omit `Item::SshPeers` completely when disabled/unconfigured.
+        let order = crate::layout::active_sections(s, ssh_peers);
         let shown = |item: &Item| !crate::layout::is_hidden(*item, s);
         let editing = crate::layout::marks::on();
         let tabs_drawn = shown(&Item::Tabs);
@@ -261,6 +266,9 @@ impl Sidebar {
         let this_pc_hidden = settings.is_hidden(SidebarSection::ThisPc);
         let network_collapsed = settings.is_collapsed(SidebarSection::Network);
         let network_hidden = settings.is_hidden(SidebarSection::Network);
+        let ssh_peers_enabled = crate::ssh_peers::is_enabled(cx);
+        let ssh_peers_collapsed = settings.is_collapsed(SidebarSection::SshPeers);
+        let ssh_peers_hidden = settings.is_hidden(SidebarSection::SshPeers);
         let shelf_hidden = settings.is_hidden(SidebarSection::Shelf);
         let recycle_hidden = settings.is_hidden(SidebarSection::RecycleBin);
         let favorites_hidden = settings.is_hidden(SidebarSection::Favorites);
@@ -273,6 +281,7 @@ impl Sidebar {
         let editing = crate::layout::marks::on();
         let this_pc_collapsed = this_pc_collapsed && !editing;
         let network_collapsed = network_collapsed && !editing;
+        let ssh_peers_collapsed = ssh_peers_collapsed && !editing;
         self.place_starts.borrow_mut().clear();
         let mut items: Vec<AnyElement> = Vec::new();
         let mut pins_end = None;
@@ -382,6 +391,13 @@ impl Sidebar {
                         );
                     } else if editing {
                         items.push(hidden_section_row(Item::Network));
+                    }
+                }
+                Item::SshPeers if ssh_peers_enabled => {
+                    if !ssh_peers_hidden {
+                        self.render_ssh_peers(current, ssh_peers_collapsed, rule, &mut items, cx);
+                    } else if editing {
+                        items.push(hidden_section_row(Item::SshPeers));
                     }
                 }
                 _ => {}

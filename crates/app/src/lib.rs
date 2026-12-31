@@ -166,6 +166,7 @@ mod shell;
 #[cfg(windows)]
 mod shell_host;
 mod spring;
+mod ssh_peers;
 mod startup_wait;
 mod system_look;
 mod tags;
@@ -250,6 +251,9 @@ pub fn run() -> std::process::ExitCode {
     }
     if args.get(1).map(String::as_str) == Some(cli::VERSION_ARG) {
         return cli::print_version();
+    }
+    if args.get(1).map(String::as_str) == Some(cli::SSH_PEERS_STATUS_ARG) {
+        return cli::print_ssh_peers_status();
     }
     #[cfg(any(windows, target_os = "linux"))]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
@@ -668,6 +672,7 @@ fn app_main(mut args: Args) {
         follow_language_setting(&store, cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
+        ssh_peers::SshPeersStore::init(&remotes, cx);
         let system: Arc<dyn shell::Shell> = Arc::new(SystemShell);
         let archives = remote_shell::start_archives(Arc::clone(&system), &remotes, cx);
         let files = arke_remote::RoutingFs::new(Arc::new(RealFs), Arc::clone(&remotes));

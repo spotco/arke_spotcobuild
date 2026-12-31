@@ -13,7 +13,8 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | `arke-lang` | The one list of Arke's languages: each one's own name, the system locales it stands for, how its menus put access keys, its plural forms (app, platform and xtask) | nothing of Arke |
 | `arke-notes` | The changeset format and the changelogs (app and xtask) | nothing of Arke |
 | `arke-core` | The directory model, sorting, filtering, the index, archives, `wide()` | formats |
-| `arke-remote` | SFTP, WebDAV, FTP and phones behind the `Fs` trait | core |
+| `arke-peer` | Headless SSH-only peer binary (`arke-peer`), versioned multiplexed wire protocol, safe sibling partial-file writer, and transport-separated reconnection/resync client | core |
+| `arke-remote` | SFTP, WebDAV, FTP, phones, and SSH Arke peers (`arke-ssh://`) behind the `Fs` trait | core, peer |
 | `arke-ui` | The design system and GPUI widgets: theme, icons, motion, text input, popups | core |
 | `arke-platform` | What the app asks of the operating system, behind neutral types | core, remote |
 | `arke-indexd` | The optional search service (Windows: the NTFS MFT and USN journal; Linux: fanotify and a journal of its own) | core |

@@ -468,6 +468,16 @@ pub fn key(path: &Path) -> String {
 /// key many items of one folder.
 #[must_use]
 pub fn child_key(folder: &str, name: &str) -> String {
+    if off_disk(Path::new(folder)) {
+        let trimmed = name.trim_start_matches(['/', '\\']);
+        let mut key = String::with_capacity(folder.len() + 1 + trimmed.len());
+        key.push_str(folder);
+        if !key.ends_with('/') {
+            key.push('/');
+        }
+        key.push_str(trimmed);
+        return key;
+    }
     let name = local_key(name);
     let mut key = String::with_capacity(folder.len() + 1 + name.len());
     key.push_str(folder);

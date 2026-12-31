@@ -1473,6 +1473,11 @@ pub(crate) struct DisplayPrefs {
     pub(crate) status_marks: bool,
     /// Names given to mapped drives and network places (settings), shown for their roots.
     pub(crate) place_names: crate::place_names::Names,
+    /// Friendly display labels for configured SSH peers (`root_key -> label`), synced from
+    /// [`crate::ssh_peers::SshPeersStore`].
+    pub(crate) peer_labels: Arc<std::collections::BTreeMap<String, String>>,
+    /// Live sanitized WOL/connect status detail lines (`root_key -> detail`) for pending loads.
+    pub(crate) peer_details: Arc<std::collections::BTreeMap<String, String>>,
     /// Language currently used for input placeholders.
     language: crate::settings::Language,
     show_hidden: bool,
@@ -1500,6 +1505,8 @@ impl DisplayPrefs {
             network_thumbnails: settings.network_thumbnails,
             status_marks: settings.status_marks,
             place_names: settings.place_names.clone(),
+            peer_labels: Arc::default(),
+            peer_details: Arc::default(),
             language: crate::settings::Language::System,
             show_hidden: settings.show_hidden,
             hidden_rules: arke_core::entry::hidden_rules_version(),
@@ -1690,9 +1697,23 @@ impl Explorer {
                 | Stores::PREFS
                 | Stores::SIZES
                 | Stores::DRIVES
-                | Stores::TAGS,
+                | Stores::TAGS
+                | Stores::SSH_PEERS,
             cx,
         ));
+        let (initial_peer_labels, initial_peer_details) =
+            if let Some(peers) = crate::ssh_peers::SshPeersStore::try_global(cx) {
+                subscriptions.push(cx.observe(&peers, |this, peers, cx| {
+                    let guard = peers.read(cx);
+                    this.display.peer_labels = guard.labels();
+                    this.display.peer_details = guard.details();
+                    cx.notify();
+                }));
+                let guard = peers.read(cx);
+                (guard.labels(), guard.details())
+            } else {
+                (Arc::default(), Arc::default())
+            };
 
         let list_focus = cx.focus_handle();
         window.focus(&list_focus, cx);
@@ -1729,7 +1750,12 @@ impl Explorer {
                 folder_views.read(cx),
                 defaults,
             ),
-            display: DisplayPrefs::new(&settings.read(cx).settings),
+            display: {
+                let mut d = DisplayPrefs::new(&settings.read(cx).settings);
+                d.peer_labels = initial_peer_labels;
+                d.peer_details = initial_peer_details;
+                d
+            },
             localized: localized_names::LocalizedNames::default(),
             details: details::DetailsView::new(),
             reads: reads::Reads::default(),
@@ -2007,12 +2033,12 @@ impl Explorer {
                 self.set_icon_size(defaults.2);
             }
             let mut sort = if follow_sort { defaults.0 } else { self.sort };
-            if self.folder_view.folders_follow_setting() {
-                sort.mixed = defaults.0.mixed;
-                sort.always_first = defaults.0.always_first;
+            if let Some(order) = self.footer.folder_order_override {
+                sort = order.apply(sort);
+            } else if self.folder_view.folders_follow_setting() {
+                sort = crate::settings::FolderOrder::of(&defaults.0).apply(sort);
             } else {
-                sort.mixed = self.sort.mixed;
-                sort.always_first = self.sort.always_first;
+                sort = crate::settings::FolderOrder::of(&self.sort).apply(sort);
             }
             if sort != self.sort {
                 self.apply_sort(sort, cx);

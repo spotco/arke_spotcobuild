@@ -68,6 +68,17 @@ pub fn canonical(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Joins a child entry `name` onto `dir` safely across disk, remote servers, and archives.
+/// On Windows, raw `Path::join` drops `dir` whenever `name` looks like a Windows drive prefix
+/// (such as `"C:"`); for [`Site::Server`] URLs this joins as a URL segment so remote entries
+/// can never escape to a local drive.
+pub fn join_child(dir: &Path, name: &str) -> PathBuf {
+    match site_of(dir) {
+        Site::Server(url) => url.join(name).to_path(),
+        Site::Archive(_) | Site::Disk | Site::Unknown => dir.join(name),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +121,15 @@ mod tests {
         for nowhere in ["sftp://", "archive://", "archive://C:/docs"] {
             assert_eq!(site_of(Path::new(nowhere)), Site::Unknown, "{nowhere}");
         }
+    }
+
+    /// Joining a remote child named like a Windows drive (`C:`) must never escape to local disk.
+    #[test]
+    fn join_child_keeps_remote_drive_names_on_server() {
+        let joined = join_child(Path::new("arke-ssh://surfacebook3"), "C:");
+        assert_eq!(joined, PathBuf::from("arke-ssh://surfacebook3/C:"));
+        let joined_plain = join_child(Path::new("arke-ssh://surfacebook3"), "C");
+        assert_eq!(joined_plain, PathBuf::from("arke-ssh://surfacebook3/C"));
     }
 
     /// Joined with the system's separator, places off the disk come back in one spelling.

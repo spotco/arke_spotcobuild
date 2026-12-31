@@ -64,7 +64,7 @@ fn shown_as(path: &Path, icon: Icon) -> Icon {
             Some(Scheme::Sftp) => Icon::NetSftp,
             Some(Scheme::Dav | Scheme::Davs) => Icon::NetWebdav,
             Some(Scheme::Ftp) => Icon::NetFtp,
-            Some(Scheme::Mtp) | None => Icon::NetDrive,
+            Some(Scheme::SshPeer | Scheme::Mtp) | None => Icon::NetDrive,
         },
         _ => icon,
     }
@@ -213,6 +213,7 @@ mod tests {
     fn a_server_shows_what_it_speaks() {
         for (path, icon) in [
             ("sftp://me@nas/", Icon::NetSftp),
+            ("arke-ssh://mac-pro/", Icon::NetDrive),
             ("https://nas/", Icon::NetWebdav),
             ("http://nas/", Icon::NetWebdav),
             ("ftp://nas/", Icon::NetFtp),

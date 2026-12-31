@@ -1437,7 +1437,7 @@ impl Explorer {
         failed: &super::super::FailedNav,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = crate::place_names::folder_name(&failed.path);
+        let name = self.path_label(&failed.path);
         // A folder the user may get into (#1085) isn't a failure: a page of its own.
         if let Some(ErrorAction::GetAccess { asking, .. }) = &self.error_action {
             return self.render_access_page(&name, *asking, cx);
@@ -1927,7 +1927,12 @@ impl Explorer {
                 _ if self.blank_disc.is_some() && self.base_view().is_none_or(|b| b.is_empty()) => {
                     Self::blank_disc_page(cx)
                 }
-                _ if self.show_loading => message(t!("info.loading").to_string().into()),
+                _ if self.show_loading => {
+                    let text = self
+                        .held_up_text()
+                        .unwrap_or_else(|| t!("info.loading").to_string());
+                    message(text.into())
+                }
                 Some(_) if view_len == Some(0) && self.content_searching() => {
                     message(t!("list.searching_contents").to_string().into())
                 }

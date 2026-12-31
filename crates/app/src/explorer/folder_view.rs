@@ -274,6 +274,14 @@ impl Explorer {
         self.set_view_mode(view, cx);
     }
 
+    /// Applies this pane's cycled folder sort order override (if set) on top of `sort`.
+    pub(super) const fn with_pane_folder_order(&self, sort: SortSpec) -> SortSpec {
+        match self.footer.folder_order_override {
+            Some(order) => order.apply(sort),
+            None => sort,
+        }
+    }
+
     /// Takes in how `target` is to be shown (`resolved`, `None` when nothing is remembered for it)
     /// and returns its sort, view and icon size.
     fn take_resolved(
@@ -298,6 +306,7 @@ impl Explorer {
             let (sort, view) = self.unremembered_view(target);
             (sort, view, self.folder_view.defaults.2)
         };
+        let sort = self.with_pane_folder_order(sort);
         let downloads = resolved.is_none() && self.is_downloads(target);
         let picked = resolved.map_or_default(|v| v.picked);
         let state = &mut self.folder_view;
@@ -375,7 +384,7 @@ impl Explorer {
             state.media_check = false;
             state.picked = before.picked;
             state.own = before.own;
-            self.sort = before.sort;
+            self.sort = self.with_pane_folder_order(before.sort);
             self.set_icon_size(before.icons);
             self.set_view_mode(before.view, cx);
             self.ensure_sorted(cx);
@@ -486,6 +495,7 @@ impl Explorer {
 
     /// The user picked where folders go in the folder shown (#309): show it and remember it.
     pub(super) fn pick_folder_order(&mut self, order: FolderOrder, cx: &mut Context<Self>) {
+        self.footer.folder_order_override = None;
         self.folder_view.picked.folders = Some(order);
         self.folder_view.own.folders = Some(order);
         let sort = order.apply(self.sort);
@@ -590,6 +600,7 @@ impl Explorer {
                     |p| self.unremembered_view(p),
                 );
                 self.folder_view.downloads = here.as_deref().is_some_and(|p| self.is_downloads(p));
+                let sort = self.with_pane_folder_order(sort);
                 self.show_view(sort, view, self.folder_view.defaults.2, cx);
             }
         }
@@ -635,11 +646,13 @@ impl Explorer {
             return;
         };
         // A sort other than the default was picked here already
-        if self.sort != self.folder_view.defaults.0 || !self.is_downloads(&path) {
+        if self.sort != self.with_pane_folder_order(self.folder_view.defaults.0)
+            || !self.is_downloads(&path)
+        {
             return;
         }
         self.folder_view.downloads = true;
-        let sort = self.unremembered_view(&path).0;
+        let sort = self.with_pane_folder_order(self.unremembered_view(&path).0);
         self.apply_sort(sort, cx);
     }
 

@@ -56,6 +56,82 @@ pub(crate) struct Args {
 /// packaging tests run to see that the program starts on a system.
 pub(crate) const VERSION_ARG: &str = "--version";
 
+/// `arke --ssh-peers-status`: prints JSON diagnostics of trusted `ssh-peers.json` discovery,
+/// validation errors, and resolved peer entries (zero GUI startup, zero SSH connections).
+pub(crate) const SSH_PEERS_STATUS_ARG: &str = "--ssh-peers-status";
+
+/// Builds a JSON diagnostic snapshot of trusted `ssh-peers.json` discovery without spawning any
+/// SSH process or opening a window.
+pub(crate) fn ssh_peers_static_json() -> serde_json::Value {
+    let roaming_file = arke_platform::paths::ssh_peers_file();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    let env_override = std::env::var_os(arke_remote::peer_config::ENV_SSH_PEERS_CONFIG)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_string_lossy().into_owned());
+    let reg =
+        arke_remote::peer_config::load_registry(&arke_remote::SshPeersConfigSource::Discover {
+            roaming_file: roaming_file.clone(),
+            exe_dir: exe_dir.clone(),
+        });
+    let source_kind = reg.source_kind.map(|k| match k {
+        arke_remote::peer_config::ConfigSource::Env => "env",
+        arke_remote::peer_config::ConfigSource::UserConfig => "user_config",
+        arke_remote::peer_config::ConfigSource::ExeDir => "exe_dir",
+    });
+    let peers: Vec<serde_json::Value> = reg
+        .ordered_ids
+        .iter()
+        .filter_map(|id| reg.peers.get(id))
+        .map(|cfg| {
+            let shell = match cfg.remote_shell {
+                arke_remote::RemoteShellPref::Auto => "auto",
+                arke_remote::RemoteShellPref::Posix => "posix",
+                arke_remote::RemoteShellPref::WindowsCmd => "windows_cmd",
+                arke_remote::RemoteShellPref::PowerShell => "powershell",
+            };
+            serde_json::json!({
+                "id": cfg.id,
+                "label": cfg.label,
+                "root_url": cfg.root_url().to_string(),
+                "open_url": cfg.open_url().to_string(),
+                "command": cfg.command,
+                "args": cfg.args,
+                "peer_binary": cfg.launch.binary,
+                "remote_root": cfg.launch.root,
+                "remote_shell": shell,
+                "connect_timeout_secs": cfg.connect_timeout.as_secs(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "enabled": reg.enabled,
+        "active": reg.has_configured_peers(),
+        "allow_direct_russh": reg.allow_direct_russh,
+        "source_kind": source_kind,
+        "source_path": reg.source_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "load_error": reg.load_error,
+        "candidates": {
+            "env_var": arke_remote::peer_config::ENV_SSH_PEERS_CONFIG,
+            "env_override": env_override,
+            "roaming_file": roaming_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            "exe_dir_file": exe_dir.as_ref().map(|d| d.join("ssh-peers.json").to_string_lossy().into_owned()),
+        },
+        "peers": peers,
+    })
+}
+
+/// What [`SSH_PEERS_STATUS_ARG`] does: prints JSON discovery & validation diagnostics and exits.
+pub(crate) fn print_ssh_peers_status() -> std::process::ExitCode {
+    crate::bench_index::console::attach();
+    let mut text =
+        serde_json::to_string_pretty(&ssh_peers_static_json()).unwrap_or_else(|_| "{}".to_owned());
+    text.push('\n');
+    crate::bench_index::console::stdout(&text);
+    std::process::ExitCode::SUCCESS
+}
+
 /// What [`VERSION_ARG`] does: `arke 0.12.2 (1a2b3c4d)`.
 pub(crate) fn print_version() -> std::process::ExitCode {
     // A GUI program has no console of its own: write to the one it was started from.
