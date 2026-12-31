@@ -141,6 +141,12 @@ impl Explorer {
     /// window title, path bar, columns) asks here (#1820, #2125).
     pub(crate) fn place_name(&self, path: &Path) -> Option<String> {
         crate::place_names::shown_name(&self.display.place_names, path)
+            .or_else(|| {
+                self.display
+                    .peer_labels
+                    .get(&arke_core::path::key(path))
+                    .cloned()
+            })
             .or_else(|| self.known.name_of(path).map(str::to_owned))
             .or_else(|| self.localized.of(path).map(str::to_owned))
     }
@@ -167,6 +173,12 @@ impl Explorer {
         self.navigate_selecting_all(path, kind, select.into_iter().collect(), cx);
     }
 
+    /// Like [`Self::navigate`], for drag-hover spring-loading: never clears explicit SSH peer
+    /// disconnect suppression so hovering files over a disconnected peer cannot auto-wake it.
+    pub(crate) fn navigate_spring(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.navigate_selecting_all_inner(path, NavKind::New, Vec::new(), false, cx);
+    }
+
     /// Like [`Self::navigate`], selecting every name in `select` once the folder is listed.
     pub(crate) fn navigate_selecting_all(
         &mut self,
@@ -175,9 +187,24 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
+        self.navigate_selecting_all_inner(path, kind, select, kind != NavKind::Refresh, cx);
+    }
+
+    fn navigate_selecting_all_inner(
+        &mut self,
+        path: PathBuf,
+        kind: NavKind,
+        select: Vec<Arc<str>>,
+        allow_peer_wake: bool,
+        cx: &mut Context<Self>,
+    ) {
         // Remote URLs and places in archives in one spelling (`Path::join` adds backslashes), so
         // history and the sidebar compare them right.
         let path = arke_core::site::canonical(path);
+        // Deliberate user navigation to an SSH peer clears explicit-disconnect suppression.
+        if allow_peer_wake {
+            self.allow_ssh_peer_connect(&path);
+        }
         // A saved search (`*.search-ms`) has no folder to list: the shell runs it, whatever opened
         // it (a row, the path bar, a favorite).
         if kind != NavKind::Refresh && arke_core::path::is_saved_search(&path) {
@@ -523,12 +550,21 @@ impl Explorer {
     fn retry(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.error = None;
         self.error_action = None;
+        self.allow_ssh_peer_connect(&path);
         let kind = if self.current_path() == Some(path.as_path()) {
             NavKind::Refresh
         } else {
             NavKind::New
         };
         self.navigate(path, kind, cx);
+    }
+
+    fn allow_ssh_peer_connect(&self, path: &Path) {
+        if let arke_core::site::Site::Server(url) = arke_core::site::site_of(path)
+            && url.scheme.is_ssh_peer()
+        {
+            self.services.remotes.allow_peer_connect(&url);
+        }
     }
 
     /// While the server is unreachable, probe in the background with backoff (5, 10, 20, 30 s, up
@@ -977,6 +1013,14 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self
+            .pending
+            .as_ref()
+            .map(|p| p.path.clone())
+            .or_else(|| self.current_path().map(Path::to_path_buf))
+        {
+            self.allow_ssh_peer_connect(&path);
+        }
         self.folder_sizes.invalidate();
         self.refresh_inner(cx);
     }
@@ -991,6 +1035,7 @@ impl Explorer {
             .map(|p| p.path.clone())
             .or_else(|| self.current_path().map(Path::to_path_buf));
         if let Some(path) = &target {
+            self.allow_ssh_peer_connect(path);
             super::sizes::evict_subtree(path, cx);
             self.dir_service.forget_cached_subtree(path);
         }
@@ -1003,7 +1048,7 @@ impl Explorer {
         self.refresh_inner(cx);
     }
 
-    fn refresh_inner(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_inner(&mut self, cx: &mut Context<Self>) {
         // A page over the pane is what the user sees: it is refreshed too, not only the folder
         // under it (#1881).
         if let Some(page) = self.page {

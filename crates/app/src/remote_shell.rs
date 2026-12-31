@@ -1181,13 +1181,22 @@ pub(crate) fn start(
             Some(http) => http,
             None => Arc::new(NoHttp),
         };
-    let remotes = Remotes::new(arke_remote::RemotesConfig {
-        known_hosts,
-        cache_dir: crate::paths::remote_cache_dir(),
-        secrets: Arc::new(crate::platform::sys::SystemSecrets),
-        transport,
-        portable: system_portable(),
-    });
+    let ssh_peers_source = arke_remote::SshPeersConfigSource::Discover {
+        roaming_file: crate::paths::ssh_peers_file(),
+        exe_dir: std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf)),
+    };
+    let remotes = Remotes::with_ssh_peers(
+        arke_remote::RemotesConfig {
+            known_hosts,
+            cache_dir: crate::paths::remote_cache_dir(),
+            secrets: Arc::new(crate::platform::sys::SystemSecrets),
+            transport,
+            portable: system_portable(),
+        },
+        ssh_peers_source,
+    );
     remotes.set_name_encoding(crate::platform::sys::ansi_encoding());
     phone::keep_book(&remotes);
     let mut places = Vec::new();
@@ -1310,6 +1319,24 @@ pub(crate) fn test_remotes_with(
         transport: Arc::new(NoHttp),
         portable,
     })
+}
+
+/// A hub for tests with an explicit SSH peers configuration source.
+#[cfg(test)]
+pub(crate) fn test_remotes_with_ssh_peers(
+    source: arke_remote::SshPeersConfigSource,
+    cache_dir: PathBuf,
+) -> Arc<Remotes> {
+    Remotes::with_ssh_peers(
+        arke_remote::RemotesConfig {
+            known_hosts: None,
+            cache_dir,
+            secrets: Arc::new(arke_remote::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::new(arke_remote::mtp::NoDevices),
+        },
+        source,
+    )
 }
 
 /// The Windows shell plus remote locations (see the module docs).
@@ -1728,6 +1755,9 @@ impl Shell for RemoteShell {
     }
     fn open(&self, path: &Path, sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         if let Some(url) = remote(path) {
+            if url.scheme.is_ssh_peer() {
+                self.remotes.allow_peer_connect(&url);
+            }
             let local = self.remotes.fetch(&url, OPEN_MAX).map_err(|e| match e {
                 // The user is asked before it goes on there (#381, #1404).
                 RemoteError::Elsewhere(server) => ShellError::Elsewhere(server),

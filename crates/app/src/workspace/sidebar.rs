@@ -55,6 +55,7 @@ mod layout;
 mod menu;
 mod pin_drag;
 mod sections;
+mod ssh_peers;
 mod submenu;
 mod tabs;
 mod tiles;
@@ -288,6 +289,12 @@ pub(super) enum SidebarAction {
     HideHomePart(crate::settings::HomePart),
     /// Settings, at what Home shows: where a hidden part comes back.
     HomeSettings,
+    /// Single-flight reconnect (cancels in-progress wake/connect or resets session) for an SSH peer.
+    SshPeerReconnect(String),
+    /// Explicitly disconnects an active or connecting SSH peer (suppresses auto-wake).
+    SshPeerDisconnect(String),
+    /// Copies the canonical `arke-ssh://...` address of a configured SSH peer.
+    SshPeerCopyAddress(PathBuf),
 }
 
 /// The menu of a part's heading on Home, in the words the sidebar's headings use.
@@ -668,7 +675,8 @@ impl Sidebar {
                     | Stores::UNDO
                     | Stores::UPDATE
                     | Stores::BIN
-                    | Stores::DRIVES,
+                    | Stores::DRIVES
+                    | Stores::SSH_PEERS,
                 cx,
             ),
             tree: Tree::default(),

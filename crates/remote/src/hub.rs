@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use arke_core::fs::HeldUp;
 use arke_core::remote::{RemoteUrl, Scheme};
 use arke_core::{Entry, EntryKind};
-use arke_peer::client::{PeerClient, ReconnectingPeer};
+use arke_peer::client::{ConnectOptions, PeerClient, PeerConnState, PeerInfo, ReconnectingPeer};
 use arke_peer::launch::PeerLaunchSpec;
 use arke_peer::partfile::CollisionPolicy;
 use parking_lot::Mutex;
@@ -26,6 +27,9 @@ use crate::error::{HostKey, RemoteError, RemoteResult};
 use crate::ftp;
 use crate::known_hosts::KnownHosts;
 use crate::mtp::{AccessBook, Device, Portable};
+use crate::peer_config::{
+    ConfiguredPeerInfo, SshPeerRegistry, SshPeersConfigSource, load_registry,
+};
 use crate::sftp::{self, SftpConn, SshAuth};
 use crate::ssh_peer;
 
@@ -73,6 +77,48 @@ pub struct RemotesConfig {
     pub portable: Arc<dyn Portable>,
 }
 
+/// Coalescing per-origin state subscriber owned by [`Remotes`] (dropping `Remotes` drops
+/// `notify_tx`, waking `PeerStateReceiver::recv_async_batch` with `Disconnected`; dropping
+/// `PeerStateReceiver` disconnects `notify_tx`, allowing `Remotes` to prune dead subscribers).
+struct CoalescingPeerSub {
+    pending: Arc<Mutex<HashMap<String, PeerStateEvent>>>,
+    notify_tx: flume::Sender<()>,
+}
+
+/// Lossless coalescing receiver for live SSH peer [`PeerStateEvent`] updates.
+pub struct PeerStateReceiver {
+    pending: Arc<Mutex<HashMap<String, PeerStateEvent>>>,
+    notify_rx: flume::Receiver<()>,
+}
+
+impl PeerStateReceiver {
+    /// Awaits the next state-change wakeup and drains all coalesced latest events per origin.
+    pub async fn recv_async_batch(&self) -> Result<Vec<PeerStateEvent>, flume::RecvError> {
+        loop {
+            let drained: Vec<PeerStateEvent> =
+                self.pending.lock().drain().map(|(_, ev)| ev).collect();
+            if !drained.is_empty() {
+                return Ok(drained);
+            }
+            self.notify_rx.recv_async().await?;
+        }
+    }
+}
+
+/// Event pushed to UI subscribers whenever an SSH peer's [`PeerConnState`] changes (including live
+/// Wake-on-LAN stdout preamble updates).
+#[derive(Clone, Debug)]
+pub struct PeerStateEvent {
+    /// Canonical peer origin (`arke-ssh://<id>` or `arke-ssh://user@host[:port]`).
+    pub origin: String,
+    /// Configured peer ID when backed by an entry in `ssh-peers.json`.
+    pub peer_id: Option<String>,
+    /// Monotonic lifecycle generation (used by subscribers to ignore out-of-order stale events).
+    pub attempt_gen: u64,
+    /// New live connection state.
+    pub state: PeerConnState,
+}
+
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<SftpConn>>>>;
 
 /// All remote servers (see the module docs).
@@ -96,6 +142,10 @@ pub struct Remotes {
     /// to ([`crate::redirect::server_of`] form, #381).
     redirects: Mutex<HashMap<String, HashSet<String>>>,
     conns: Mutex<HashMap<String, Slot>>,
+    /// Immutable validated `ssh-peers.json` registry (disabled by default).
+    ssh_peers: Arc<SshPeerRegistry>,
+    /// Live state-change broadcast subscribers (lossless coalescing per origin; zero threads).
+    peer_state_subs: Arc<Mutex<Vec<CoalescingPeerSub>>>,
     /// Headless SSH Arke peer sessions, by origin.
     peers: Mutex<HashMap<String, Arc<ReconnectingPeer>>>,
     /// Optional per-origin peer launch overrides (custom binary path or test root).
@@ -134,8 +184,19 @@ pub fn local_name(name: &str) -> String {
 }
 
 impl Remotes {
-    /// Starts the runtime for SSH (two worker threads, idle until used). Touches no network.
+    /// Starts the runtime for SSH (two worker threads, idle until used) with SSH peers strictly
+    /// disabled by default. Touches no network.
     pub fn new(config: RemotesConfig) -> Arc<Self> {
+        Self::with_ssh_peers(config, SshPeersConfigSource::Disabled)
+    }
+
+    /// Starts the runtime with an explicit [`SshPeersConfigSource`] (production passes trusted
+    /// discovery; tests pass `Disabled` or `Explicit`). Never spawns peer processes or touches
+    /// the network at construction time.
+    pub fn with_ssh_peers(
+        config: RemotesConfig,
+        ssh_peers_source: SshPeersConfigSource,
+    ) -> Arc<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("remote-io")
@@ -143,6 +204,7 @@ impl Remotes {
             .build()
             .inspect_err(|e| log::error!("cannot start the SSH runtime: {e}"))
             .ok();
+        let ssh_peers = Arc::new(load_registry(&ssh_peers_source));
         Arc::new(Self {
             rt,
             known: Arc::new(KnownHosts::new(config.known_hosts)),
@@ -156,11 +218,186 @@ impl Remotes {
             insecure: Arc::default(),
             redirects: Mutex::default(),
             conns: Mutex::default(),
+            ssh_peers,
+            peer_state_subs: Arc::default(),
             peers: Mutex::default(),
             peer_launch: Arc::default(),
             ftp: Mutex::default(),
             name_encoding: OnceLock::new(),
         })
+    }
+
+    /// Whether SSH peers were intentionally enabled in `ssh-peers.json` (or test config).
+    #[must_use]
+    pub fn ssh_peers_enabled(&self) -> bool {
+        self.ssh_peers.is_active()
+    }
+
+    /// Whether at least one enabled configured SSH peer exists for the sidebar `SSH Peers` section.
+    #[must_use]
+    pub fn has_configured_ssh_peers(&self) -> bool {
+        self.ssh_peers.has_configured_peers()
+    }
+
+    /// Immutable snapshot of all enabled configured SSH peers with their current O(1) live state
+    /// (safe on the UI thread; never triggers connections or I/O).
+    #[must_use]
+    pub fn configured_ssh_peers(&self) -> Vec<ConfiguredPeerInfo> {
+        if !self.ssh_peers.has_configured_peers() {
+            return Vec::new();
+        }
+        let states: std::collections::HashMap<String, PeerConnState> = {
+            let peers_guard = self.peers.lock();
+            peers_guard
+                .iter()
+                .map(|(k, v)| (k.clone(), v.state()))
+                .collect()
+        };
+        let mut out = Vec::with_capacity(self.ssh_peers.ordered_ids.len());
+        for id in &self.ssh_peers.ordered_ids {
+            if let Some(cfg) = self.ssh_peers.peers.get(id) {
+                let root = cfg.root_url();
+                let root_path = root.to_path();
+                let open_path = cfg.open_url().to_path();
+                let root_key = arke_core::path::key(&root_path);
+                let state = states
+                    .get(&root.origin())
+                    .cloned()
+                    .unwrap_or(PeerConnState::Disconnected);
+                out.push(ConfiguredPeerInfo {
+                    id: cfg.id.clone(),
+                    label: cfg.label.clone(),
+                    root_url: root_path,
+                    open_url: open_path,
+                    root_key,
+                    endpoint: cfg.command.clone(),
+                    state,
+                });
+            }
+        }
+        out
+    }
+
+    /// Current live [`PeerConnState`] for `url`'s origin (O(1), UI-thread safe, never connects).
+    #[must_use]
+    pub fn peer_state(&self, url: &RemoteUrl) -> PeerConnState {
+        if !url.scheme.is_ssh_peer() || !self.ssh_peers.is_active() {
+            return PeerConnState::Disconnected;
+        }
+        self.peers
+            .lock()
+            .get(&url.origin())
+            .map_or(PeerConnState::Disconnected, |p| p.state())
+    }
+
+    /// O(1) memory-only [`HeldUp`] state for an `arke-ssh://` URL (safe on UI thread; never connects).
+    #[must_use]
+    pub fn peer_held_up(&self, url: &RemoteUrl) -> Option<HeldUp> {
+        match self.peer_state(url) {
+            PeerConnState::Connecting { detail, .. } => {
+                if detail
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains("wak"))
+                {
+                    Some(HeldUp::PeerWaking)
+                } else {
+                    Some(HeldUp::PeerConnecting)
+                }
+            }
+            PeerConnState::Reconnecting { .. } => Some(HeldUp::PeerReconnecting),
+            PeerConnState::Disconnected
+            | PeerConnState::Connected { .. }
+            | PeerConnState::Error { .. } => None,
+        }
+    }
+
+    /// Subscribes to live [`PeerStateEvent`] transitions (lossless per-origin coalescing, zero polling).
+    #[must_use]
+    pub fn subscribe_peer_states(&self) -> PeerStateReceiver {
+        let (notify_tx, notify_rx) = flume::bounded(1);
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let mut guard = self.peer_state_subs.lock();
+        guard.retain(|s| !s.notify_tx.is_disconnected());
+        guard.push(CoalescingPeerSub {
+            pending: Arc::clone(&pending),
+            notify_tx,
+        });
+        drop(guard);
+        PeerStateReceiver { pending, notify_rx }
+    }
+
+    /// Marks `url`'s peer as eligible to connect on the next deliberate user navigation/action
+    /// (clears `user_disconnected` suppression without initiating network I/O on the UI thread).
+    pub fn allow_peer_connect(&self, url: &RemoteUrl) {
+        if let Some(peer) = self.peers.lock().get(&url.origin()) {
+            peer.allow_connect();
+        }
+    }
+
+    /// Synchronously reserves a reconnect token on the UI thread (zero I/O) so Disconnect/Reconnect
+    /// user actions execute in strict click order even across independent background threads.
+    #[must_use]
+    pub fn prepare_peer_reconnect(&self, url: &RemoteUrl) -> Option<u64> {
+        self.peers
+            .lock()
+            .get(&url.origin())
+            .map(|p| p.prepare_reconnect())
+    }
+
+    /// Synchronously suppresses background auto-wake and cancels any queued reconnect (UI-thread
+    /// safe, zero I/O) before running full process teardown on a background thread.
+    pub fn suppress_peer_connect(&self, url: &RemoteUrl) {
+        if let Some(peer) = self.peers.lock().get(&url.origin()) {
+            let _ = peer.suppress_connect();
+        }
+    }
+
+    /// Explicitly connects (or reuses an active connection to) `url`'s peer on a background thread.
+    pub fn connect_peer(&self, url: &RemoteUrl) -> RemoteResult<PeerInfo> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        let client = peer
+            .connect_explicit()
+            .map_err(ssh_peer::map_peer_io_error)?;
+        Ok(client.info().clone())
+    }
+
+    /// Explicit single-flight user-triggered reconnect (cancels in-progress connect or resets
+    /// active session). When `expected_gen` is `Some(g)` from [`Self::prepare_peer_reconnect`],
+    /// aborts immediately if a subsequent Disconnect/Reconnect superseded it.
+    pub fn reconnect_peer_for_gen(
+        &self,
+        url: &RemoteUrl,
+        expected_gen: Option<u64>,
+    ) -> RemoteResult<u64> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        let _ = match expected_gen {
+            Some(g) => peer.reconnect_for_gen(g),
+            None => peer.reconnect_explicit(),
+        }
+        .map_err(ssh_peer::map_peer_io_error)?;
+        Ok(peer.epoch())
+    }
+
+    /// Explicitly cancels any in-progress connect / closes any current session and establishes a
+    /// fresh peer session (single-flight). Returns the new `epoch`.
+    pub fn reconnect_peer(&self, url: &RemoteUrl) -> RemoteResult<u64> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let peer = self.ssh_peer(url)?;
+        let _ = peer
+            .reconnect_explicit()
+            .map_err(ssh_peer::map_peer_io_error)?;
+        Ok(peer.epoch())
     }
 
     /// The encoding of the system's language (`None`: it has none but UTF-8), which an FTP
@@ -269,6 +506,7 @@ impl Remotes {
             }
         };
         self.disconnect(url);
+        self.allow_peer_connect(url);
         let result = self.stat(url);
         match (&result, &secret) {
             (Ok(_), Some(secret)) if remember => self.secrets.save(url, secret),
@@ -294,18 +532,33 @@ impl Remotes {
     }
 
     /// Forgets the server: session password, saved password and open connection.
+    /// Forgets saved credentials and closes any live connections to `url`'s origin.
     pub fn forget(&self, url: &RemoteUrl) {
-        self.session.lock().remove(&url.origin());
+        let origin = url.origin();
+        self.session.lock().remove(&origin);
         self.secrets.forget(url);
         self.disconnect(url);
+        let is_configured = url.scheme.is_ssh_peer()
+            && url.user.is_none()
+            && url.port == Scheme::SshPeer.default_port()
+            && self.ssh_peers.peers.contains_key(&url.host);
+        if !is_configured {
+            self.peers.lock().remove(&origin);
+        }
     }
 
-    /// Closes the connections to the server, if any.
+    /// Closes the connections to the server, if any. For SSH peers, retains the
+    /// [`ReconnectingPeer`] slot so `user_disconnected` suppresses background auto-reconnection
+    /// until the user explicitly reconnects or performs a deliberate navigation/operation.
     pub fn disconnect(&self, url: &RemoteUrl) {
         let origin = url.origin();
         self.conns.lock().remove(&origin);
         self.ftp.lock().remove(&origin);
-        let peer = self.peers.lock().remove(&origin);
+        let peer = if url.scheme.is_ssh_peer() {
+            self.peers.lock().get(&origin).cloned()
+        } else {
+            self.peers.lock().remove(&origin)
+        };
         if let Some(peer) = peer {
             peer.disconnect("user disconnected");
         }
@@ -321,9 +574,73 @@ impl Remotes {
         };
     }
 
-    /// Returns (or creates lazily) the transport-separated [`ReconnectingPeer`] for an
-    /// `arke-ssh://` origin.
+    /// Central fail-closed authorization gate and lazy [`ReconnectingPeer`] resolver for
+    /// `arke-ssh://` origins. Checks registry enablement and canonical peer identity **before**
+    /// cache lookup or runtime/DNS access.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fail-closed auth gate, configured-command launcher wiring, and direct russh test path kept together for auditability"
+    )]
     fn ssh_peer(&self, url: &RemoteUrl) -> RemoteResult<Arc<ReconnectingPeer>> {
+        if !self.ssh_peers.enabled {
+            return Err(RemoteError::Unsupported);
+        }
+
+        // 1. Canonical configured peer match (`arke-ssh://<peer-id>` with no user and default port).
+        if url.user.is_none() && url.port == Scheme::SshPeer.default_port() {
+            let Some(cfg) = self.ssh_peers.peers.get(&url.host).cloned() else {
+                return Err(if self.ssh_peers.allow_direct_russh {
+                    RemoteError::NoSuchHost(url.host.clone())
+                } else {
+                    RemoteError::Unsupported
+                });
+            };
+            let origin = url.origin();
+            if let Some(existing) = self.peers.lock().get(&origin) {
+                return Ok(Arc::clone(existing));
+            }
+            let subs = Arc::clone(&self.peer_state_subs);
+            let origin_ev = origin.clone();
+            let peer_id_ev = cfg.id.clone();
+            let on_state: arke_peer::client::PeerStateCallback =
+                Arc::new(move |attempt_gen, state| {
+                    let event = PeerStateEvent {
+                        origin: origin_ev.clone(),
+                        peer_id: Some(peer_id_ev.clone()),
+                        attempt_gen,
+                        state,
+                    };
+                    let mut guard = subs.lock();
+                    guard.retain(|s| !s.notify_tx.is_disconnected());
+                    for sub in guard.iter() {
+                        sub.pending
+                            .lock()
+                            .insert(event.origin.clone(), event.clone());
+                        let _ = sub.notify_tx.try_send(());
+                    }
+                });
+            let opts = ConnectOptions {
+                handshake_timeout: cfg.connect_timeout,
+                preamble_max_bytes: cfg.preamble_max_bytes,
+                on_status: None,
+                cancel: None,
+                keepalive_interval: cfg.keepalive_interval,
+                keepalive_timeout: cfg.keepalive_timeout,
+                on_close: None,
+            };
+            let factory: arke_peer::client::StreamFactory =
+                Arc::new(move || ssh_peer::spawn_command_peer(&cfg));
+            let created = ReconnectingPeer::with_options(factory, opts, Some(on_state));
+            let mut peers = self.peers.lock();
+            return Ok(Arc::clone(peers.entry(origin).or_insert(created)));
+        }
+
+        // 2. Direct `russh` (`arke-ssh://user@host[:port]`) is permitted ONLY when explicitly
+        // opted in AND a username is explicitly present.
+        if !self.ssh_peers.allow_direct_russh || url.user.is_none() {
+            return Err(RemoteError::Unsupported);
+        }
+
         let origin = url.origin();
         if let Some(existing) = self.peers.lock().get(&origin) {
             return Ok(Arc::clone(existing));
@@ -365,7 +682,30 @@ impl Remotes {
                 .map_err(std::io::Error::other)
         });
 
-        let created = ReconnectingPeer::new(factory);
+        let subs = Arc::clone(&self.peer_state_subs);
+        let origin_ev = origin.clone();
+        let on_state: arke_peer::client::PeerStateCallback = Arc::new(move |attempt_gen, state| {
+            let event = PeerStateEvent {
+                origin: origin_ev.clone(),
+                peer_id: None,
+                attempt_gen,
+                state,
+            };
+            let mut guard = subs.lock();
+            guard.retain(|s| !s.notify_tx.is_disconnected());
+            for sub in guard.iter() {
+                sub.pending
+                    .lock()
+                    .insert(event.origin.clone(), event.clone());
+                let _ = sub.notify_tx.try_send(());
+            }
+        });
+
+        let created = ReconnectingPeer::with_options(
+            factory,
+            ConnectOptions::strict_default(),
+            Some(on_state),
+        );
         let mut peers = self.peers.lock();
         Ok(Arc::clone(peers.entry(origin).or_insert(created)))
     }
@@ -491,15 +831,6 @@ impl Remotes {
         let peer = self.peers.lock().get(&url.origin()).cloned();
         peer.and_then(|p| p.try_client())
             .is_some_and(|c| c.info().case_folding_default)
-    }
-
-    /// Forces disconnect/reconnect of an `arke-ssh://` peer (for tests and manual recovery),
-    /// returning the new session epoch.
-    pub fn reconnect_peer(&self, url: &RemoteUrl) -> RemoteResult<u64> {
-        let peer = self.ssh_peer(url)?;
-        peer.disconnect("explicit reconnect");
-        peer.reconnect().map_err(ssh_peer::map_peer_io_error)?;
-        Ok(peer.epoch())
     }
 
     fn slot(&self, url: &RemoteUrl) -> Slot {
@@ -838,7 +1169,10 @@ impl Remotes {
             if sink.cancelled() {
                 return Err(RemoteError::Cancelled);
             }
-            return self.peer_mutate(url, |c| c.delete(&url.path, entry.kind == EntryKind::Dir));
+            let cancel = || sink.cancelled();
+            return self.peer_mutate(url, |c| {
+                c.delete_cancellable(&url.path, entry.kind == EntryKind::Dir, &cancel)
+            });
         }
         self.delete_tree(url, &entry, sink)
     }
@@ -912,19 +1246,44 @@ impl Remotes {
         if url.scheme.is_ssh_peer() {
             let path = url.path.clone();
             let cancel = || sink.cancelled();
-            let mut on_bytes = |n: u64| sink.add_bytes(n);
-            return self
-                .peer_read(url, |c| {
-                    c.download_file_safe(
-                        &path,
-                        dest,
-                        CollisionPolicy::Overwrite,
-                        modified,
-                        &cancel,
-                        &mut on_bytes,
-                    )
-                })
-                .map(|_| ());
+            let peer = self.ssh_peer(url)?;
+            // Retry at most once on transport loss ONLY if zero bytes were reported to `sink`,
+            // avoiding progress double-counting on mid-transfer drops (`SafePartFile::Drop`
+            // removes the sibling `.arke-part-*` cleanly).
+            for attempt in 0..2 {
+                let client = peer.client().map_err(ssh_peer::map_peer_io_error)?;
+                let mut written = 0u64;
+                let mut on_bytes = |n: u64| {
+                    written = written.saturating_add(n);
+                    sink.add_bytes(n);
+                };
+                match client.download_file_safe(
+                    &path,
+                    dest,
+                    CollisionPolicy::Overwrite,
+                    modified,
+                    &cancel,
+                    &mut on_bytes,
+                ) {
+                    Ok(_) => return Ok(()),
+                    Err(err)
+                        if attempt == 0
+                            && written == 0
+                            && matches!(
+                                err.kind(),
+                                std::io::ErrorKind::BrokenPipe
+                                    | std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::ConnectionAborted
+                                    | std::io::ErrorKind::UnexpectedEof
+                            )
+                            && !peer.is_user_disconnected() =>
+                    {
+                        client.close("transport lost before download started");
+                    }
+                    Err(err) => return Err(ssh_peer::map_peer_io_error(err)),
+                }
+            }
+            return Err(RemoteError::Lost);
         }
         let new = |path: &Path| {
             std::fs::File::options()
@@ -1161,6 +1520,12 @@ impl Remotes {
             && same_time(meta.modified().ok(), entry.modified)
         {
             mark_used(&local);
+            return Ok(local);
+        }
+        if url.scheme.is_ssh_peer() {
+            // `download_file` already stages via unique sibling `SafePartFile` + SHA-256 +
+            // `sync_all` + atomic rename, eliminating the `remove_file` + `rename` race window.
+            self.download_file(url, &local, entry.modified, &NoProgress)?;
             return Ok(local);
         }
         let part = local.with_extension("arke-part");

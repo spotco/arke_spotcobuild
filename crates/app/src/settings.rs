@@ -103,6 +103,8 @@ pub(crate) enum SidebarSection {
     Favorites,
     ThisPc,
     Network,
+    /// Opt-in SSH peers configured in non-git-tracked `ssh-peers.json` (disabled by default).
+    SshPeers,
     /// Added in 0.11; 0.10 skips the name and shows the Shelf.
     Shelf,
     /// The Recycle Bin's row, a section of its own since 0.13 (#1026): hidden while it isn't

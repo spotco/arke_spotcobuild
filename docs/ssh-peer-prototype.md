@@ -142,4 +142,58 @@ Three independent reviewers audited the architecture, concurrency, security, pro
 1. **Phase 1 — Promotion & Hardening:** Add automatic peer binary discovery/version check UX, surface peer connection/reconnect status chip in the pane header, and unify `Remotes::download_file`/`fetch` onto `SafePartFile`.
 2. **Phase 2 — Preview & Thumbnails:** Add peer-side thumbnail decoding/EXIF head extraction (`CAP_THUMBNAIL`) and range-seekable `ReadSeek` handles so Quick Look and image grids avoid full-file downloads.
 3. **Phase 3 — Search & Index:** Expose streaming server-side filename/content search (`CAP_SEARCH`) backed by the peer's local `arke-core::search` / `arke-indexd` when available.
-4. **Phase 4 — Edit/Save & Cross-Machine Transfers:** Add edit-watch save-back with conflict detection (mtime + SHA-256 compare-and-swap) and resumable multi-file transfer manifests with progress/conflict dialogs.
+## 10. Phase 2 — Opt-in `ssh-peers.json`, `sptmp2_network_computers` Compatibility & `SSH Peers` Sidebar
+
+Phase 2 replaces the prototype's Add Network Location entry with a strictly opt-in, config-driven architecture and seamless sidebar UX:
+
+### Disabled-by-Default Guarantee
+- Out of the box (no `ssh-peers.json`, `"enabled": false`, invalid JSON, or zero enabled peers), **zero** SSH-peer UI is rendered anywhere (no sidebar section, no Settings › Layout hidden item, no layout-editor block, no `Add Network Location` chip), **zero** background tasks or connections start, and `Remotes::ssh_peer` fails closed with `RemoteError::Unsupported`.
+- `ssh-peers.json` is gitignored (`.gitignore`) and discovered strictly from trusted locations (never process CWD):
+  1. `ARKE_SSH_PEERS_CONFIG` environment variable (authoritative & exclusive when set),
+  2. Arke user roaming config file (`%APPDATA%\Arke\ssh-peers.json`, `$XDG_CONFIG_HOME/arke/ssh-peers.json`, or portable `data/ssh-peers.json`),
+  3. `<exe_dir>/ssh-peers.json`.
+
+### Example `ssh-peers.json` (`version: 1`)
+```json
+{
+  "version": 1,
+  "enabled": true,
+  "defaults": {
+    "peer_binary": "arke-peer",
+    "connect_timeout_secs": 330
+  },
+  "peers": [
+    {
+      "id": "spzeni1",
+      "label": "Spzeni Linux",
+      "enabled": true,
+      "command": "/home/spotco/dev/sptmp2_network_computers/ssh/unix/spzeni.sh",
+      "start_path": "/home/spotco"
+    },
+    {
+      "id": "asus2025",
+      "label": "Asus Windows 11",
+      "enabled": true,
+      "command": "F:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat",
+      "peer_binary": "C:\\Program Files\\Arke\\arke-peer.exe",
+      "remote_shell": "auto"
+    }
+  ]
+}
+```
+
+### `sptmp2_network_computers` & Hardening Highlights
+- **Server-first `ARKEP001` handshake + byte-accurate KMP preamble scanner (`crates/peer/src/proto.rs`, `client.rs`):** Scans past arbitrary `interactive_ssh.py` Wake-on-LAN / readiness stdout lines before sending the client's `ARKEP001` + `Hello`, streaming live sanitized status lines into `PeerConnState::Connecting { detail }` -> `SshPeersStore` / `Explorer` `HeldUp` without letting `probe_host` consume client stdin bytes.
+- **Cross-shell Windows quoting (`crates/peer/src/launch.rs`):** Non-bare Windows paths emit a 6-token space-free `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand <base64-utf16le>` script padded with `0..=2` trailing spaces so Base64 contains **zero `=` characters** (safe through Windows `.bat` `cmd.exe` `%2..%9` forwarding).
+- **Process-tree & handle isolation (`crates/remote/src/ssh_peer.rs`):**
+  - Unix: dedicated `process_group(0)` with reap-coordinated `SIGTERM`/`SIGKILL` teardown (`-pgid`, zero PGID reuse races).
+  - Windows: raw `CreateProcessW` with `CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT`, `STARTUPINFOEXW` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` whitelisting strictly `[child_stdin, child_stdout, child_stderr]`, parent `ComSpec` preservation, `resolve_windows_executable_no_cwd` (explicit `lpApplicationName`), and `AssignProcessToJobObject(KILL_ON_JOB_CLOSE)` before `ResumeThread`.
+- **Safe operations:** Unix handle-relative `openat(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` + `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat` cancellable recursive delete (`crates/peer/src/server.rs`), lossless per-origin coalescing `PeerStateReceiver` (`crates/remote/src/hub.rs`), stderr ANSI/credential redaction, and atomic `SafePartFile` staging on `fetch`.
+- **Seamless `SSH Peers` sidebar (`crates/app/src/ssh_peers.rs`, `workspace/sidebar/ssh_peers.rs`):** Renders directly below `Network` when enabled, lazy-connects only on deliberate user action, supports friendly labels in breadcrumbs/tabs/error pages, ID-bounded active highlight (`sp` vs `spzeni1`), right-click menu (`Open in new tab`, `Open in split pane`, `Open in new window`, `Reconnect`, `Disconnect`, `Copy address`), drag-and-drop without drag-hover auto-wake (`DropRole::Tile` + `navigate_spring`), and deterministic Disconnect/Reconnect click ordering.
+
+### Phase 2 Verification & Council Sign-Off
+- **Council Design Approval:** Unanimous **3/3 APPROVE** on both Backend & Frontend designs (Grok CLI `grok-4.7`, Codex `gpt-6.3-astra`, AGY Carbon `Gemini Carbon High`).
+- **Council Final Code Approval:** **Grok CLI `grok-4.7`** (`BACKEND_VERDICT: APPROVE`, `FRONTEND_VERDICT: APPROVE`) and **AGY Carbon** (`BACKEND_VERDICT: APPROVE`, `FRONTEND_VERDICT: APPROVE`), with all 10 Round-1 findings from **Codex `gpt-6.3-astra`** fixed and verified by tests and re-review (Codex CLI hit its account usage cap prior to Round 2).
+- **Temp-Guarded Live Multi-Host Verification (zero files created/modified outside per-computer temp directories, all temp directories deleted on exit):**
+  - **Linux (`mac-pro` -> `spzeni1` via real `sptmp2_network_computers/ssh/unix/spzeni.sh`):** Full `Remotes::with_ssh_peers` (`ARKE_SSH_PEERS_CONFIG`) end-to-end roundtrip PASS (1.86 s) — live `interactive_ssh.py` STDOUT preamble captured in `PeerStateReceiver`, `list`, `dir_size` (4096 B), live `watch`, `upload` + atomic `fetch`, `mkdir` + recursive `delete`, `disconnect`, 0 orphan processes.
+  - **Windows 11 (`asus2025` native + live `mac-pro` -> `asus2025.sh` -> Windows 11 `arke-peer.exe`):** Native Windows 11 `cargo +1.100.0 test -p arke-peer` (**24/24 PASS**), `cargo +1.100.0 test -p arke-remote -- peer_config ssh_peer::tests` (**7/7 PASS**, including concurrent `.bat` via `ComSpec` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` + Job Object), Windows `cargo +1.100.0 clippy --all-targets -- -D warnings` (**0 warnings**), `release-fast` `arke-peer.exe` build, and live `mac-pro` -> `asus2025.sh` -> Windows 11 `arke-peer.exe` roundtrip (**1/1 PASS**, 6.31 s), 0 orphan processes.

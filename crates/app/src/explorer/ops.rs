@@ -859,6 +859,8 @@ pub(crate) struct JobEnv {
     shell: Arc<dyn crate::shell::Shell>,
     /// Reads the destination of a copy or move for the names taken there.
     fs: Arc<dyn arke_core::Fs>,
+    /// Clears explicit-disconnect suppression when the user runs a deliberate file op on an SSH peer.
+    remotes: Arc<arke_remote::Remotes>,
     /// Where a copy or move asks the user about those names (`AppEvent::ConflictAsk`).
     asks: flume::Sender<AppEvent>,
     owner: Option<WindowRef>,
@@ -1046,6 +1048,7 @@ impl JobEnv {
         Self {
             shell: Arc::clone(&services.shell),
             fs: Arc::clone(&services.fs),
+            remotes: Arc::clone(&services.remotes),
             asks,
             owner,
             serialize: false,
@@ -1203,6 +1206,15 @@ impl JobEnv {
             return (Err(refused), None, false, None, None);
         }
         let paths = op_paths(op);
+        // Deliberate user file operations (drop, paste, copy, move, delete, rename, new folder)
+        // targeting an SSH peer clear explicit-disconnect suppression so the op wakes the peer.
+        for path in &paths {
+            if let arke_core::site::Site::Server(url) = arke_core::site::site_of(path)
+                && url.scheme.is_ssh_peer()
+            {
+                self.remotes.allow_peer_connect(&url);
+            }
+        }
         // Servers (SFTP, WebDAV) are Arke's own: the external copy program and verify-after-copy
         // only see local and network-share paths.
         let remote = paths.iter().any(|p| off_disk(p));
@@ -2262,6 +2274,7 @@ impl Explorer {
         JobEnv {
             shell: Arc::clone(&self.services.shell),
             fs: Arc::clone(&self.services.fs),
+            remotes: Arc::clone(&self.services.remotes),
             asks: self.events_tx.clone(),
             owner: self.owner,
             serialize: settings.queue_same_drive,

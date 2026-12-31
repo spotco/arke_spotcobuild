@@ -342,6 +342,12 @@ pub enum HeldUp {
     /// Windows is reading everything on a phone or other portable device again, which takes
     /// minutes on a full one; it answers nothing else meanwhile.
     DeviceRereading,
+    /// An SSH peer host is waking via Wake-on-LAN before SSH accepts connections.
+    PeerWaking,
+    /// An SSH peer session is connecting and completing its initial handshake.
+    PeerConnecting,
+    /// An SSH peer session dropped and is re-establishing and resynchronizing watches.
+    PeerReconnecting,
 }
 
 /// [`Fs::scan_sizes`] over [`Fs::read_dir`]: what the trait does unless the file system has a

@@ -101,6 +101,7 @@ pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
         Item::Shelf => Icon::Shelf,
         Item::ThisPc => Icon::Drive,
         Item::Network => Icon::NetDrive,
+        Item::SshPeers => Icon::Link,
         Item::Tabs => Icon::TabsSide,
     }
 }
@@ -380,7 +381,7 @@ struct Arrangement {
 /// The items `item` moves among where it is drawn (hidden ones too): the navigation group's
 /// at its place, the pane bar's in `scene`, the sidebar's sections (including the sidebar Tabs
 /// section). One in the sidebar's bottom row keeps its place there.
-fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
+fn drawn_among(item: Item, s: &Settings, scene: Scene, ssh_peers: bool) -> Vec<Item> {
     let region = item.region();
     if region == Region::Nav {
         return layout::nav_order(layout::nav_item_place(item, s), s);
@@ -389,7 +390,7 @@ fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
         return vec![item];
     }
     let order = if region == Region::Sidebar {
-        layout::sections(s)
+        layout::active_sections(s, ssh_peers)
     } else {
         layout::order(region, s)
     };
@@ -397,8 +398,8 @@ fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
 }
 
 impl Arrangement {
-    fn of(s: &Settings, scene: Scene) -> Self {
-        let sections = layout::sections(s);
+    fn of(s: &Settings, scene: Scene, ssh_peers: bool) -> Self {
+        let sections = layout::active_sections(s, ssh_peers);
         let bar = |region| {
             layout::order(region, s)
                 .into_iter()
@@ -415,7 +416,7 @@ impl Arrangement {
             tools: bar(Region::PaneTools),
             hidden: Item::ALL
                 .into_iter()
-                .filter(|i| layout::is_hidden(*i, s))
+                .filter(|i| (ssh_peers || *i != Item::SshPeers) && layout::is_hidden(*i, s))
                 .collect(),
             places: Vec::new(),
         }
@@ -533,8 +534,14 @@ fn place_tabs(s: &mut Settings, at: TabsAt) -> Option<String> {
 /// button of the navigation group past an end goes on to the other place (the sidebar's top row
 /// is before the panes' bars), and so does a section the sidebar's bottom row has room for, past
 /// the last one of the list. What screen readers are told.
-fn shift(s: &mut Settings, item: Item, to: KeyMove, scene: Scene) -> Option<String> {
-    let shown = drawn_among(item, s, scene);
+fn shift(
+    s: &mut Settings,
+    item: Item,
+    to: KeyMove,
+    scene: Scene,
+    ssh_peers: bool,
+) -> Option<String> {
+    let shown = drawn_among(item, s, scene, ssh_peers);
     if let Some((place, count)) = layout::move_among(s, item, &shown, to) {
         return Some(layout::moved_text(item, place, count));
     }
@@ -605,7 +612,13 @@ fn takes(target: Target, item: Item) -> bool {
 /// to the place it was let go on (before the button it was let go on); an item dragged in its
 /// region is where the drag left it. What screen readers are told, or `None` when nothing
 /// changed.
-fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<String> {
+fn land(
+    s: &mut Settings,
+    target: Target,
+    item: Item,
+    scene: Scene,
+    ssh_peers: bool,
+) -> Option<String> {
     let nav = item.region() == Region::Nav && item.orderable();
     if nav && on_pane_bar(target) {
         return place_nav(s, item, NavPlace::PaneBar, None);
@@ -637,7 +650,7 @@ fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<St
             if item.orderable() && target_region(target) == Some(item.region()) =>
         {
             // Moved as it was dragged: say where it is now.
-            let shown = drawn_among(item, s, scene);
+            let shown = drawn_among(item, s, scene, ssh_peers);
             let at = shown.iter().position(|i| *i == item)?;
             Some(layout::moved_text(item, at, shown.len()))
         }
@@ -677,7 +690,8 @@ fn over_slot(
     let Some(store) = SettingsStore::try_global(cx) else {
         return;
     };
-    let shown = drawn_among(item, &store.read(cx).settings, scene);
+    let ssh_peers = crate::ssh_peers::is_enabled(cx);
+    let shown = drawn_among(item, &store.read(cx).settings, scene, ssh_peers);
     let (Some(from), Some(to)) = (
         shown.iter().position(|i| *i == item),
         shown.iter().position(|i| *i == target),
@@ -1962,12 +1976,16 @@ impl Workspace {
         {
             self.activate(folder, window, cx);
         }
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
         let (before, tip, first) = {
             let s = &store.read(cx).settings;
             (
                 Snapshot::of(s),
                 !s.layout_tip_seen,
-                Arrangement::of(s, Scene::All).stops().first().copied(),
+                Arrangement::of(s, Scene::All, ssh_peers)
+                    .stops()
+                    .first()
+                    .copied(),
             )
         };
         if tip {
@@ -2128,9 +2146,10 @@ impl Workspace {
 
     /// The arrangement in the settings now, the pane bar as `scene` shows it.
     fn layout_arrangement(&self, scene: Scene, cx: &App) -> Arrangement {
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
         let mut arrangement = SettingsStore::try_global(cx).map_or_else(
-            || Arrangement::of(&Settings::default(), scene),
-            |store| Arrangement::of(&store.read(cx).settings, scene),
+            || Arrangement::of(&Settings::default(), scene, ssh_peers),
+            |store| Arrangement::of(&store.read(cx).settings, scene, ssh_peers),
         );
         arrangement.places = self.layout_places(cx);
         arrangement
@@ -2215,7 +2234,8 @@ impl Workspace {
             self.sidebar.read(cx).sections_flip.moved();
         }
         let scene = self.layout_scene();
-        let said = change(cx, |s| shift(s, item, to, scene)).flatten();
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
+        let said = change(cx, |s| shift(s, item, to, scene, ssh_peers)).flatten();
         self.layout_said(said, cx);
     }
 
@@ -2289,7 +2309,8 @@ impl Workspace {
             editor.cursor = Some(Stop::Piece(item));
         }
         let scene = self.layout_scene();
-        let said = change(cx, |s| land(s, target, item, scene)).flatten();
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
+        let said = change(cx, |s| land(s, target, item, scene, ssh_peers)).flatten();
         // Let go on the bin, what can't be hidden says why.
         let said = said.or_else(|| {
             (target == Target::Tray && !takes(target, item)).then(|| cant_hide_text(item))
@@ -2299,8 +2320,9 @@ impl Workspace {
 
     /// "Reset all": the whole arrangement as built (Cancel still puts back what the editor found).
     fn reset_layout_all(&mut self, cx: &mut Context<Self>) {
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
         let changed = change(cx, |s| {
-            let was = !layout::is_all_builtin(s);
+            let was = !layout::is_all_builtin_for(s, ssh_peers);
             layout::reset_all(s);
             was
         })
@@ -2431,8 +2453,9 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let editor = self.edit.as_ref()?;
         let (paint, arrangement) = self.layout_paint(window, cx)?;
+        let ssh_peers = crate::ssh_peers::is_enabled(cx);
         let builtin = SettingsStore::try_global(cx)
-            .is_none_or(|store| layout::is_all_builtin(&store.read(cx).settings));
+            .is_none_or(|store| layout::is_all_builtin_for(&store.read(cx).settings, ssh_peers));
         let preview = dock_group(
             t!("layout.scene").into(),
             scene_choices(&paint, editor.scene, cx),
@@ -2610,28 +2633,32 @@ mod tests {
         layout::put_nav_at(&mut s, NavPlace::SidebarTop);
         let all = Scene::All;
         assert_eq!(
-            land(&mut s, Target::Tray, Item::Cut, all),
+            land(&mut s, Target::Tray, Item::Cut, all, false),
             Some(layout::hidden_text(Item::Cut, true))
         );
         assert_eq!(s.pane_bar_hidden.as_deref(), Some(&["cut".to_owned()][..]));
-        assert_eq!(land(&mut s, Target::Tray, Item::Cut, all), None, "already");
+        assert_eq!(
+            land(&mut s, Target::Tray, Item::Cut, all, false),
+            None,
+            "already"
+        );
         // Back, Forward, and sidebar Tabs can all be hidden (#948, unified tabs).
         assert_eq!(
-            land(&mut s, Target::Tray, Item::Back, all),
+            land(&mut s, Target::Tray, Item::Back, all, false),
             Some(layout::hidden_text(Item::Back, true))
         );
         assert!(s.nav_hidden.as_deref().is_some_and(|h| !h.is_empty()));
         layout::show_all_nav(&mut s);
         assert_eq!(
-            land(&mut s, Target::Tray, Item::Tabs, all),
+            land(&mut s, Target::Tray, Item::Tabs, all, false),
             Some(layout::hidden_text(Item::Tabs, true))
         );
         layout::set_hidden(&mut s, Item::Tabs, false);
         // Refresh goes alone; let go anywhere on the pane bar, it goes there.
-        assert!(land(&mut s, Target::Item(Item::Sort), Item::Refresh, all).is_some());
+        assert!(land(&mut s, Target::Item(Item::Sort), Item::Refresh, all, false).is_some());
         assert_eq!(layout::nav_order(NavPlace::PaneBar, &s), [Item::Refresh]);
         // Back let go on Refresh, at the other place: before it.
-        assert!(land(&mut s, Target::Item(Item::Refresh), Item::Back, all).is_some());
+        assert!(land(&mut s, Target::Item(Item::Refresh), Item::Back, all, false).is_some());
         assert_eq!(
             layout::nav_order(NavPlace::PaneBar, &s),
             [Item::Back, Item::Refresh]
@@ -2646,7 +2673,8 @@ mod tests {
                 &mut s,
                 Target::Nav(NavPlace::PaneBar),
                 Item::EditLayout,
-                all
+                all,
+                false,
             )
             .is_some()
         );
@@ -2655,7 +2683,7 @@ mod tests {
             [Item::Back, Item::Refresh, Item::EditLayout]
         );
         assert_eq!(
-            land(&mut s, Target::Item(Item::Home), Item::Refresh, all),
+            land(&mut s, Target::Item(Item::Home), Item::Refresh, all, false),
             None
         );
     }
@@ -2686,20 +2714,23 @@ mod tests {
         layout::put_nav_at(&mut s, NavPlace::SidebarTop);
         let all = Scene::All;
         assert_eq!(
-            shift(&mut s, Item::Cut, KeyMove::Earlier, all),
+            shift(&mut s, Item::Cut, KeyMove::Earlier, all, false),
             Some(layout::moved_text(Item::Cut, 3, 8))
         );
-        assert_eq!(shift(&mut s, Item::Paste, KeyMove::Earlier, all), None);
+        assert_eq!(
+            shift(&mut s, Item::Paste, KeyMove::Earlier, all, false),
+            None
+        );
         // Forward before Back in the sidebar's top row.
-        assert!(shift(&mut s, Item::Forward, KeyMove::Earlier, all).is_some());
+        assert!(shift(&mut s, Item::Forward, KeyMove::Earlier, all, false).is_some());
         assert_eq!(
             layout::nav_order(NavPlace::SidebarTop, &s)[..2],
             [Item::Forward, Item::Back]
         );
         // The pen, last there, on to the panes' bars.
-        assert!(shift(&mut s, Item::EditLayout, KeyMove::Later, all).is_some());
+        assert!(shift(&mut s, Item::EditLayout, KeyMove::Later, all, false).is_some());
         assert_eq!(layout::nav_order(NavPlace::PaneBar, &s), [Item::EditLayout]);
-        assert!(shift(&mut s, Item::EditLayout, KeyMove::Earlier, all).is_some());
+        assert!(shift(&mut s, Item::EditLayout, KeyMove::Earlier, all, false).is_some());
         assert!(layout::nav_order(NavPlace::PaneBar, &s).is_empty());
     }
 
@@ -2707,9 +2738,9 @@ mod tests {
     #[test]
     fn a_scene_shows_the_bar_of_its_state() {
         let s = Settings::default();
-        let plain = Arrangement::of(&s, Scene::Plain);
+        let plain = Arrangement::of(&s, Scene::Plain, false);
         assert_eq!(plain.actions, [Item::Paste, Item::NewFolder]);
-        let selected = Arrangement::of(&s, Scene::Selected);
+        let selected = Arrangement::of(&s, Scene::Selected, false);
         assert_eq!(
             selected.actions,
             [
@@ -2721,9 +2752,9 @@ mod tests {
             ]
         );
         assert!(!selected.tools.contains(&Item::Sync));
-        let split = Arrangement::of(&s, Scene::Split);
+        let split = Arrangement::of(&s, Scene::Split, false);
         assert!(split.actions.contains(&Item::Peer) && split.tools.contains(&Item::Compare));
-        assert_eq!(Arrangement::of(&s, Scene::All).actions.len(), 8);
+        assert_eq!(Arrangement::of(&s, Scene::All, false).actions.len(), 8);
     }
 
     /// Tab walks the sidebar's column first (its top row, its sections), the pane bar, the
@@ -2733,11 +2764,15 @@ mod tests {
     fn the_keyboard_walks_the_window_in_reading_order() {
         let mut s = Settings::default();
         layout::set_hidden(&mut s, Item::Network, true);
-        let stops = Arrangement::of(&s, Scene::All).stops();
+        let stops = Arrangement::of(&s, Scene::All, false).stops();
         assert_eq!(stops[0], Stop::Piece(Item::Refresh));
         assert_eq!(stops[2], Stop::Piece(Item::Home));
         assert!(stops.contains(&Stop::Piece(Item::Shelf)));
         assert!(stops.contains(&Stop::Piece(Item::Network)), "in its place");
+        assert!(
+            !stops.contains(&Stop::Piece(Item::SshPeers)),
+            "SSH Peers absent when disabled"
+        );
         assert!(
             stops.contains(&Stop::Tabs(TabsAt::TitleBar)),
             "with the tabs in the sidebar too"
@@ -2746,8 +2781,13 @@ mod tests {
             stops[stops.len() - 3..],
             [Stop::Reset, Stop::Cancel, Stop::Done]
         );
+        let enabled_stops = Arrangement::of(&s, Scene::All, true).stops();
+        assert!(
+            enabled_stops.contains(&Stop::Piece(Item::SshPeers)),
+            "SSH Peers present when enabled"
+        );
         layout::put_nav_at(&mut s, NavPlace::PaneBar);
-        let stops = Arrangement::of(&s, Scene::All).stops();
+        let stops = Arrangement::of(&s, Scene::All, false).stops();
         assert_eq!(stops[0], Stop::Piece(Item::Home));
         assert!(stops.contains(&Stop::Piece(Item::Tabs)));
         let back = stops.iter().position(|s| *s == Stop::Piece(Item::Back));

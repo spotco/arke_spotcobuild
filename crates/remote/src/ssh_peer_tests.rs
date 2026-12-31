@@ -25,6 +25,7 @@ use parking_lot::Mutex;
 
 use crate::error::RemoteError;
 use crate::hub::{NoProgress, Remotes, RemotesConfig};
+use crate::peer_config::{SshPeerRegistry, SshPeersConfigSource};
 use crate::routing::RoutingFs;
 use crate::testing::{PASSWORD, PeerServerOptions, USER, serve_sftp, serve_ssh_peer_with};
 
@@ -41,13 +42,16 @@ impl crate::dav::Transport for NoHttp {
 }
 
 fn make_remotes(cache_dir: PathBuf) -> Arc<Remotes> {
-    Remotes::new(RemotesConfig {
-        known_hosts: None,
-        cache_dir,
-        secrets: Arc::new(crate::creds::NoSecrets),
-        transport: Arc::new(NoHttp),
-        portable: Arc::new(crate::mtp::NoDevices),
-    })
+    Remotes::with_ssh_peers(
+        RemotesConfig {
+            known_hosts: None,
+            cache_dir,
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::new(crate::mtp::NoDevices),
+        },
+        SshPeersConfigSource::Explicit(SshPeerRegistry::direct_russh_for_tests()),
+    )
 }
 
 fn sign_in_trusting(remotes: &Remotes, url: &RemoteUrl) {
@@ -482,7 +486,12 @@ fn disconnect_tears_down_watched_session_and_download_to_does_not_retry() {
     let _watch = remotes.watch_peer_changes(&base, Box::new(|_| {})).unwrap();
     remotes.disconnect(&base);
 
-    // Subsequent `list` must open a fresh session (proving disconnect actually tore down session 1).
+    // Passive list while user-disconnected must stay suppressed without waking session 2.
+    assert!(matches!(remotes.list(&base), Err(RemoteError::Lost)));
+    assert_eq!(sessions.load(Ordering::Relaxed), 1);
+
+    // Deliberate user action clears suppression and opens fresh session 2.
+    remotes.allow_peer_connect(&base);
     let items = remotes.list(&base).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(sessions.load(Ordering::Relaxed), 2);
@@ -502,4 +511,224 @@ fn disconnect_tears_down_watched_session_and_download_to_does_not_retry() {
         ),
         "expected transport loss on download_to, got {err:?}"
     );
+}
+
+#[test]
+fn disabled_by_default_rejects_ssh_peers_with_zero_activity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remotes = Remotes::new(RemotesConfig {
+        known_hosts: None,
+        cache_dir: tmp.path().join("cache"),
+        secrets: Arc::new(crate::creds::NoSecrets),
+        transport: Arc::new(NoHttp),
+        portable: Arc::new(crate::mtp::NoDevices),
+    });
+    assert!(!remotes.ssh_peers_enabled());
+    assert!(!remotes.has_configured_ssh_peers());
+    assert!(remotes.configured_ssh_peers().is_empty());
+
+    let url = RemoteUrl::from_path(Path::new("arke-ssh://spzeni1/home")).unwrap();
+    let err = remotes.list(&url).unwrap_err();
+    assert!(
+        matches!(err, RemoteError::Unsupported),
+        "disabled-by-default must fail closed with Unsupported, got {err:?}"
+    );
+    assert_eq!(
+        remotes.peer_state(&url),
+        arke_peer::client::PeerConnState::Disconnected
+    );
+    assert_eq!(remotes.peer_held_up(&url), None);
+}
+
+#[test]
+fn configured_registry_fails_closed_for_unknown_hosts_and_direct_russh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let reg = SshPeerRegistry::from_json_bytes(
+        br#"{"version":1,"enabled":true,"peers":[{"id":"spzeni1","command":"/nonexistent/spzeni.sh"}]}"#,
+        None,
+        None,
+    );
+    let remotes = Remotes::with_ssh_peers(
+        RemotesConfig {
+            known_hosts: None,
+            cache_dir: tmp.path().join("cache"),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::new(crate::mtp::NoDevices),
+        },
+        SshPeersConfigSource::Explicit(reg),
+    );
+    assert!(remotes.ssh_peers_enabled());
+    assert!(remotes.has_configured_ssh_peers());
+    let listed = remotes.configured_ssh_peers();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "spzeni1");
+
+    // Unknown peer ID rejected with Unsupported (never falls through to DNS/russh).
+    let unknown = RemoteUrl::from_path(Path::new("arke-ssh://otherbox/")).unwrap();
+    assert!(matches!(
+        remotes.list(&unknown).unwrap_err(),
+        RemoteError::Unsupported
+    ));
+
+    // Explicit `user@host` rejected when `allow_direct_russh` is false.
+    let direct = RemoteUrl::from_path(Path::new("arke-ssh://alice@127.0.0.1:2222/")).unwrap();
+    assert!(matches!(
+        remotes.list(&direct).unwrap_err(),
+        RemoteError::Unsupported
+    ));
+}
+
+/// Manual temp-guarded end-to-end live test exercising real `ssh-peers.json` discovery
+/// (`ARKE_SSH_PEERS_CONFIG`) and real `sptmp2_network_computers` launchers (`spzeni.sh`,
+/// `asus2025.sh`, `.bat`, etc.) against a per-computer temp jail.
+#[test]
+#[ignore = "manual temp-guarded live test via ARKE_SSH_PEERS_CONFIG and ARKE_LIVE_PEER_ID"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single sequential end-to-end live host verification covering list, DirSize, watch, upload, fetch, delete, and disconnect"
+)]
+fn live_configured_ssh_peer_roundtrip() {
+    let peer_id = std::env::var("ARKE_LIVE_PEER_ID").unwrap();
+    let expected_size: u64 = std::env::var("ARKE_LIVE_EXPECTED_DIR_BYTES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4096);
+    let tmp = tempfile::Builder::new()
+        .prefix("arke-live-peer-cache-")
+        .tempdir()
+        .unwrap();
+
+    let remotes = Remotes::with_ssh_peers(
+        RemotesConfig {
+            known_hosts: None,
+            cache_dir: tmp.path().join("cache"),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::new(crate::mtp::NoDevices),
+        },
+        SshPeersConfigSource::Discover {
+            roaming_file: None,
+            exe_dir: None,
+        },
+    );
+    assert!(
+        remotes.has_configured_ssh_peers(),
+        "ARKE_SSH_PEERS_CONFIG did not load any enabled peers"
+    );
+    let info = remotes
+        .configured_ssh_peers()
+        .into_iter()
+        .find(|p| p.id == peer_id)
+        .unwrap_or_else(|| panic!("peer {peer_id} not found in config"));
+
+    let sub = remotes.subscribe_peer_states();
+    let seen_states = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_bg = Arc::clone(&seen_states);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sub_thread = std::thread::spawn(move || {
+        rt.block_on(async move {
+            while let Ok(batch) = sub.recv_async_batch().await {
+                let mut g = seen_bg.lock();
+                for ev in batch {
+                    g.push(format!("{:?}", ev.state));
+                }
+                drop(g);
+            }
+        });
+    });
+
+    let root_url = RemoteUrl::from_path(&info.open_url).unwrap();
+    let entries = remotes.list(&root_url).unwrap();
+    let names: Vec<String> = entries.iter().map(|e| e.name.to_string()).collect();
+    assert!(
+        names.iter().any(|n| n == "hello.txt") && names.iter().any(|n| n == "docs"),
+        "expected staged hello.txt & docs in temp jail, got {names:?}"
+    );
+
+    // Verify remote DirSize matches expected bytes via `arke-peer` without SFTP.
+    let routing = RoutingFs::new(Arc::new(RealFs), Arc::clone(&remotes));
+    let docs_path = root_url.join("docs").to_path();
+    let cancel = AtomicBool::new(false);
+    let sz = dir_size(&routing, &docs_path, &cancel).unwrap();
+    assert_eq!(sz.bytes, expected_size, "remote DirSize mismatch: {sz:?}");
+
+    // Verify live watch + safe upload + atomic fetch round-trip strictly inside the temp jail.
+    let watch_hits = Arc::new(AtomicUsize::new(0));
+    let wh = Arc::clone(&watch_hits);
+    let watch = remotes
+        .watch_peer_changes(
+            &root_url,
+            Box::new(move |_| {
+                wh.fetch_add(1, Ordering::Relaxed);
+            }),
+        )
+        .unwrap();
+
+    let payload = b"arke-live-ssh-peer-roundtrip-verified-payload\n";
+    let local_src = tmp.path().join("upload.txt");
+    std::fs::write(&local_src, payload).unwrap();
+    let remote_file = root_url.join("roundtrip.txt");
+    let mut reader = std::fs::File::open(&local_src).unwrap();
+    remotes
+        .upload_file(
+            &local_src,
+            &remote_file,
+            &mut reader,
+            payload.len() as u64,
+            &NoProgress,
+        )
+        .unwrap();
+
+    let fetched = remotes.fetch(&remote_file, 1024 * 1024).unwrap();
+    assert_eq!(std::fs::read(&fetched).unwrap(), payload);
+
+    // Verify mkdir + recursive cancellable delete strictly inside temp jail.
+    let sub_dir = root_url.join("del_test");
+    remotes.mkdir(&sub_dir).unwrap();
+    let nested = sub_dir.join("leaf.txt");
+    let mut r2 = std::fs::File::open(&local_src).unwrap();
+    remotes
+        .upload_file(
+            &local_src,
+            &nested,
+            &mut r2,
+            payload.len() as u64,
+            &NoProgress,
+        )
+        .unwrap();
+    remotes.delete(&sub_dir, &NoProgress).unwrap();
+    remotes.delete(&remote_file, &NoProgress).unwrap();
+
+    // Wait briefly for at least one watch notification.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && watch_hits.load(Ordering::Relaxed) == 0 {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        watch_hits.load(Ordering::Relaxed) >= 1,
+        "expected >= 1 live watch event on temp jail mutations"
+    );
+
+    // Explicit disconnect must transition to Disconnected and suppress passive re-connect.
+    remotes.disconnect(&root_url);
+    assert_eq!(
+        remotes.peer_state(&root_url),
+        arke_peer::client::PeerConnState::Disconnected
+    );
+    assert!(matches!(remotes.list(&root_url), Err(RemoteError::Lost)));
+
+    let states = seen_states.lock().clone();
+    log::info!("LIVE_PEER_STATES({peer_id}): {states:?}");
+    assert!(
+        states.iter().any(|s| s.contains("Connected")),
+        "expected Connected state event, got {states:?}"
+    );
+    drop(watch);
+    drop(routing);
+    drop(remotes);
+    let _ = sub_thread.join();
 }

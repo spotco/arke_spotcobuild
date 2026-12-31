@@ -288,10 +288,12 @@ impl Fs for RoutingFs {
         self.local.open_sequential(path)
     }
 
-    /// A phone whose driver is reading it all again; servers and archives say nothing.
+    /// A phone whose driver is reading it all again, or an SSH peer waking/connecting/reconnecting
+    /// (O(1) memory-only snapshot; never initiates a connection).
     fn held_up(&self, path: &Path) -> Option<HeldUp> {
         match site_of(path) {
             Site::Disk => self.local.held_up(path),
+            Site::Server(url) if url.scheme.is_ssh_peer() => self.remotes.peer_held_up(&url),
             Site::Server(url) => self
                 .remotes
                 .phone_stalled(&url)
@@ -303,6 +305,9 @@ impl Fs for RoutingFs {
     fn give_up(&self, path: &Path) {
         match site_of(path) {
             Site::Disk => self.local.give_up(path),
+            // Explicit no-op for SSH peers: switching tabs mid-WOL must not kill a background boot;
+            // only explicit user Disconnect aborts the peer transport.
+            Site::Server(url) if url.scheme.is_ssh_peer() => {}
             Site::Server(url) => self.remotes.give_up_on_phone(&url),
             Site::Archive(_) | Site::Unknown => {}
         }

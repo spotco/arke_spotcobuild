@@ -55,10 +55,20 @@ pub const CAP_ATOMIC_WRITE: u64 = 1 << 3;
 pub const CAP_STAT_META: u64 = 1 << 4;
 /// Capability: file operations (`Mkdir`, `Rename`, `Delete`, `SetModified`, `ReadHead`, `ReadFile`).
 pub const CAP_FILE_OPS: u64 = 1 << 5;
+/// Capability: inline non-blocking `Ping`/`Pong` keepalives on the server control loop.
+pub const CAP_KEEPALIVE: u64 = 1 << 6;
+/// Capability: cooperative cancellation of recursive `Delete` requests.
+pub const CAP_CANCEL_DELETE: u64 = 1 << 7;
 
 /// Full set of capabilities supported by this build.
-pub const ALL_CAPS: u64 =
-    CAP_STREAM_LIST | CAP_DIR_SIZE | CAP_WATCH | CAP_ATOMIC_WRITE | CAP_STAT_META | CAP_FILE_OPS;
+pub const ALL_CAPS: u64 = CAP_STREAM_LIST
+    | CAP_DIR_SIZE
+    | CAP_WATCH
+    | CAP_ATOMIC_WRITE
+    | CAP_STAT_META
+    | CAP_FILE_OPS
+    | CAP_KEEPALIVE
+    | CAP_CANCEL_DELETE;
 
 /// Remote operating system reported during `HelloAck`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -638,18 +648,185 @@ pub fn write_preface(w: &mut impl Write) -> io::Result<()> {
     w.flush()
 }
 
-/// Reads and verifies the 8-byte stream preface.
+/// Reads and verifies the 8-byte stream preface strictly (zero preamble bytes permitted).
 pub fn read_preface(r: &mut impl Read) -> io::Result<()> {
-    let mut buf = [0u8; 8];
-    r.read_exact(&mut buf)?;
-    if &buf != STREAM_PREFACE {
-        let preview = String::from_utf8_lossy(&buf);
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unexpected peer stream preface: {preview:?}"),
-        ));
+    read_preface_scanning(r, 0, None).map(|_| ())
+}
+
+/// Maximum number of sanitized preamble lines retained for diagnostics.
+const MAX_PREAMBLE_LINES: usize = 32;
+/// Maximum raw bytes buffered per preamble status line before truncation.
+const MAX_PREAMBLE_LINE_BYTES: usize = 1024;
+
+/// Byte-accurate scanner for [`STREAM_PREFACE`] (`b"ARKEP001"`) on a raw [`Read`] stream.
+///
+/// Reads **strictly 1 byte at a time** (never over-reading past byte 8 into `HelloAck`'s length
+/// prefix) so launcher wrappers such as `sptmp2_network_computers`'s `interactive_ssh.py` can
+/// emit Wake-on-LAN / readiness status lines to `stdout` prior to exec'ing `ssh` without
+/// corrupting the binary protocol.
+///
+/// - When `max_preamble_bytes == 0`, behaves identically to strict [`read_preface`].
+/// - Rejects NUL (`0x00`) bytes prior to the preface so binary garbage fails immediately.
+/// - Sanitizes each completed text line (strips ANSI CSI escapes and ASCII control chars),
+///   invokes `on_line` live for UI status updates, and retains up to 32 recent lines for error
+///   diagnostics if EOF or limit overflow occurs before `ARKEP001`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-pass byte-accurate KMP preamble scanner with EOF diagnostics and limit checks"
+)]
+pub fn read_preface_scanning(
+    r: &mut impl Read,
+    max_preamble_bytes: usize,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
+) -> io::Result<Vec<String>> {
+    use std::collections::VecDeque;
+
+    let mut matched: usize = 0;
+    let mut preamble_bytes: usize = 0;
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut recent: VecDeque<String> = VecDeque::new();
+
+    let flush_line =
+        |buf: &mut Vec<u8>, hist: &mut VecDeque<String>, cb: &mut Option<&mut dyn FnMut(&str)>| {
+            if buf.is_empty() {
+                return;
+            }
+            let cleaned = sanitize_preamble_line(buf);
+            buf.clear();
+            if cleaned.is_empty() {
+                return;
+            }
+            if let Some(f) = cb.as_deref_mut() {
+                f(&cleaned);
+            }
+            if hist.len() >= MAX_PREAMBLE_LINES {
+                hist.pop_front();
+            }
+            hist.push_back(cleaned);
+        };
+
+    let mut byte = [0u8; 1];
+    loop {
+        match r.read(&mut byte) {
+            Ok(0) => {
+                if matched > 0 {
+                    for &b in &STREAM_PREFACE[..matched] {
+                        if line_buf.len() < MAX_PREAMBLE_LINE_BYTES {
+                            line_buf.push(b);
+                        }
+                    }
+                }
+                flush_line(&mut line_buf, &mut recent, &mut on_line);
+                let tail = recent
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                let msg = if tail.is_empty() {
+                    "unexpected EOF waiting for peer stream preface".to_owned()
+                } else {
+                    format!("peer exited before handshake: {tail}")
+                };
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, msg));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+
+        let b = byte[0];
+        if b == STREAM_PREFACE[matched] {
+            matched += 1;
+            if matched == STREAM_PREFACE.len() {
+                flush_line(&mut line_buf, &mut recent, &mut on_line);
+                return Ok(recent.into_iter().collect());
+            }
+            continue;
+        }
+
+        // Strict mode (`max_preamble_bytes == 0`): fail immediately on first mismatch.
+        if max_preamble_bytes == 0 {
+            let mut preview = STREAM_PREFACE[..matched].to_vec();
+            preview.push(b);
+            let text = String::from_utf8_lossy(&preview);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected peer stream preface: {text:?}"),
+            ));
+        }
+
+        if b == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected NUL byte before peer stream preface",
+            ));
+        }
+
+        // Exact O(1) KMP failure transition: `'A'` does not repeat in `ARKEP001`, so any partial
+        // match `STREAM_PREFACE[..matched]` is flushed as preamble text and we transition to
+        // state 1 iff `b == b'A'`, else state 0.
+        let flushed_len = matched;
+        let next_matched = usize::from(b == STREAM_PREFACE[0]);
+        let added = flushed_len + usize::from(next_matched == 0);
+        preamble_bytes = preamble_bytes.saturating_add(added);
+        if preamble_bytes > max_preamble_bytes {
+            flush_line(&mut line_buf, &mut recent, &mut on_line);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "peer stdout preamble exceeded {max_preamble_bytes} bytes without ARKEP001 preface"
+                ),
+            ));
+        }
+
+        for &prev in &STREAM_PREFACE[..flushed_len] {
+            if line_buf.len() < MAX_PREAMBLE_LINE_BYTES {
+                line_buf.push(prev);
+            }
+        }
+        matched = next_matched;
+        if matched == 0 {
+            if b == b'\n' {
+                flush_line(&mut line_buf, &mut recent, &mut on_line);
+            } else if b != b'\r' && line_buf.len() < MAX_PREAMBLE_LINE_BYTES {
+                line_buf.push(b);
+            }
+        }
     }
-    Ok(())
+}
+
+/// Strips ANSI CSI escape sequences and non-printable ASCII control characters from a preamble line.
+fn sanitize_preamble_line(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1B && bytes.get(i + 1) == Some(&b'[') {
+            i += 2;
+            while i < bytes.len() && !(0x40..=0x7E).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(ch) = text[i..].chars().next() {
+            if !ch.is_control() || ch == '\t' {
+                out.push(ch);
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// Writes one length-prefixed frame in a single buffer write (rejecting payloads over
@@ -1560,5 +1737,52 @@ mod tests {
         lie.extend_from_slice(&0u32.to_le_bytes()); // seq
         lie.extend_from_slice(&u32::MAX.to_le_bytes()); // impossible count
         assert_eq!(ResponseEnvelope::decode(&lie), None);
+    }
+
+    #[test]
+    fn scans_wol_preamble_and_preserves_next_frame_byte() {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"\x1b[32m[2026-12-30] Waking spzeni1 via Wake-on-LAN\x1b[0m\r\n");
+        // False-start partial prefix followed immediately by real ARKEP001 + next frame byte.
+        stream.extend_from_slice(b"ARKEP00ARKEP001");
+        stream.extend_from_slice(b"TAIL_FRAME");
+
+        let mut cursor = io::Cursor::new(stream);
+        let mut seen = Vec::new();
+        let mut cb = |line: &str| seen.push(line.to_owned());
+        let lines = read_preface_scanning(&mut cursor, 4096, Some(&mut cb)).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], "[2026-12-30] Waking spzeni1 via Wake-on-LAN");
+        assert_eq!(lines[1], "ARKEP00");
+        assert_eq!(seen, lines);
+
+        // Next bytes in the underlying raw reader must be untouched!
+        let mut rest = Vec::new();
+        cursor.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, b"TAIL_FRAME");
+
+        // Rejects NUL byte before preface.
+        let mut bad_nul = b"hello\0ARKEP001".as_slice();
+        assert_eq!(
+            read_preface_scanning(&mut bad_nul, 4096, None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // Rejects preamble exceeding limit.
+        let mut too_big = b"0123456789ARKEP001".as_slice();
+        assert_eq!(
+            read_preface_scanning(&mut too_big, 5, None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // Preserves recent preamble lines in EOF error diagnostics.
+        let mut eof_diag = b"[ts] spzeni1 did not become ready\n".as_slice();
+        let err = read_preface_scanning(&mut eof_diag, 4096, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(err.to_string().contains("did not become ready"));
     }
 }

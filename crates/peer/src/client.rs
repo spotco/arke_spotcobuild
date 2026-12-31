@@ -20,7 +20,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::Entry;
 use arke_core::dirsize::DirSize;
@@ -30,10 +30,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::partfile::{CollisionPolicy, CommittedFile, SafePartFile};
 use crate::proto::{
-    ALL_CAPS, DEFAULT_CHUNK_SIZE, DEFAULT_LIST_BATCH, DEFAULT_LIST_BATCH_MS,
+    ALL_CAPS, CAP_KEEPALIVE, DEFAULT_CHUNK_SIZE, DEFAULT_LIST_BATCH, DEFAULT_LIST_BATCH_MS,
     DEFAULT_SIZE_PROGRESS_MS, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, PeerOs, Request,
     RequestEnvelope, Response, ResponseEnvelope, WireChange, WireTime, WireWatchEvent, read_frame,
-    read_preface, write_frame, write_preface,
+    read_preface_scanning, write_frame, write_preface,
 };
 
 /// Bounded outbound write queue depth on the client.
@@ -65,6 +65,55 @@ pub struct PeerInfo {
     pub case_folding_default: bool,
 }
 
+/// Callback invoked with live sanitized stdout preamble lines during connection (e.g. WOL notices).
+pub type StatusCallback = Arc<dyn Fn(&str) + Send + Sync>;
+/// Callback invoked when a [`PeerClient`] closes (transport loss, keepalive timeout, or explicit close).
+pub type CloseCallback = Arc<dyn Fn(&str) + Send + Sync>;
+/// Immediate transport abort handle (kills process group / Win32 Job Object or closes SSH channel)
+/// so a long Wake-on-LAN handshake can be cancelled in milliseconds without waiting on timeout.
+pub type AbortHandle = Arc<dyn Fn() + Send + Sync>;
+
+/// Options controlling handshake deadline, stdout preamble scanning, keepalive, and callbacks.
+#[derive(Clone)]
+pub struct ConnectOptions {
+    /// Deadline for receiving `ARKEP001` + `HelloAck` (default 15s for direct SSH; 330s+ for WOL).
+    pub handshake_timeout: Duration,
+    /// Maximum stdout preamble bytes tolerated before `ARKEP001` (`0` = strict, zero preamble).
+    pub preamble_max_bytes: usize,
+    /// Optional live status sink receiving sanitized stdout preamble lines.
+    pub on_status: Option<StatusCallback>,
+    /// Optional cooperative cancel flag polled during handshake.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// Optional keepalive `Ping` interval (`None` disables; active only when peer advertises `CAP_KEEPALIVE`).
+    pub keepalive_interval: Option<Duration>,
+    /// Time to wait for any inbound frame after sending a keepalive `Ping`.
+    pub keepalive_timeout: Duration,
+    /// Optional callback invoked once when the connected [`PeerClient`] closes.
+    pub on_close: Option<CloseCallback>,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self::strict_default()
+    }
+}
+
+impl ConnectOptions {
+    /// Strict defaults for direct `russh` connections (15s timeout, 0 preamble bytes).
+    #[must_use]
+    pub fn strict_default() -> Self {
+        Self {
+            handshake_timeout: HANDSHAKE_TIMEOUT,
+            preamble_max_bytes: 0,
+            on_status: None,
+            cancel: None,
+            keepalive_interval: None,
+            keepalive_timeout: Duration::from_secs(15),
+            on_close: None,
+        }
+    }
+}
+
 /// Pair of bidirectional byte streams representing one connected peer session.
 pub struct PeerStream {
     /// Byte stream carrying peer `stdout` frames.
@@ -73,6 +122,8 @@ pub struct PeerStream {
     pub writer: Box<dyn Write + Send>,
     /// Optional recent `stderr` tail provider for richer diagnostics when handshake fails.
     pub stderr_tail: Option<Arc<Mutex<String>>>,
+    /// Optional immediate abort hook invoked on handshake cancel/timeout or explicit disconnect.
+    pub abort_handle: Option<AbortHandle>,
 }
 
 /// Coordinated request-admission and shutdown state so `close()` and `start_request()` cannot
@@ -89,18 +140,44 @@ struct Shared {
     state: Mutex<PendingState>,
     watches: Mutex<HashMap<u64, (PathBuf, Arc<ChangeCallback>)>>,
     closed_fast: AtomicBool,
+    on_close: Mutex<Option<CloseCallback>>,
+    abort_handle: Option<AbortHandle>,
+    started_at: Instant,
+    last_rx_ms: AtomicU64,
 }
 
 impl Shared {
+    fn note_rx(&self) {
+        let elapsed = u64::try_from(self.started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_rx_ms.store(elapsed, Ordering::Release);
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        u64::try_from(self.started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     fn mark_closed(&self, reason: String) {
         self.closed_fast.store(true, Ordering::Release);
-        let mut guard = self.state.lock();
-        if !guard.closed {
-            guard.closed = true;
-            guard.close_reason = Some(reason);
+        let first_close = {
+            let mut guard = self.state.lock();
+            let first = !guard.closed;
+            if first {
+                guard.closed = true;
+                guard.close_reason = Some(reason.clone());
+            }
+            // Wake every pending request immediately by dropping all senders.
+            guard.pending.clear();
+            first
+        };
+        if first_close {
+            if let Some(abort) = &self.abort_handle {
+                abort();
+            }
+            let cb = self.on_close.lock().take();
+            if let Some(cb) = cb {
+                cb(&reason);
+            }
         }
-        // Wake every pending request immediately by dropping all senders.
-        guard.pending.clear();
     }
 
     fn lost_error(&self) -> io::Error {
@@ -123,31 +200,107 @@ pub struct PeerClient {
     next_watch: AtomicU64,
 }
 
+/// Strips ANSI escape sequences, control characters, and credential-like tokens from peer
+/// stderr diagnostics before surfacing them in handshake errors.
+fn sanitize_diagnostic(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(256));
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if ch == '\t' || !ch.is_control() {
+            cleaned.push(ch);
+        } else {
+            cleaned.push(' ');
+        }
+    }
+    let mut out = String::new();
+    for (idx, word) in cleaned.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let lower = word.to_ascii_lowercase();
+        if lower.starts_with("password=")
+            || lower.starts_with("passwd=")
+            || lower.starts_with("token=")
+            || lower.starts_with("secret=")
+            || lower.starts_with("apikey=")
+            || lower.starts_with("api_key=")
+            || lower.starts_with("bearer")
+            || lower.starts_with("authorization:")
+        {
+            if let Some((k, _)) = word.split_once('=') {
+                out.push_str(k);
+                out.push_str("=<redacted>");
+            } else {
+                out.push_str("<redacted>");
+            }
+        } else if let Some(scheme_pos) = word.find("://")
+            && let Some(at_rel) = word[scheme_pos + 3..].find('@')
+            && word[scheme_pos + 3..scheme_pos + 3 + at_rel].contains(':')
+        {
+            out.push_str(&word[..scheme_pos + 3]);
+            out.push_str("<redacted>@");
+            out.push_str(&word[scheme_pos + 3 + at_rel + 1..]);
+        } else {
+            out.push_str(word);
+        }
+        if out.len() >= 240 {
+            out.truncate(240);
+            out.push_str("...");
+            break;
+        }
+    }
+    out
+}
+
 impl PeerClient {
-    /// Performs the stream preface and `Hello` / `HelloAck` handshake within
+    /// Performs the strict stream preface and `Hello` / `HelloAck` handshake within
     /// [`HANDSHAKE_TIMEOUT`], validates protocol version and capability intersection, and starts
     /// the background reader, writer, and watch-dispatch threads.
+    pub fn connect(stream: PeerStream) -> io::Result<Arc<Self>> {
+        Self::connect_with_options(stream, ConnectOptions::strict_default())
+    }
+
+    /// Performs the stream preface (with optional bounded stdout preamble scanning for WOL/wrapper
+    /// notices) and `Hello` / `HelloAck` handshake using `opts`, then starts the background
+    /// reader, writer (with optional non-starving keepalive), and watch-dispatch threads.
     #[expect(
         clippy::too_many_lines,
-        reason = "handshake with deadline plus spawning paired reader, writer, and watch-dispatch threads"
+        reason = "handshake with preamble/cancel/timeout plus spawning paired reader, writer/keepalive, and watch-dispatch threads"
     )]
-    pub fn connect(stream: PeerStream) -> io::Result<Arc<Self>> {
+    pub fn connect_with_options(stream: PeerStream, opts: ConnectOptions) -> io::Result<Arc<Self>> {
         let PeerStream {
             reader,
-            mut writer,
+            writer,
             stderr_tail,
+            abort_handle,
         } = stream;
         let stderr_note = |base: io::Error| -> io::Error {
             if let Some(buf) = &stderr_tail {
-                let text = buf.lock().trim().to_owned();
+                let raw = buf.lock().trim().to_owned();
+                let text = sanitize_diagnostic(&raw);
                 if !text.is_empty() {
                     return io::Error::new(base.kind(), format!("{base} (peer stderr: {text})"));
                 }
             }
             base
         };
+        let abort_now = || {
+            if let Some(abort) = &abort_handle {
+                abort();
+            }
+        };
 
-        write_preface(&mut writer).map_err(&stderr_note)?;
         let hello = RequestEnvelope {
             req_id: 1,
             nav_gen: 0,
@@ -158,17 +311,32 @@ impl PeerClient {
                 client_version: env!("CARGO_PKG_VERSION").to_owned(),
             },
         };
-        write_frame(&mut writer, &hello.encode()).map_err(&stderr_note)?;
 
-        // Enforce `HANDSHAKE_TIMEOUT` on the initial blocking reads so a stalled remote shell or
-        // binary cannot hang the connecting thread forever.
-        let (hs_tx, hs_rx) = flume::bounded::<io::Result<(Box<dyn Read + Send>, PeerInfo)>>(1);
+        let (hs_tx, hs_rx) = flume::bounded::<
+            io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>, PeerInfo)>,
+        >(1);
+        let preamble_max = opts.preamble_max_bytes;
+        let on_status = opts.on_status.clone();
         std::thread::Builder::new()
             .name("peer-handshake".into())
             .spawn(move || {
                 let mut reader = reader;
+                let mut writer = writer;
                 let res = (|| -> io::Result<PeerInfo> {
-                    read_preface(&mut reader)?;
+                    // Wait for the server's `ARKEP001` preface FIRST (scanning past any WOL or
+                    // wrapper stdout notices) BEFORE writing the client preface + `Hello` to
+                    // stdin. That guarantees pre-SSH readiness probes (such as
+                    // `sptmp2_network_computers` `probe_host` inheriting stdin) can never consume
+                    // client handshake bytes before the real `arke-peer` process owns the channel.
+                    if let Some(cb) = on_status {
+                        let mut forward = |line: &str| cb(line);
+                        let _ =
+                            read_preface_scanning(&mut reader, preamble_max, Some(&mut forward))?;
+                    } else {
+                        let _ = read_preface_scanning(&mut reader, preamble_max, None)?;
+                    }
+                    write_preface(&mut writer)?;
+                    write_frame(&mut writer, &hello.encode())?;
                     let ack_bytes = read_frame(&mut reader)?;
                     let ack = ResponseEnvelope::decode(&ack_bytes).ok_or_else(|| {
                         io::Error::new(io::ErrorKind::InvalidData, "malformed HelloAck")
@@ -208,25 +376,55 @@ impl PeerClient {
                         )),
                     }
                 })();
-                let _ = hs_tx.send(res.map(|info| (reader, info)));
+                let _ = hs_tx.send(res.map(|info| (reader, writer, info)));
             })?;
 
-        let (reader, info) = match hs_rx.recv_timeout(HANDSHAKE_TIMEOUT) {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(err)) => return Err(stderr_note(err)),
-            Err(flume::RecvTimeoutError::Timeout) => {
-                // Dropping `writer` closes the SSH exec stdin so the remote peer exits.
-                drop(writer);
+        let deadline = Instant::now() + opts.handshake_timeout;
+        let (reader, writer, info) = loop {
+            if opts
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Acquire))
+            {
+                abort_now();
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "peer connection cancelled",
+                ));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                abort_now();
                 return Err(stderr_note(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "timed out waiting for peer handshake",
                 )));
             }
-            Err(flume::RecvTimeoutError::Disconnected) => {
-                return Err(stderr_note(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "handshake thread stopped unexpectedly",
-                )));
+            let wait = remaining.min(Duration::from_millis(50));
+            match hs_rx.recv_timeout(wait) {
+                Ok(Ok(triple)) => break triple,
+                Ok(Err(err)) => {
+                    abort_now();
+                    if opts
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|c| c.load(Ordering::Acquire))
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "peer connection cancelled",
+                        ));
+                    }
+                    return Err(stderr_note(err));
+                }
+                Err(flume::RecvTimeoutError::Timeout) => {}
+                Err(flume::RecvTimeoutError::Disconnected) => {
+                    abort_now();
+                    return Err(stderr_note(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "handshake thread stopped unexpectedly",
+                    )));
+                }
             }
         };
 
@@ -234,7 +432,12 @@ impl PeerClient {
             state: Mutex::default(),
             watches: Mutex::default(),
             closed_fast: AtomicBool::new(false),
+            on_close: Mutex::new(opts.on_close),
+            abort_handle,
+            started_at: Instant::now(),
+            last_rx_ms: AtomicU64::new(0),
         });
+        shared.note_rx();
         let (out_tx, out_rx) = flume::bounded::<RequestEnvelope>(CLIENT_OUTBOUND_CAP);
         let (watch_tx, watch_rx) =
             flume::bounded::<(Arc<ChangeCallback>, ChangeEvent)>(WATCH_DISPATCH_CAP);
@@ -264,19 +467,91 @@ impl PeerClient {
                 }
             })?;
 
+        let keepalive_interval = if (info.caps & CAP_KEEPALIVE) != 0 {
+            opts.keepalive_interval
+        } else {
+            None
+        };
+        let keepalive_timeout = opts.keepalive_timeout.max(Duration::from_secs(1));
         let writer_shared = Arc::clone(&shared);
         std::thread::Builder::new()
             .name(format!("peer-cli-tx-{sid}"))
             .spawn(move || {
                 let mut writer = writer;
-                while let Ok(env) = out_rx.recv() {
-                    // Never transmit queued requests/mutations after local closure!
+                let mut next_keepalive = keepalive_interval.map(|d| Instant::now() + d);
+                let mut awaiting_pong_since: Option<(Instant, u64)> = None;
+                let mut ping_seq: u64 = 1;
+
+                loop {
                     if writer_shared.closed_fast.load(Ordering::Acquire) {
                         break;
                     }
-                    if let Err(err) = write_frame(&mut writer, &env.encode()) {
-                        writer_shared.mark_closed(format!("peer write failed: {err}"));
-                        break;
+                    // Check monotonic keepalive deadlines independently of outbound write rate so
+                    // continuous outbound traffic can never starve liveness detection.
+                    if let Some(interval) = keepalive_interval {
+                        let now = Instant::now();
+                        let last_rx = writer_shared.last_rx_ms.load(Ordering::Acquire);
+                        if let Some((sent_at, rx_at_send)) = awaiting_pong_since {
+                            if last_rx > rx_at_send {
+                                awaiting_pong_since = None;
+                                next_keepalive = Some(now + interval);
+                            } else if now.saturating_duration_since(sent_at) >= keepalive_timeout {
+                                writer_shared.mark_closed("peer keepalive timeout".into());
+                                break;
+                            }
+                        } else if next_keepalive.is_some_and(|due| now >= due) {
+                            let idle_ms = writer_shared.elapsed_ms().saturating_sub(last_rx);
+                            if idle_ms >= u64::try_from(interval.as_millis()).unwrap_or(u64::MAX) {
+                                let ping = RequestEnvelope {
+                                    req_id: 0,
+                                    nav_gen: 0,
+                                    body: Request::Ping { seq: ping_seq },
+                                };
+                                ping_seq = ping_seq.wrapping_add(1);
+                                if let Err(err) = write_frame(&mut writer, &ping.encode()) {
+                                    writer_shared.mark_closed(format!("peer write failed: {err}"));
+                                    break;
+                                }
+                                awaiting_pong_since = Some((now, last_rx));
+                            } else {
+                                next_keepalive = Some(now + interval);
+                            }
+                        }
+                    }
+
+                    let wait_dur = match (awaiting_pong_since, next_keepalive) {
+                        (Some((sent_at, _)), _) => Some(
+                            (sent_at + keepalive_timeout)
+                                .saturating_duration_since(Instant::now())
+                                .min(Duration::from_millis(250)),
+                        ),
+                        (None, Some(due)) => Some(
+                            due.saturating_duration_since(Instant::now())
+                                .min(Duration::from_secs(1)),
+                        ),
+                        (None, None) => None,
+                    };
+
+                    let recv_res = match wait_dur {
+                        Some(d) => out_rx.recv_timeout(d),
+                        None => out_rx.recv().map_err(|flume::RecvError::Disconnected| {
+                            flume::RecvTimeoutError::Disconnected
+                        }),
+                    };
+
+                    match recv_res {
+                        Ok(env) => {
+                            // Never transmit queued requests/mutations after local closure!
+                            if writer_shared.closed_fast.load(Ordering::Acquire) {
+                                break;
+                            }
+                            if let Err(err) = write_frame(&mut writer, &env.encode()) {
+                                writer_shared.mark_closed(format!("peer write failed: {err}"));
+                                break;
+                            }
+                        }
+                        Err(flume::RecvTimeoutError::Timeout) => {}
+                        Err(flume::RecvTimeoutError::Disconnected) => break,
                     }
                 }
             })?;
@@ -298,6 +573,7 @@ impl PeerClient {
                     if reader_shared.closed_fast.load(Ordering::Acquire) {
                         break;
                     }
+                    reader_shared.note_rx();
                     let Some(env) = ResponseEnvelope::decode(&frame) else {
                         reader_shared.mark_closed("malformed frame from peer".into());
                         break;
@@ -928,13 +1204,47 @@ impl PeerClient {
 
     /// Permanently deletes a file or directory on the peer.
     pub fn delete(&self, remote_path: &str, recursive: bool) -> io::Result<()> {
-        expect_ok(self.call_single(
+        self.delete_cancellable(remote_path, recursive, &|| false)
+    }
+
+    /// Permanently deletes a file or directory on the peer with cooperative cancellation.
+    pub fn delete_cancellable(
+        &self,
+        remote_path: &str,
+        recursive: bool,
+        cancel: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let (req_id, rx) = self.start_request(
             0,
             Request::Delete {
                 path: remote_path.to_owned(),
                 recursive,
             },
-        )?)
+            1,
+        )?;
+        loop {
+            if cancel() {
+                self.cancel_request(req_id);
+                self.shared.state.lock().pending.remove(&req_id);
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            match rx.recv_timeout(CANCEL_POLL_STEP) {
+                Ok(env) => match env.body {
+                    Response::Ok => return Ok(()),
+                    Response::Cancelled => {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    Response::Error { kind, message } => {
+                        return Err(io::Error::new(kind.to_io_kind(), message));
+                    }
+                    other => return Err(unexpected_resp(other)),
+                },
+                Err(flume::RecvTimeoutError::Timeout) => {}
+                Err(flume::RecvTimeoutError::Disconnected) => {
+                    return Err(self.stream_disconnected_error());
+                }
+            }
+        }
     }
 
     /// Updates modified timestamp on the peer.
@@ -1072,11 +1382,70 @@ impl Drop for PeerDirIter {
 /// Factory function opening a fresh authenticated peer transport.
 pub type StreamFactory = Arc<dyn Fn() -> io::Result<PeerStream> + Send + Sync>;
 
+/// Live connection state for one logical SSH peer (readable in O(1) from the UI thread).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeerConnState {
+    /// Not connected (idle at rest or explicitly disconnected by user).
+    Disconnected,
+    /// Establishing SSH transport / waking host via WOL / completing `ARKEP001` handshake.
+    Connecting {
+        /// Latest sanitized stdout preamble status line (e.g. Wake-on-LAN progress).
+        detail: Option<String>,
+        /// When this connection attempt started.
+        since: Instant,
+    },
+    /// Active multiplexed `arke-peer` session.
+    Connected {
+        /// Monotonic reconnect epoch (`1` on first connect).
+        epoch: u64,
+        /// Remote peer process session ID.
+        session_id: u64,
+        /// Remote operating system.
+        os: PeerOs,
+        /// Remote peer binary version string.
+        peer_version: String,
+        /// Negotiated capability bitmask.
+        caps: u64,
+    },
+    /// Re-establishing a previously connected session and resynchronizing watches.
+    Reconnecting {
+        /// Attempt count (`1`, `2`, ...).
+        attempt: u32,
+        /// Latest sanitized stdout preamble status line.
+        detail: Option<String>,
+        /// When this reconnect attempt started.
+        since: Instant,
+    },
+    /// Last connection attempt failed (non-cancelled).
+    Error {
+        /// Concise diagnostic message.
+        message: String,
+        /// When the error occurred.
+        at: Instant,
+    },
+}
+
+/// Callback invoked whenever a [`ReconnectingPeer`]'s [`PeerConnState`] transitions.
+pub type PeerStateCallback = Arc<dyn Fn(u64, PeerConnState) + Send + Sync>;
+
 struct LogicalWatch {
     remote_path: String,
     local_url_dir: PathBuf,
     on_change: Arc<ChangeCallback>,
     guard: Option<PeerWatchGuard>,
+}
+
+/// Coordinated cancellation & explicit-disconnect state (NEVER held across I/O; separate from
+/// `connect_lock` so `disconnect()` cancels an in-progress WOL handshake in milliseconds).
+#[derive(Default)]
+struct ConnectLifecycle {
+    /// Monotonic generation bumped on every explicit `disconnect()` or forced reconnect.
+    attempt_gen: u64,
+    /// Set by explicit user `disconnect()`; suppresses background auto-wake until cleared by
+    /// deliberate user action (`allow_connect` / `connect_explicit` / `reconnect_explicit`).
+    user_disconnected: bool,
+    /// Currently running connect attempt's `(attempt_gen, cancel_flag, abort_handle)`.
+    active: Option<(u64, Arc<AtomicBool>, Option<AbortHandle>)>,
 }
 
 /// Manages a persistent logical peer session across transport disconnects:
@@ -1088,22 +1457,42 @@ struct LogicalWatch {
 ///   across a disconnect.
 pub struct ReconnectingPeer {
     connect: StreamFactory,
+    base_opts: ConnectOptions,
+    on_state: Option<PeerStateCallback>,
     /// Serializes connection establishment & watch restoration (background threads only).
     connect_lock: Mutex<()>,
     /// Currently published session pointer (held ONLY for instant pointer loads/swaps).
     client: Mutex<Option<Arc<PeerClient>>>,
+    /// Current live [`PeerConnState`] (O(1) lock, UI-thread safe).
+    state: Mutex<(u64, PeerConnState)>,
+    /// Atomic lifecycle/abort coordination (O(1) lock, never held across I/O).
+    lifecycle: Mutex<ConnectLifecycle>,
     watches: Mutex<HashMap<u64, LogicalWatch>>,
     next_logical_watch: AtomicU64,
     epoch: AtomicU64,
 }
 
 impl ReconnectingPeer {
-    /// Creates a new manager that connects lazily on first use.
+    /// Creates a new manager with strict default options that connects lazily on first use.
     pub fn new(connect: StreamFactory) -> Arc<Self> {
+        Self::with_options(connect, ConnectOptions::strict_default(), None)
+    }
+
+    /// Creates a new manager with explicit [`ConnectOptions`] (WOL timeout, preamble scanning,
+    /// keepalive) and an optional [`PeerStateCallback`] notified on every state transition.
+    pub fn with_options(
+        connect: StreamFactory,
+        base_opts: ConnectOptions,
+        on_state: Option<PeerStateCallback>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             connect,
+            base_opts,
+            on_state,
             connect_lock: Mutex::new(()),
             client: Mutex::default(),
+            state: Mutex::new((0, PeerConnState::Disconnected)),
+            lifecycle: Mutex::default(),
             watches: Mutex::default(),
             next_logical_watch: AtomicU64::new(1),
             epoch: AtomicU64::new(0),
@@ -1113,6 +1502,89 @@ impl ReconnectingPeer {
     /// Monotonic session epoch (incremented on every successful connect/reconnect).
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Current live [`PeerConnState`] snapshot (O(1), safe on the UI thread, never connects).
+    pub fn state(&self) -> PeerConnState {
+        self.state.lock().1.clone()
+    }
+
+    /// Whether the user explicitly disconnected this peer (suppressing background auto-wake).
+    pub fn is_user_disconnected(&self) -> bool {
+        self.lifecycle.lock().user_disconnected
+    }
+
+    /// Clears the `user_disconnected` suppression flag (called on deliberate user navigation or
+    /// explicit Connect/Reconnect).
+    pub fn allow_connect(&self) {
+        self.lifecycle.lock().user_disconnected = false;
+    }
+
+    /// Synchronously reserves a reconnect generation (UI-thread safe, zero I/O): bumps
+    /// `attempt_gen`, clears `user_disconnected`, and cancels any prior in-flight connect attempt
+    /// so user click order between `Reconnect` and `Disconnect` is strictly preserved.
+    pub fn prepare_reconnect(&self) -> u64 {
+        let mut lc = self.lifecycle.lock();
+        lc.attempt_gen = lc.attempt_gen.wrapping_add(1);
+        lc.user_disconnected = false;
+        if let Some((_, flag, _)) = lc.active.as_ref() {
+            flag.store(true, Ordering::Release);
+        }
+        lc.attempt_gen
+    }
+
+    /// Synchronously marks the peer user-disconnected (UI-thread safe, zero I/O): bumps
+    /// `attempt_gen`, sets `user_disconnected = true`, and flips any active cancel flag so any
+    /// earlier queued `Reconnect` cannot execute after a subsequent `Disconnect`.
+    pub fn suppress_connect(&self) -> u64 {
+        let mut lc = self.lifecycle.lock();
+        lc.attempt_gen = lc.attempt_gen.wrapping_add(1);
+        lc.user_disconnected = true;
+        if let Some((_, flag, _)) = lc.active.as_ref() {
+            flag.store(true, Ordering::Release);
+        }
+        lc.attempt_gen
+    }
+
+    /// Current lifecycle attempt generation (UI-thread safe, O(1)).
+    pub fn attempt_gen(&self) -> u64 {
+        self.lifecycle.lock().attempt_gen
+    }
+
+    /// Explicit single-flight user-triggered reconnect that aborts immediately if a newer
+    /// `Disconnect` or `Reconnect` superseded `expected_gen`.
+    pub fn reconnect_for_gen(self: &Arc<Self>, expected_gen: u64) -> io::Result<Arc<PeerClient>> {
+        {
+            let lc = self.lifecycle.lock();
+            if lc.attempt_gen != expected_gen || lc.user_disconnected {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "reconnect superseded by newer user action",
+                ));
+            }
+        }
+        self.abort_and_clear("user requested reconnect", false);
+        self.reconnect()
+    }
+
+    fn set_state(&self, expected_gen: Option<u64>, next: PeerConnState) {
+        let gen_to_emit = {
+            let lc = self.lifecycle.lock();
+            if let Some(exp) = expected_gen
+                && lc.attempt_gen != exp
+            {
+                return;
+            }
+            let cur_gen = lc.attempt_gen;
+            let mut st = self.state.lock();
+            *st = (cur_gen, next.clone());
+            drop(st);
+            drop(lc);
+            cur_gen
+        };
+        if let Some(cb) = &self.on_state {
+            cb(gen_to_emit, next);
+        }
     }
 
     /// Returns the currently active [`PeerClient`] without ever blocking on network I/O or
@@ -1126,18 +1598,58 @@ impl ReconnectingPeer {
     }
 
     /// Returns the active [`PeerClient`] or establishes/reconnects one, restoring watches and
-    /// emitting [`ChangeEvent::Rescan`] on reconnect.
-    pub fn client(&self) -> io::Result<Arc<PeerClient>> {
+    /// emitting [`ChangeEvent::Rescan`] on reconnect. Fails fast if `user_disconnected` is set
+    /// unless [`Self::allow_connect`] was called for a deliberate user action.
+    pub fn client(self: &Arc<Self>) -> io::Result<Arc<PeerClient>> {
         if let Some(existing) = self.try_client() {
             return Ok(existing);
+        }
+        if self.is_user_disconnected() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "SSH peer disconnected by user",
+            ));
         }
         self.reconnect()
     }
 
-    /// Explicitly closes any current transport and drops old watch guards so the underlying SSH
-    /// channel/process tears down immediately, while keeping logical watch subscriptions for
-    /// future reconnects.
+    /// Explicit user-triggered connect (clears `user_disconnected` and connects if idle).
+    pub fn connect_explicit(self: &Arc<Self>) -> io::Result<Arc<PeerClient>> {
+        self.allow_connect();
+        self.client()
+    }
+
+    /// Explicit single-flight user-triggered reconnect: cancels any in-progress connect or
+    /// closes the current session first, then establishes a fresh session.
+    pub fn reconnect_explicit(self: &Arc<Self>) -> io::Result<Arc<PeerClient>> {
+        self.abort_and_clear("user requested reconnect", false);
+        self.reconnect()
+    }
+
+    /// Explicitly disconnects this peer, immediately aborting any in-progress WOL/connect
+    /// attempt and closing any active session + watch guards so the underlying SSH process tree
+    /// tears down right away. Suppresses background auto-reconnection until deliberate user action.
     pub fn disconnect(&self, reason: &str) {
+        self.abort_and_clear(reason, true);
+    }
+
+    fn abort_and_clear(&self, reason: &str, mark_user_disconnected: bool) {
+        let (abort_fn, cancel_flag, new_gen) = {
+            let mut lc = self.lifecycle.lock();
+            lc.attempt_gen = lc.attempt_gen.wrapping_add(1);
+            lc.user_disconnected = mark_user_disconnected;
+            let (flag, abort) = match lc.active.take() {
+                Some((_, f, a)) => (Some(f), a),
+                None => (None, None),
+            };
+            (abort, flag, lc.attempt_gen)
+        };
+        if let Some(flag) = cancel_flag {
+            flag.store(true, Ordering::Release);
+        }
+        if let Some(abort) = abort_fn {
+            abort();
+        }
         let old = self.client.lock().take();
         {
             let mut watches = self.watches.lock();
@@ -1147,6 +1659,13 @@ impl ReconnectingPeer {
         }
         if let Some(old) = old {
             old.close(reason);
+        }
+        {
+            let mut st = self.state.lock();
+            *st = (new_gen, PeerConnState::Disconnected);
+        }
+        if let Some(cb) = &self.on_state {
+            cb(new_gen, PeerConnState::Disconnected);
         }
     }
 
@@ -1163,19 +1682,148 @@ impl ReconnectingPeer {
         };
         if let Some(old) = matched {
             old.close(reason);
+            self.set_state(None, PeerConnState::Disconnected);
         }
     }
 
     /// Establishes a fresh transport, restores all live logical watches, and fires
     /// [`ChangeEvent::Rescan`] to each restored watcher so UI panes resynchronize.
-    pub fn reconnect(&self) -> io::Result<Arc<PeerClient>> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "atomic lifecycle generation check, stream spawn, handshake status forwarding, and watch resync"
+    )]
+    pub fn reconnect(self: &Arc<Self>) -> io::Result<Arc<PeerClient>> {
         let connecting = self.connect_lock.lock();
         if let Some(existing) = self.try_client() {
             return Ok(existing);
         }
-        let stream = (self.connect)()?;
-        let fresh = PeerClient::connect(stream)?;
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let my_gen = {
+            let mut lc = self.lifecycle.lock();
+            if lc.user_disconnected {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "SSH peer disconnected by user",
+                ));
+            }
+            let g = lc.attempt_gen;
+            lc.active = Some((g, Arc::clone(&cancel_flag), None));
+            g
+        };
+
+        let is_reconnect = self.epoch.load(Ordering::Acquire) > 0;
+        let started_at = Instant::now();
+        let initial_state = if is_reconnect {
+            PeerConnState::Reconnecting {
+                attempt: 1,
+                detail: None,
+                since: started_at,
+            }
+        } else {
+            PeerConnState::Connecting {
+                detail: None,
+                since: started_at,
+            }
+        };
+        self.set_state(Some(my_gen), initial_state);
+
+        let stream = match (self.connect)() {
+            Ok(s) => s,
+            Err(err) => {
+                self.finish_failed_attempt(my_gen, &err);
+                return Err(err);
+            }
+        };
+
+        // Atomically register the stream's `abort_handle` under `lifecycle`; if `disconnect()`
+        // raced while spawning, abort immediately before starting the handshake!
+        let early_cancelled = {
+            let mut lc = self.lifecycle.lock();
+            if lc.attempt_gen == my_gen {
+                lc.active = Some((
+                    my_gen,
+                    Arc::clone(&cancel_flag),
+                    stream.abort_handle.clone(),
+                ));
+                false
+            } else {
+                true
+            }
+        };
+        if early_cancelled {
+            if let Some(abort) = &stream.abort_handle {
+                abort();
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "peer connection cancelled",
+            ));
+        }
+
+        let mut opts = self.base_opts.clone();
+        opts.cancel = Some(Arc::clone(&cancel_flag));
+        let weak_for_status = Arc::downgrade(self);
+        opts.on_status = Some(Arc::new(move |line: &str| {
+            if let Some(this) = weak_for_status.upgrade() {
+                let next = if is_reconnect {
+                    PeerConnState::Reconnecting {
+                        attempt: 1,
+                        detail: Some(line.to_owned()),
+                        since: started_at,
+                    }
+                } else {
+                    PeerConnState::Connecting {
+                        detail: Some(line.to_owned()),
+                        since: started_at,
+                    }
+                };
+                this.set_state(Some(my_gen), next);
+            }
+        }));
+
+        let weak_for_close = Arc::downgrade(self);
+        opts.on_close = Some(Arc::new(move |_reason: &str| {
+            if let Some(this) = weak_for_close.upgrade() {
+                let mut slot = this.client.lock();
+                if slot.as_ref().is_some_and(|c| c.is_closed()) {
+                    slot.take();
+                }
+                drop(slot);
+                // Match against `my_gen` directly so an immediate EOF right after `HelloAck`
+                // (even before `epoch` increments) or during watch restoration transitions
+                // cleanly to `Disconnected` without ever being dropped.
+                this.set_state(Some(my_gen), PeerConnState::Disconnected);
+            }
+        }));
+
+        let fresh = match PeerClient::connect_with_options(stream, opts) {
+            Ok(c) => c,
+            Err(err) => {
+                self.finish_failed_attempt(my_gen, &err);
+                return Err(err);
+            }
+        };
+
+        // Check `my_gen` and transport liveness before watch restoration and publication so a
+        // cancelled or already-closed connect can never resurrect a dead session.
+        if self.lifecycle.lock().attempt_gen != my_gen {
+            fresh.close("connect cancelled before publication");
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "peer connection cancelled",
+            ));
+        }
+        if fresh.is_closed() {
+            let err = io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "peer session closed immediately after handshake",
+            );
+            self.finish_failed_attempt(my_gen, &err);
+            return Err(err);
+        }
+
         let prev_epoch = self.epoch.fetch_add(1, Ordering::AcqRel);
+        let new_epoch = prev_epoch + 1;
 
         // Snapshot live logical watches BEFORE publishing `fresh`, while holding `connect_lock`
         // so concurrent reconnects cannot interleave and new watches registered after publication
@@ -1198,6 +1846,9 @@ impl ReconnectingPeer {
 
         let mut rescans: Vec<Arc<ChangeCallback>> = Vec::new();
         for (id, remote_path, local_url_dir, on_change) in snapshot {
+            if fresh.is_closed() {
+                break;
+            }
             let cb = Arc::clone(&on_change);
             let res = fresh.watch(&remote_path, local_url_dir, Box::new(move |ev| cb(ev)));
             match res {
@@ -1222,14 +1873,93 @@ impl ReconnectingPeer {
             }
         }
 
-        // Publish `fresh` atomically after watches are restored (short lock, never blocks UI).
-        *self.client.lock() = Some(Arc::clone(&fresh));
+        // Final atomic publication under `lifecycle` + `client` lock: if `disconnect()` arrived
+        // or the transport died during watch restoration, discard `fresh` cleanly without ever
+        // publishing a dead session as `Connected`.
+        // Note: `0` = published, `1` = cancelled, `2` = closed.
+        let outcome = {
+            let mut lc = self.lifecycle.lock();
+            if lc.attempt_gen != my_gen {
+                drop(lc);
+                1u8
+            } else if fresh.is_closed() {
+                lc.active = None;
+                drop(lc);
+                2u8
+            } else {
+                lc.active = None;
+                *self.client.lock() = Some(Arc::clone(&fresh));
+                drop(lc);
+                0u8
+            }
+        };
+        match outcome {
+            1 => {
+                fresh.close("connect cancelled before publication");
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "peer connection cancelled",
+                ));
+            }
+            2 => {
+                let err = io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "peer session closed during watch restoration",
+                );
+                self.finish_failed_attempt(my_gen, &err);
+                return Err(err);
+            }
+            _ => {}
+        }
+
+        let info = fresh.info().clone();
+        self.set_state(
+            Some(my_gen),
+            PeerConnState::Connected {
+                epoch: new_epoch,
+                session_id: info.session_id,
+                os: info.os,
+                peer_version: info.peer_version,
+                caps: info.caps,
+            },
+        );
+        // Re-check liveness after setting `Connected` so an `on_close` racing between the lock
+        // release and `set_state` can never leave a closed client stuck as `Connected`.
+        if fresh.is_closed() {
+            let mut slot = self.client.lock();
+            if slot.as_ref().is_some_and(|c| c.is_closed()) {
+                slot.take();
+            }
+            drop(slot);
+            self.set_state(Some(my_gen), PeerConnState::Disconnected);
+        }
         drop(connecting);
 
         for cb in rescans {
             cb(ChangeEvent::Rescan);
         }
         Ok(fresh)
+    }
+
+    fn finish_failed_attempt(&self, my_gen: u64, err: &io::Error) {
+        let still_current = {
+            let mut lc = self.lifecycle.lock();
+            if lc.attempt_gen == my_gen {
+                lc.active = None;
+                true
+            } else {
+                false
+            }
+        };
+        if still_current && err.kind() != io::ErrorKind::Interrupted {
+            self.set_state(
+                Some(my_gen),
+                PeerConnState::Error {
+                    message: err.to_string(),
+                    at: Instant::now(),
+                },
+            );
+        }
     }
 
     /// Registers a logical watch that survives transport reconnects and automatically triggers
@@ -1278,6 +2008,12 @@ impl ReconnectingPeer {
         local_url_dir: PathBuf,
         on_change: Arc<ChangeCallback>,
     ) -> io::Result<ReconnectingWatchGuard> {
+        if self.is_user_disconnected() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "SSH peer disconnected by user",
+            ));
+        }
         let _ = self.reconnect()?;
         let guard_conn = self.connect_lock.lock();
         let client = self
@@ -1307,7 +2043,7 @@ impl ReconnectingPeer {
 
     /// Runs an **idempotent read-only** operation, reconnecting once if the connection was lost.
     pub fn run_read<T>(
-        &self,
+        self: &Arc<Self>,
         mut op: impl FnMut(&Arc<PeerClient>) -> io::Result<T>,
     ) -> io::Result<T> {
         for attempt in 0..2 {
@@ -1315,6 +2051,9 @@ impl ReconnectingPeer {
             match op(&client) {
                 Err(err) if is_transport_loss(&err) && attempt == 0 => {
                     self.disconnect_if(&client, "transport lost during read");
+                    if self.is_user_disconnected() {
+                        return Err(err);
+                    }
                 }
                 other => return other,
             }
@@ -1328,7 +2067,7 @@ impl ReconnectingPeer {
     /// Runs a **mutating / destructive** or **non-rewindable streaming** operation WITHOUT silent
     /// replay on disconnect.
     pub fn run_mutation<T>(
-        &self,
+        self: &Arc<Self>,
         op: impl FnOnce(&Arc<PeerClient>) -> io::Result<T>,
     ) -> io::Result<T> {
         let client = self.client()?;
@@ -1504,6 +2243,7 @@ mod tests {
             reader: Box::new(c_rx),
             writer: Box::new(c_tx),
             stderr_tail: None,
+            abort_handle: None,
         })
         .unwrap()
     }
@@ -1624,6 +2364,7 @@ mod tests {
                 reader: Box::new(c_rx),
                 writer: Box::new(c_tx),
                 stderr_tail: None,
+                abort_handle: None,
             })
         }));
 
@@ -1643,9 +2384,15 @@ mod tests {
         assert_eq!(peer.epoch(), 1);
         assert_eq!(rescans.load(Ordering::Relaxed), 0);
 
-        // Simulate disconnect and reconnect: epoch bumps, watch is restored, Rescan emitted!
+        // Simulate user disconnect: background auto-connect is suppressed until explicit reconnect;
+        // explicit reconnect bumps epoch, restores watch, and emits Rescan!
         peer.disconnect("simulated network drop");
-        let client2 = peer.reconnect().unwrap();
+        assert!(peer.is_user_disconnected());
+        assert_eq!(
+            peer.client().err().unwrap().kind(),
+            io::ErrorKind::NotConnected
+        );
+        let client2 = peer.reconnect_explicit().unwrap();
         assert_eq!(peer.epoch(), 2);
         assert_eq!(rescans.load(Ordering::Relaxed), 1);
         assert_eq!(client2.ping(99).unwrap(), 99);
@@ -1781,9 +2528,9 @@ mod tests {
         let (c_rx, mut s_tx) = pipe();
         let (mut s_rx, c_tx) = pipe();
         std::thread::spawn(move || {
+            let _ = s_tx.write_all(crate::proto::STREAM_PREFACE);
             let mut preface = [0u8; 8];
             let _ = s_rx.read_exact(&mut preface);
-            let _ = s_tx.write_all(crate::proto::STREAM_PREFACE);
             let req = crate::proto::read_frame(&mut s_rx).unwrap();
             let env = crate::proto::RequestEnvelope::decode(&req).unwrap();
             let bad_ack = ResponseEnvelope {
@@ -1804,9 +2551,105 @@ mod tests {
             reader: Box::new(c_rx),
             writer: Box::new(c_tx),
             stderr_tail: None,
+            abort_handle: None,
         })
         .err()
         .unwrap();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn connects_through_wol_stdout_preamble_and_reports_live_status() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let (c_rx, mut s_tx) = pipe();
+        let (s_rx, c_tx) = pipe();
+        std::thread::spawn(move || {
+            let _ = s_tx.write_all(b"[2026-12-30] Waking spzeni1 via Wake-on-LAN\n");
+            let _ = s_tx.write_all(b"[2026-12-30] spzeni1 is ready (woke, 2s).\n");
+            let cfg = ServerConfig {
+                root_override: Some(root),
+                inject_delay: None,
+            };
+            let _ = serve_stdio(s_rx, s_tx, Arc::new(RealFs), cfg);
+        });
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_cb = Arc::clone(&seen);
+        let mut opts = ConnectOptions::strict_default();
+        opts.preamble_max_bytes = 64 * 1024;
+        opts.on_status = Some(Arc::new(move |line: &str| {
+            seen_cb.lock().push(line.to_owned());
+        }));
+        let client = PeerClient::connect_with_options(
+            PeerStream {
+                reader: Box::new(c_rx),
+                writer: Box::new(c_tx),
+                stderr_tail: None,
+                abort_handle: None,
+            },
+            opts,
+        )
+        .unwrap();
+        assert_eq!(client.ping(7).unwrap(), 7);
+        let lines = seen.lock().clone();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("Waking spzeni1"));
+        assert!(lines[1].contains("spzeni1 is ready"));
+    }
+
+    #[test]
+    fn disconnect_during_connecting_cancels_immediately_and_never_sets_error() {
+        let aborted = Arc::new(AtomicBool::new(false));
+        let aborted_factory = Arc::clone(&aborted);
+        let peer = ReconnectingPeer::with_options(
+            Arc::new(move || {
+                let (c_rx, s_tx) = pipe();
+                let (s_rx, c_tx) = pipe();
+                let pipes_hold = Arc::new(Mutex::new(Some((s_tx, s_rx))));
+                let pipes_abort = Arc::clone(&pipes_hold);
+                let ab = Arc::clone(&aborted_factory);
+                let abort_handle: AbortHandle = Arc::new(move || {
+                    ab.store(true, Ordering::Release);
+                    let _ = pipes_abort.lock().take();
+                });
+                Ok(PeerStream {
+                    reader: Box::new(c_rx),
+                    writer: Box::new(c_tx),
+                    stderr_tail: None,
+                    abort_handle: Some(abort_handle),
+                })
+            }),
+            ConnectOptions {
+                handshake_timeout: Duration::from_secs(30),
+                preamble_max_bytes: 64 * 1024,
+                ..ConnectOptions::strict_default()
+            },
+            None,
+        );
+
+        let p2 = Arc::clone(&peer);
+        let t0 = Instant::now();
+        let handle = std::thread::spawn(move || p2.connect_explicit().err());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(matches!(peer.state(), PeerConnState::Connecting { .. }));
+        peer.disconnect("user cancelled wake");
+        let err = handle.join().unwrap().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(aborted.load(Ordering::Acquire));
+        assert!(t0.elapsed() < Duration::from_secs(2));
+        assert_eq!(peer.state(), PeerConnState::Disconnected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stat_allows_dangling_symlink_inside_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("sandbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/target", root.join("dangling")).unwrap();
+        let client = spawn_in_memory_peer(root, None);
+        let entry = client.stat("/dangling").unwrap();
+        assert_eq!(&*entry.name, "dangling");
+        assert!(matches!(entry.kind, arke_core::EntryKind::Link { .. }));
     }
 }

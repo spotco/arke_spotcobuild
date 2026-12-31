@@ -166,6 +166,7 @@ mod shell;
 #[cfg(windows)]
 mod shell_host;
 mod spring;
+mod ssh_peers;
 mod startup_wait;
 mod system_look;
 mod tags;
@@ -668,6 +669,7 @@ fn app_main(mut args: Args) {
         follow_language_setting(&store, cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
+        ssh_peers::SshPeersStore::init(&remotes, cx);
         let system: Arc<dyn shell::Shell> = Arc::new(SystemShell);
         let archives = remote_shell::start_archives(Arc::clone(&system), &remotes, cx);
         let files = arke_remote::RoutingFs::new(Arc::new(RealFs), Arc::clone(&remotes));

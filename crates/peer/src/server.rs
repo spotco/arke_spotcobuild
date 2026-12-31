@@ -837,8 +837,9 @@ where
                 let _ = out_tx.send(resp);
             }
             Request::Delete { path, recursive } => {
-                // Offload potentially slow recursive deletes onto a worker so control frames
-                // (`Cancel`, `Ping`) on the stdin loop stay responsive.
+                // Offload potentially slow recursive deletes onto a worker and register in
+                // `CancelRegistry` so `Cancel` / `CancelGeneration` stops cooperative recursion
+                // cleanly while `Ping`/`Cancel` stay live on the stdin loop.
                 let Some(thread_guard) = thread_cap.try_acquire() else {
                     let _ = out_tx.send(err_resp(
                         req_id,
@@ -848,13 +849,18 @@ where
                     ));
                     continue;
                 };
+                let cancel = cancels.register(req_id, nav_gen);
+                let cancels_w = Arc::clone(&cancels);
                 let out_w = out_tx.clone();
                 let root = config.root_override.clone();
                 if !spawn_worker("peer-delete", move || {
                     let _thread_guard = thread_guard;
-                    let resp = handle_delete(req_id, nav_gen, &path, recursive, root.as_deref());
+                    let resp =
+                        handle_delete(req_id, nav_gen, &path, recursive, root.as_deref(), &cancel);
+                    cancels_w.remove(req_id);
                     let _ = out_w.send(resp);
                 }) {
+                    cancels.remove(req_id);
                     let _ = out_tx.send(err_resp(
                         req_id,
                         nav_gen,
@@ -1126,7 +1132,9 @@ fn handle_stat(
     fs: &dyn Fs,
     root_override: Option<&Path>,
 ) -> ResponseEnvelope {
-    match resolve_peer_path(path, root_override) {
+    // Use `resolve_peer_path_nofollow` so `Stat` on a dangling or external symlink inside `--root`
+    // reports the symlink metadata via `symlink_metadata` without following the link target.
+    match resolve_peer_path_nofollow(path, root_override) {
         Ok(ResolvedPath::WindowsDriveRoot) => ResponseEnvelope {
             req_id,
             nav_gen,
@@ -1460,6 +1468,7 @@ fn handle_delete(
     path: &str,
     recursive: bool,
     root_override: Option<&Path>,
+    cancel: &AtomicBool,
 ) -> ResponseEnvelope {
     // Refuse deleting the root itself (`/`).
     if normalize_url_path(path).is_ok_and(|p| p == "/") {
@@ -1496,10 +1505,14 @@ fn handle_delete(
         Ok(m) => m,
         Err(err) => return io_err_resp(req_id, nav_gen, &err),
     };
-    let res = if meta.is_symlink() || !meta.is_dir() {
+    let res = if is_windows_dir_reparse(&meta) {
+        // Windows directory symlinks & NTFS junctions must be removed with `remove_dir` (which
+        // deletes only the reparse point without following its target).
+        std::fs::remove_dir(&local)
+    } else if meta.is_symlink() || !meta.is_dir() {
         std::fs::remove_file(&local)
     } else if recursive {
-        std::fs::remove_dir_all(&local)
+        remove_dir_recursive_cancellable(&local, cancel)
     } else {
         std::fs::remove_dir(&local)
     };
@@ -1509,8 +1522,238 @@ fn handle_delete(
             nav_gen,
             body: Response::Ok,
         },
+        Err(err) if err.kind() == io::ErrorKind::Interrupted => ResponseEnvelope {
+            req_id,
+            nav_gen,
+            body: Response::Cancelled,
+        },
         Err(err) => io_err_resp(req_id, nav_gen, &err),
     }
+}
+
+/// Whether `meta` is a Windows directory symlink or NTFS junction (reparse point with dir bit).
+#[cfg(windows)]
+fn is_windows_dir_reparse(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::FileTypeExt as _;
+    meta.file_type().is_symlink_dir() || (meta.is_symlink() && meta.is_dir())
+}
+
+#[cfg(not(windows))]
+const fn is_windows_dir_reparse(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Cooperatively removes a directory tree without following symlinks or Windows junctions,
+/// stopping promptly with `ErrorKind::Interrupted` when `cancel` flips.
+///
+/// On Unix, traversal uses handle-relative `openat(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` +
+/// `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat` so a concurrent directory->symlink swap can never
+/// escape `--root`.
+#[cfg(unix)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "handle-relative openat/fstatat/unlinkat recursive directory removal preventing symlink-swap TOCTOU escapes"
+)]
+fn remove_dir_recursive_cancellable(dir: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt as _;
+
+    struct OwnedFd(libc::c_int);
+    impl Drop for OwnedFd {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is an owned open file descriptor.
+            unsafe {
+                libc::close(self.0);
+            }
+        }
+    }
+
+    struct DirStream(*mut libc::DIR);
+    impl Drop for DirStream {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid non-null `DIR*` from `fdopendir` (closes its fd too).
+            unsafe {
+                libc::closedir(self.0);
+            }
+        }
+    }
+
+    fn clear_dir_fd(dir_fd: libc::c_int, cancel: &AtomicBool) -> io::Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        // SAFETY: duplicate `dir_fd` so `fdopendir` takes ownership of the dup without closing
+        // the caller's handle before we unlink children.
+        let dup_fd = unsafe { libc::fcntl(dir_fd, libc::F_DUPFD_CLOEXEC, 0) };
+        if dup_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `dup_fd` is an open directory fd.
+        let dir_ptr = unsafe { libc::fdopendir(dup_fd) };
+        if dir_ptr.is_null() {
+            let err = io::Error::last_os_error();
+            // SAFETY: `fdopendir` failed, so we still own `dup_fd`.
+            unsafe {
+                libc::close(dup_fd);
+            }
+            return Err(err);
+        }
+        let dir_stream = DirStream(dir_ptr);
+
+        let mut names: Vec<CString> = Vec::new();
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            // SAFETY: reading directory entries from valid `DIR*`.
+            let ent = unsafe { libc::readdir(dir_stream.0) };
+            if ent.is_null() {
+                break;
+            }
+            // SAFETY: `ent` is a non-null `dirent` returned by `readdir` on a valid `DIR*`.
+            let name_ptr = unsafe { (*ent).d_name.as_ptr() };
+            // SAFETY: `d_name` is a NUL-terminated C string inside `dirent`.
+            let name_c = unsafe { CStr::from_ptr(name_ptr) };
+            let bytes = name_c.to_bytes();
+            if bytes == b"." || bytes == b".." {
+                continue;
+            }
+            names.push(name_c.to_owned());
+        }
+        drop(dir_stream);
+
+        for name in names {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            // SAFETY: `libc::stat` is a plain C POD struct where all-zero is a valid initial state.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: `dir_fd` is open and `name` is NUL-terminated.
+            let rc = unsafe {
+                libc::fstatat(
+                    dir_fd,
+                    name.as_ptr(),
+                    &raw mut st,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            if rc != 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::NotFound {
+                    continue;
+                }
+                return Err(err);
+            }
+            let is_real_dir = (st.st_mode & libc::S_IFMT) == libc::S_IFDIR;
+            if is_real_dir {
+                // SAFETY: `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` guarantees we never follow a
+                // symlink even if swapped concurrently after `fstatat`.
+                let sub_fd = unsafe {
+                    libc::openat(
+                        dir_fd,
+                        name.as_ptr(),
+                        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    )
+                };
+                if sub_fd < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::NotFound {
+                        continue;
+                    }
+                    // If concurrently replaced with a symlink/file (`ELOOP`/`ENOTDIR`), unlink as
+                    // non-directory entry rather than following it.
+                    if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                        // SAFETY: `dir_fd` is open and `name` is NUL-terminated.
+                        if unsafe { libc::unlinkat(dir_fd, name.as_ptr(), 0) } != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        continue;
+                    }
+                    return Err(err);
+                }
+                let sub_owned = OwnedFd(sub_fd);
+                clear_dir_fd(sub_owned.0, cancel)?;
+                drop(sub_owned);
+                // SAFETY: remove the now-empty real subdirectory relative to `dir_fd`.
+                if unsafe { libc::unlinkat(dir_fd, name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() != io::ErrorKind::NotFound {
+                        return Err(err);
+                    }
+                }
+            } else {
+                // SAFETY: unlink file or symlink relative to `dir_fd` without following.
+                if unsafe { libc::unlinkat(dir_fd, name.as_ptr(), 0) } != 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() != io::ErrorKind::NotFound {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    if cancel.load(Ordering::Acquire) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+    }
+    let dir_c = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_nul| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    // SAFETY: `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` ensures `dir` itself is a real directory.
+    let root_fd = unsafe {
+        libc::open(
+            dir_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let owned = OwnedFd(root_fd);
+    clear_dir_fd(owned.0, cancel)?;
+    drop(owned);
+    std::fs::remove_dir(dir)
+}
+
+#[cfg(not(unix))]
+fn remove_dir_recursive_cancellable(dir: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+    }
+    // Verify `dir` itself is a real directory and not a Windows reparse point/junction before
+    // opening `read_dir`.
+    let dir_meta = std::fs::symlink_metadata(dir)?;
+    if is_windows_dir_reparse(&dir_meta) {
+        return std::fs::remove_dir(dir);
+    }
+    if dir_meta.is_symlink() || !dir_meta.is_dir() {
+        return std::fs::remove_file(dir);
+    }
+    let canonical_dir = std::fs::canonicalize(dir)?;
+    for entry in std::fs::read_dir(&canonical_dir)? {
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        let entry = entry?;
+        let child = entry.path();
+        let meta = std::fs::symlink_metadata(&child)?;
+        if is_windows_dir_reparse(&meta) {
+            std::fs::remove_dir(&child)?;
+        } else if meta.is_symlink() || !meta.is_dir() {
+            std::fs::remove_file(&child)?;
+        } else {
+            // Re-verify child stays strictly inside `canonical_dir` after canonicalization.
+            let canon_child = std::fs::canonicalize(&child)?;
+            if !canon_child.starts_with(&canonical_dir) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "symlink escape detected during recursive delete",
+                ));
+            }
+            remove_dir_recursive_cancellable(&child, cancel)?;
+        }
+    }
+    std::fs::remove_dir(dir)
 }
 
 /// Sleeps up to `dur` in short increments, returning `true` immediately if `cancel` flips.

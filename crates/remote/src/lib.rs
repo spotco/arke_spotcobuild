@@ -33,6 +33,7 @@ pub mod known_hosts;
 #[cfg(test)]
 mod live_tests;
 pub mod mtp;
+pub mod peer_config;
 pub mod redirect;
 pub mod routing;
 mod rsa_key;
@@ -52,7 +53,14 @@ pub mod testing_mtp;
 pub mod wpd;
 
 /// The encodings [`Remotes::set_name_encoding`] takes.
+pub use arke_peer::client::PeerConnState;
+pub use arke_peer::proto::PeerOs;
 pub use encoding_rs::Encoding;
 pub use error::{HostKey, RemoteError, RemoteResult};
-pub use hub::{NoProgress, Remotes, RemotesConfig, TransferSink};
+pub use hub::{
+    NoProgress, PeerStateEvent, PeerStateReceiver, Remotes, RemotesConfig, TransferSink,
+};
+pub use peer_config::{
+    ConfiguredPeerInfo, RemoteShellPref, ResolvedPeerConfig, SshPeerRegistry, SshPeersConfigSource,
+};
 pub use routing::RoutingFs;

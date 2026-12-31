@@ -93,18 +93,13 @@ pub(crate) enum Protocol {
 
 impl Protocol {
     /// The kinds the add dialog offers, in order: all of them where the shell connects to SMB
-    /// shares, else the others (never empty).
+    /// shares, else the others (never empty). SSH peers are configured exclusively in
+    /// `ssh-peers.json`, so Add Network Location remains 100% unchanged out of the box.
     fn offered(shell: &dyn Shell) -> Vec<Self> {
-        [
-            Self::Smb,
-            Self::Sftp,
-            Self::WebDav,
-            Self::Ftp,
-            Self::SshPeer,
-        ]
-        .into_iter()
-        .filter(|p| *p != Self::Smb || shell.connects_smb())
-        .collect()
+        [Self::Smb, Self::Sftp, Self::WebDav, Self::Ftp]
+            .into_iter()
+            .filter(|p| *p != Self::Smb || shell.connects_smb())
+            .collect()
     }
 }
 
@@ -885,8 +880,7 @@ impl NetDialog {
             NetDialogKind::Map { .. } if self.is_remote() => (
                 t!("net.add_title").into_owned(),
                 match self.protocol {
-                    Protocol::Sftp => t!("net.sftp_intro").into_owned(),
-                    Protocol::SshPeer => t!("net.ssh_peer_intro").into_owned(),
+                    Protocol::Sftp | Protocol::SshPeer => t!("net.sftp_intro").into_owned(),
                     Protocol::Ftp => t!("net.ftp_intro").into_owned(),
                     _ => t!("net.dav_intro").into_owned(),
                 },
@@ -919,10 +913,9 @@ impl NetDialog {
                         protocol,
                         match protocol {
                             Protocol::Smb => t!("net.proto_smb"),
-                            Protocol::Sftp => t!("net.proto_sftp"),
+                            Protocol::Sftp | Protocol::SshPeer => t!("net.proto_sftp"),
                             Protocol::WebDav => t!("net.proto_dav"),
                             Protocol::Ftp => t!("net.proto_ftp"),
-                            Protocol::SshPeer => t!("net.proto_ssh_peer"),
                         },
                     )
                 })

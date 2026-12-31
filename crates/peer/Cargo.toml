@@ -24,6 +24,9 @@ log.workspace = true
 parking_lot.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 # Exposes fault/latency injection hooks for integration tests.
 test-support = []

@@ -94,9 +94,11 @@ impl Workspace {
     ) {
         match event {
             SidebarEvent::Open { path, modifiers } => {
+                self.allow_ssh_peer_connect(path);
                 self.open_clicked(path.clone(), *modifiers, window, cx);
             }
             SidebarEvent::OpenMiddle { path, modifiers } => {
+                self.allow_ssh_peer_connect(path);
                 self.open_middle_clicked(path.clone(), *modifiers, window, cx);
             }
             SidebarEvent::ToggleFolder { path, favorite } => {
@@ -257,12 +259,14 @@ impl Workspace {
                     });
             }
             SidebarAction::OpenInNewTab(path) => {
+                self.allow_ssh_peer_connect(&path);
                 let at = self.end_of_tabs();
                 let front = crate::explorer::MENU_NEW_TAB_IN_FRONT;
                 self.open_folder_tab(path, at, front, window, cx);
             }
             SidebarAction::OpenInNewWindow(path) => crate::instance::open_new_window(Some(path)),
             SidebarAction::OpenInSplit(path) => {
+                self.allow_ssh_peer_connect(&path);
                 let tab_ix = self.active;
                 let from_pane = self.tabs[tab_ix].active_pane;
                 self.open_in_split(tab_ix, from_pane, path, window, cx);
@@ -489,8 +493,107 @@ impl Workspace {
             SidebarAction::OpenSettings => {
                 self.open_settings(&super::super::OpenSettings, window, cx);
             }
+            SidebarAction::SshPeerReconnect(peer_id) => {
+                self.reconnect_ssh_peer(&peer_id, cx);
+            }
+            SidebarAction::SshPeerDisconnect(peer_id) => {
+                self.disconnect_ssh_peer(&peer_id, cx);
+            }
+            SidebarAction::SshPeerCopyAddress(url) => {
+                let text = arke_core::path::shown_text(&url);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
         }
         cx.notify();
+    }
+
+    /// Clears explicit-disconnect suppression when the user deliberately clicks/navigates to an
+    /// SSH peer path (O(1) lock, never blocks the UI thread).
+    pub(in crate::workspace) fn allow_ssh_peer_connect(&self, path: &Path) {
+        if let arke_core::site::Site::Server(url) = arke_core::site::site_of(path)
+            && url.scheme.is_ssh_peer()
+        {
+            self.services.remotes.allow_peer_connect(&url);
+        }
+    }
+
+    /// Single-flight reconnect for a configured SSH peer: reserves a generation synchronously so
+    /// a subsequent Disconnect cancels it deterministically, resets the session on a background
+    /// thread, and reloads only panes that STILL show that peer.
+    fn reconnect_ssh_peer(&mut self, peer_id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = crate::ssh_peers::SshPeersStore::try_global(cx)
+            .and_then(|s| s.read(cx).peer(peer_id).cloned())
+        else {
+            return;
+        };
+        let arke_core::site::Site::Server(url) = arke_core::site::site_of(&entry.root_url) else {
+            return;
+        };
+        let remotes = std::sync::Arc::clone(&self.services.remotes);
+        let req_gen = remotes.prepare_peer_reconnect(&url);
+        let root_key = entry.root_key.clone();
+        let views: Vec<_> = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
+            .filter(|v| {
+                v.read(cx)
+                    .display_path()
+                    .is_some_and(|p| crate::ssh_peers::path_in_peer(p, &root_key))
+            })
+            .collect();
+        let check_remotes = std::sync::Arc::clone(&remotes);
+        let check_url = url.clone();
+        cx.spawn(async move |_this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { remotes.reconnect_peer_for_gen(&url, req_gen) })
+                .await;
+            if res.is_ok()
+                && matches!(
+                    check_remotes.peer_state(&check_url),
+                    arke_remote::PeerConnState::Connected { .. }
+                )
+            {
+                for view in views {
+                    view.update(cx, |v, cx| {
+                        // Re-check current path so panes that navigated away during reconnect are
+                        // never needlessly reloaded.
+                        if v.display_path()
+                            .is_some_and(|p| crate::ssh_peers::path_in_peer(p, &root_key))
+                        {
+                            v.refresh_inner(cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Explicitly disconnects a configured SSH peer: synchronously suppresses auto-wake and
+    /// supersedes any queued reconnect, tears down the session on a background thread, and
+    /// notifies the user.
+    fn disconnect_ssh_peer(&mut self, peer_id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = crate::ssh_peers::SshPeersStore::try_global(cx)
+            .and_then(|s| s.read(cx).peer(peer_id).cloned())
+        else {
+            return;
+        };
+        let arke_core::site::Site::Server(url) = arke_core::site::site_of(&entry.root_url) else {
+            return;
+        };
+        let remotes = std::sync::Arc::clone(&self.services.remotes);
+        remotes.suppress_peer_connect(&url);
+        let label = entry.label.clone();
+        crate::explorer::spawn_thread("ssh-peer-disconnect", move || {
+            remotes.disconnect(&url);
+        });
+        self.active_view().update(cx, |view, cx| {
+            view.notice.text = Some(t!("ssh_peer.disconnected_notice", name = label).into_owned());
+            view.notice.actions.clear();
+            cx.notify();
+        });
     }
 
     /// Moves every tab showing a folder on `drive` to the user folder, so nothing in Arke keeps
