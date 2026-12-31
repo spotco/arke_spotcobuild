@@ -4232,7 +4232,7 @@ fn quote_win_arg(arg: &str) -> String {
         match ch {
             '\\' => backslashes += 1,
             '"' => {
-                for _ in 0..(backslashes * 2 + 1) {
+                for _ in 0..=(backslashes * 2) {
                     out.push('\\');
                 }
                 out.push('"');
@@ -4255,8 +4255,9 @@ fn quote_win_arg(arg: &str) -> String {
 }
 
 fn is_batch_script(program: &str) -> bool {
-    let lower = program.to_ascii_lowercase();
-    lower.ends_with(".bat") || lower.ends_with(".cmd")
+    Path::new(program)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
 }
 
 /// Whether launching `program` inside Windows Terminal should wrap via PowerShell `-EncodedCommand`:
@@ -4474,8 +4475,10 @@ mod command_tests {
             .decode(&wt[prefix.len()..])
             .unwrap();
         let units: Vec<u16> = raw_bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
             .collect();
         let decoded = String::from_utf16(&units).unwrap();
         assert_eq!(
