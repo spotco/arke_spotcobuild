@@ -903,6 +903,7 @@ pub(crate) fn active_hidden_items(area: Area, s: &Settings, ssh_peers: bool) -> 
 }
 
 /// Whether `area` is arranged as built in: nothing moved, nothing hidden.
+#[cfg(test)]
 pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
     is_builtin_for(area, s, true)
 }

@@ -996,6 +996,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "api.rs WINDOWS",
         "what the integration API reports of each window; never drawn",
     ),
+    (
+        "api.rs SSH_PEERS",
+        "live SSH Peers snapshot reported by the integration API; never drawn",
+    ),
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     (
         "caption.rs CLOSE_EDGE_HOVERED",

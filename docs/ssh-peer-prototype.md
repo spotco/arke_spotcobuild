@@ -158,29 +158,33 @@ Phase 2 replaces the prototype's Add Network Location entry with a strictly opt-
 {
   "version": 1,
   "enabled": true,
-  "defaults": {
-    "peer_binary": "arke-peer",
-    "connect_timeout_secs": 330
-  },
+  "default_peer_binary": "arke-peer",
+  "default_connect_timeout_secs": 330,
   "peers": [
     {
       "id": "spzeni1",
       "label": "Spzeni Linux",
       "enabled": true,
       "command": "/home/spotco/dev/sptmp2_network_computers/ssh/unix/spzeni.sh",
-      "start_path": "/home/spotco"
+      "start_path": "/home/spotco",
+      "env": { "PYTHONDONTWRITEBYTECODE": "1" }
     },
     {
       "id": "asus2025",
       "label": "Asus Windows 11",
       "enabled": true,
-      "command": "F:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat",
-      "peer_binary": "C:\\Program Files\\Arke\\arke-peer.exe",
-      "remote_shell": "auto"
+      "command": "E:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat",
+      "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
+      "remote_shell": "auto",
+      "env": { "PYTHONDONTWRITEBYTECODE": "1" }
     }
   ]
 }
 ```
+
+### Diagnostics CLI & Integration API
+- **`arke --ssh-peers-status`**: Prints JSON diagnostics of trusted config discovery (`env_override`, `roaming_candidate`, `exe_dir_candidate`), active source (`source_kind`, `source_path`), any fail-closed `load_error`, and all resolved peer entries — with zero GUI startup and zero SSH connections.
+- **`arke --api '{"v":1,"cmd":"ssh_peers"}'`**: Queries the live running Arke process for the active `SshPeersStore` state (whether the sidebar section is enabled/active, `source_path`, `load_error`, and each peer's live connection status/detail/OS).
 
 ### `sptmp2_network_computers` & Hardening Highlights
 - **Server-first `ARKEP001` handshake + byte-accurate KMP preamble scanner (`crates/peer/src/proto.rs`, `client.rs`):** Scans past arbitrary `interactive_ssh.py` Wake-on-LAN / readiness stdout lines before sending the client's `ARKEP001` + `Hello`, streaming live sanitized status lines into `PeerConnState::Connecting { detail }` -> `SshPeersStore` / `Explorer` `HeldUp` without letting `probe_host` consume client stdin bytes.

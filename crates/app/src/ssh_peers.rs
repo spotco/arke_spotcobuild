@@ -128,6 +128,9 @@ impl SshPeerEntry {
 /// Global store of configured SSH peers and their live connection statuses.
 pub(crate) struct SshPeersStore {
     enabled: bool,
+    source_kind: Option<&'static str>,
+    source_path: Option<String>,
+    load_error: Option<String>,
     peers: Vec<SshPeerEntry>,
     /// Shared `root_key -> label` map for O(1) breadcrumb/tab/error label lookups.
     labels: Arc<BTreeMap<String, String>>,
@@ -141,6 +144,17 @@ impl Global for GlobalSshPeers {}
 impl SshPeersStore {
     /// Initializes the global store from `remotes`. Spawns zero background tasks when disabled.
     pub(crate) fn init(remotes: &Arc<Remotes>, cx: &mut App) {
+        let reg = remotes.ssh_peers_registry();
+        let source_kind = reg.source_kind.map(|k| match k {
+            arke_remote::peer_config::ConfigSource::Env => "env",
+            arke_remote::peer_config::ConfigSource::UserConfig => "user_config",
+            arke_remote::peer_config::ConfigSource::ExeDir => "exe_dir",
+        });
+        let source_path = reg
+            .source_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+        let load_error = reg.load_error.clone();
         let enabled = remotes.has_configured_ssh_peers();
         let peers: Vec<SshPeerEntry> = if enabled {
             remotes
@@ -165,6 +179,7 @@ impl SshPeersStore {
                                     changed |= store.apply_event(event);
                                 }
                                 if changed {
+                                    store.publish_api_snapshot();
                                     cx.notify();
                                 }
                             })
@@ -175,12 +190,17 @@ impl SshPeersStore {
                     }
                 })
             });
-            Self {
+            let store = Self {
                 enabled,
+                source_kind,
+                source_path,
+                load_error,
                 peers,
                 labels,
                 _status_task: status_task,
-            }
+            };
+            store.publish_api_snapshot();
+            store
         });
         cx.set_global(GlobalSshPeers(entity));
     }
@@ -239,6 +259,46 @@ impl SshPeersStore {
         }
         entry.status = next;
         true
+    }
+
+    /// Publishes the live store snapshot to the integration API (`arke --api '{"v":1,"cmd":"ssh_peers"}'`).
+    fn publish_api_snapshot(&self) {
+        let peers: Vec<serde_json::Value> = self
+            .peers
+            .iter()
+            .map(|p| {
+                let (status, detail, remote_os) = match &p.status {
+                    PeerStatus::Idle => ("idle", None, None),
+                    PeerStatus::Waking { detail } => ("waking", detail.as_deref(), None),
+                    PeerStatus::Connecting { detail } => ("connecting", detail.as_deref(), None),
+                    PeerStatus::Connected { remote_os } => {
+                        ("connected", None, remote_os.as_deref())
+                    }
+                    PeerStatus::Reconnecting { detail } => {
+                        ("reconnecting", detail.as_deref(), None)
+                    }
+                    PeerStatus::Error(msg) => ("error", Some(msg.as_str()), None),
+                };
+                serde_json::json!({
+                    "id": p.id,
+                    "label": p.label,
+                    "root_url": p.root_url.to_string_lossy(),
+                    "open_url": p.open_url.to_string_lossy(),
+                    "endpoint": p.endpoint,
+                    "status": status,
+                    "detail": detail,
+                    "remote_os": remote_os,
+                })
+            })
+            .collect();
+        crate::api::publish_ssh_peers(serde_json::json!({
+            "enabled": self.enabled,
+            "active": self.is_active(),
+            "source_kind": self.source_kind,
+            "source_path": self.source_path,
+            "load_error": self.load_error,
+            "peers": peers,
+        }));
     }
 }
 

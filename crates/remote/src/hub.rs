@@ -233,6 +233,12 @@ impl Remotes {
         self.ssh_peers.is_active()
     }
 
+    /// Read-only access to the loaded [`SshPeerRegistry`] (source path, load error, peer metadata).
+    #[must_use]
+    pub fn ssh_peers_registry(&self) -> &SshPeerRegistry {
+        &self.ssh_peers
+    }
+
     /// Whether at least one enabled configured SSH peer exists for the sidebar `SSH Peers` section.
     #[must_use]
     pub fn has_configured_ssh_peers(&self) -> bool {
