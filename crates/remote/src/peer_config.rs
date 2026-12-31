@@ -746,33 +746,27 @@ fn resolve_terminal_config(
             if !term.enabled {
                 return Ok(None);
             }
-            let command = match term.command {
-                Some(raw) => {
-                    validate_no_ctrl_strict("terminal.command", &raw)?;
-                    let trimmed = raw.trim();
-                    if trimmed.is_empty() {
-                        return Err(format!("peer {id:?}: terminal.command cannot be empty"));
-                    }
-                    resolve_relative_command(trimmed, config_dir)
+            let command = if let Some(raw) = term.command {
+                validate_no_ctrl_strict("terminal.command", &raw)?;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("peer {id:?}: terminal.command cannot be empty"));
                 }
-                None => {
-                    validate_no_ctrl_strict("terminal.command", peer_command)?;
-                    peer_command.to_owned()
-                }
+                resolve_relative_command(trimmed, config_dir)
+            } else {
+                validate_no_ctrl_strict("terminal.command", peer_command)?;
+                peer_command.to_owned()
             };
-            let base_args = match term.args {
-                Some(args) => {
-                    for arg in &args {
-                        validate_no_ctrl_strict("terminal.args", arg)?;
-                    }
-                    args
+            let base_args = if let Some(args) = term.args {
+                for arg in &args {
+                    validate_no_ctrl_strict("terminal.args", arg)?;
                 }
-                None => {
-                    for arg in peer_args {
-                        validate_no_ctrl_strict("terminal.args", arg)?;
-                    }
-                    peer_args.to_vec()
+                args
+            } else {
+                for arg in peer_args {
+                    validate_no_ctrl_strict("terminal.args", arg)?;
                 }
+                peer_args.to_vec()
             };
             let cwd_args = match term.cwd_args {
                 Some(args) => {
@@ -1143,50 +1137,27 @@ mod tests {
 
     #[test]
     fn terminal_config_inherits_defaults_expands_placeholders_and_handles_windows_roots() {
-        let bash_cmd = if cfg!(windows) {
-            r"C:\\Tools\\bash.exe"
+        let (bash_cmd, expected_bash, win_cmd, true_cmd) = if cfg!(windows) {
+            (
+                r"C:\\Tools\\bash.exe",
+                r"C:\Tools\bash.exe",
+                r"E:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat",
+                r"C:\\Tools\\true.exe",
+            )
         } else {
-            "/bin/bash"
-        };
-        let win_cmd = if cfg!(windows) {
-            r"E:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat"
-        } else {
-            "/home/spotco/dev/sptmp2_network_computers/ssh/unix/asus2025.sh"
-        };
-        let true_cmd = if cfg!(windows) {
-            r"C:\\Tools\\true.exe"
-        } else {
-            "/bin/true"
+            (
+                "/bin/bash",
+                "/bin/bash",
+                "/home/spotco/dev/sptmp2_network_computers/ssh/unix/asus2025.sh",
+                "/bin/true",
+            )
         };
         let json = format!(
-            r#"{{
-                "version": 1,
-                "enabled": true,
-                "default_terminal_args": ["--interactive-cwd-b64", "{{dir_b64}}"],
-                "peers": [
-                    {{
-                        "id": "macbook2016",
-                        "label": "macbook2016 (Linux)",
-                        "command": "{bash_cmd}",
-                        "args": ["/home/spotco/dev/sptmp2_network_computers/ssh/unix/macbook2016.sh"],
-                        "peer_binary": "/home/spotco/.local/bin/arke-peer",
-                        "start_path": "/home/spotco",
-                        "env": {{ "PYTHONDONTWRITEBYTECODE": "1" }}
-                    }},
-                    {{
-                        "id": "asus2025",
-                        "label": "asus2025 (Windows)",
-                        "command": "{win_cmd}",
-                        "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
-                        "start_path": "/"
-                    }},
-                    {{
-                        "id": "no-term",
-                        "command": "{true_cmd}",
-                        "terminal": {{ "enabled": false }}
-                    }}
-                ]
-            }}"#
+            r#"{{"version":1,"enabled":true,"default_terminal_args":["--interactive-cwd-b64","{{dir_b64}}"],"peers":[
+                {{"id":"macbook2016","label":"macbook2016 (Linux)","command":"{bash_cmd}","args":["/home/spotco/dev/sptmp2_network_computers/ssh/unix/macbook2016.sh"],"peer_binary":"/home/spotco/.local/bin/arke-peer","start_path":"/home/spotco","env":{{"PYTHONDONTWRITEBYTECODE":"1"}}}},
+                {{"id":"asus2025","label":"asus2025 (Windows)","command":"{win_cmd}","peer_binary":"C:/Users/mooto/.local/bin/arke-peer.exe","start_path":"/"}},
+                {{"id":"no-term","command":"{true_cmd}","terminal":{{"enabled":false}}}}
+            ]}}"#
         );
         let reg = SshPeerRegistry::from_json_bytes(json.as_bytes(), None, None);
         assert!(reg.is_active(), "{:?}", reg.load_error);
@@ -1196,11 +1167,6 @@ mod tests {
         let cmd =
             build_peer_terminal_command(mb, "/home/spotco/my dir", Some(PeerOs::Linux)).unwrap();
         assert_eq!(cmd.title, "macbook2016 (Linux)");
-        let expected_bash = if cfg!(windows) {
-            r"C:\Tools\bash.exe"
-        } else {
-            "/bin/bash"
-        };
         assert_eq!(cmd.program, expected_bash);
         let expected_b64 =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/home/spotco/my dir");
@@ -1264,6 +1230,15 @@ mod tests {
             cmd_linux_colon.args.last().map(String::as_str),
             Some(expected_linux_colon.as_str())
         );
+    }
+
+    #[test]
+    fn terminal_config_guards_templates_confinement_anchoring_and_env_keys() {
+        let true_cmd = if cfg!(windows) {
+            r"C:\\Tools\\true.exe"
+        } else {
+            "/bin/true"
+        };
 
         // Single-pass template expansion prevents `{dir_sh}` -> `{dir}` re-substitution injection.
         let sh_reg = SshPeerRegistry::from_json_bytes(

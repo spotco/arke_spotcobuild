@@ -655,61 +655,29 @@ fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
 fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     use crate::shell::Shell as _;
 
-    let mb_cmd_json = if cfg!(windows) {
-        r"C:\\Tools\\bash.exe"
+    let (mb_json, mb_exp, win_json, win_exp, other_json) = if cfg!(windows) {
+        (
+            r"C:\\Tools\\bash.exe",
+            r"C:\Tools\bash.exe",
+            r"C:\\Tools\\asus2025.bat",
+            r"C:\Tools\asus2025.bat",
+            r"C:\\Tools\\other.bat",
+        )
     } else {
-        "/bin/bash"
-    };
-    let mb_cmd_expected = if cfg!(windows) {
-        r"C:\Tools\bash.exe"
-    } else {
-        "/bin/bash"
-    };
-    let win_cmd_json = if cfg!(windows) {
-        r"C:\\Tools\\asus2025.bat"
-    } else {
-        "/opt/ssh/asus2025.sh"
-    };
-    let win_cmd_expected = if cfg!(windows) {
-        r"C:\Tools\asus2025.bat"
-    } else {
-        "/opt/ssh/asus2025.sh"
-    };
-    let other_cmd_json = if cfg!(windows) {
-        r"C:\\Tools\\other.bat"
-    } else {
-        "/opt/ssh/other.sh"
+        (
+            "/bin/bash",
+            "/bin/bash",
+            "/opt/ssh/asus2025.sh",
+            "/opt/ssh/asus2025.sh",
+            "/opt/ssh/other.sh",
+        )
     };
     let json = format!(
-        r#"{{
-        "version": 1,
-        "enabled": true,
-        "default_terminal_args": ["--interactive-cwd-b64", "{{dir_b64}}"],
-        "peers": [
-            {{
-                "id": "macbook2016",
-                "label": "macbook2016 (Linux)",
-                "command": "{mb_cmd_json}",
-                "args": ["/opt/ssh/macbook2016.sh"],
-                "peer_binary": "/home/spotco/.local/bin/arke-peer",
-                "start_path": "/home/spotco",
-                "env": {{ "PYTHONDONTWRITEBYTECODE": "1" }}
-            }},
-            {{
-                "id": "asus2025",
-                "label": "asus2025 (Windows)",
-                "command": "{win_cmd_json}",
-                "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
-                "start_path": "/"
-            }},
-            {{
-                "id": "no-term",
-                "label": "No Terminal",
-                "command": "{other_cmd_json}",
-                "terminal": {{ "enabled": false }}
-            }}
-        ]
-    }}"#
+        r#"{{"version":1,"enabled":true,"default_terminal_args":["--interactive-cwd-b64","{{dir_b64}}"],"peers":[
+            {{"id":"macbook2016","label":"macbook2016 (Linux)","command":"{mb_json}","args":["/opt/ssh/macbook2016.sh"],"peer_binary":"/home/spotco/.local/bin/arke-peer","start_path":"/home/spotco","env":{{"PYTHONDONTWRITEBYTECODE":"1"}}}},
+            {{"id":"asus2025","label":"asus2025 (Windows)","command":"{win_json}","peer_binary":"C:/Users/mooto/.local/bin/arke-peer.exe","start_path":"/"}},
+            {{"id":"no-term","label":"No Terminal","command":"{other_json}","terminal":{{"enabled":false}}}}
+        ]}}"#
     );
     let reg = SshPeerRegistry::from_json_bytes(json.as_bytes(), None, None);
     let tmp = tempfile::tempdir().unwrap();
@@ -718,10 +686,9 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
         tmp.path().to_path_buf(),
     );
     let fake = Arc::new(FakeShell::default());
-    let inner: Arc<dyn crate::shell::Shell> = fake.clone();
+    let inner: Arc<dyn crate::shell::Shell> = Arc::<FakeShell>::clone(&fake);
     let shell = crate::remote_shell::RemoteShell::new(inner, Arc::clone(&remotes));
 
-    // Menu gating predicate: true only for peers with terminal enabled.
     assert!(crate::remote_shell::ssh_peer_supports_terminal(
         &remotes,
         Path::new("arke-ssh://macbook2016/home/spotco")
@@ -739,7 +706,6 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
         Path::new("sftp://example.com/home/spotco")
     ));
 
-    // Open terminal on Linux peer, Windows peer subfolder, and Windows synthetic drives root.
     shell
         .open_terminal(Path::new("arke-ssh://macbook2016/home/spotco"))
         .unwrap();
@@ -749,8 +715,6 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     shell
         .open_terminal(Path::new("arke-ssh://asus2025/"))
         .unwrap();
-
-    // Unconfigured peer and SFTP stay unsupported.
     assert!(matches!(
         shell.open_terminal(Path::new("arke-ssh://no-term/home/spotco")),
         Err(crate::shell::ShellError::Unsupported)
@@ -763,7 +727,7 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     let calls = fake.terminal_commands.lock().clone();
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].title, "macbook2016 (Linux)");
-    assert_eq!(calls[0].program, std::ffi::OsString::from(mb_cmd_expected));
+    assert_eq!(calls[0].program, std::ffi::OsString::from(mb_exp));
     assert_eq!(
         calls[0].args,
         vec![
@@ -776,9 +740,8 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
         calls[0].env,
         vec![("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned())]
     );
-
     assert_eq!(calls[1].title, "asus2025 (Windows)");
-    assert_eq!(calls[1].program, std::ffi::OsString::from(win_cmd_expected));
+    assert_eq!(calls[1].program, std::ffi::OsString::from(win_exp));
     assert_eq!(
         calls[1].args,
         vec![
@@ -786,8 +749,6 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
             std::ffi::OsString::from("RTpcZGV2"),
         ]
     );
-
-    // Windows synthetic root `/` omits cwd args so it lands in remote home.
     assert_eq!(calls[2].title, "asus2025 (Windows)");
     assert!(calls[2].args.is_empty());
 }

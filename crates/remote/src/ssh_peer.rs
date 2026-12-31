@@ -331,9 +331,7 @@ fn anchor_program(program: String, config_dir: Option<&Path>) -> io::Result<Stri
 ///   file relative to `cfg.config_dir`), it is used directly without splitting; otherwise it is
 ///   tokenized with a deterministic zero-shell-expansion parser.
 /// - Any relative path program (containing `/`, `\`, or leading `.`) is unconditionally anchored
-///   to `cfg.config_dir` and NEVER resolved against untrusted process CWD.
-/// Resolves an arbitrary launcher command + optional explicit args, anchoring relative paths to
-/// `config_dir` (never process CWD) and deterministically tokenizing `command` when `args` is empty.
+///   to `config_dir` and NEVER resolved against untrusted process CWD.
 pub(crate) fn resolve_launcher_argv(
     command: &str,
     args: &[String],
