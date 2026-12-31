@@ -242,6 +242,10 @@ pub(crate) struct PaneFooter {
     pub(crate) subfolders_snapshot: Option<SubfolderSnapshot>,
     pub(crate) show_folders: bool,
     pub(crate) show_files: bool,
+    /// Pane-level folder sort order set via `CycleFolderSortOrder` (`footer-folder-order` /
+    /// `Ctrl+Alt+Shift+I`). Persists across folder navigation on this pane without modifying
+    /// per-folder `FolderViewStore`.
+    pub(crate) folder_order_override: Option<FolderOrder>,
     cache: RefCell<Option<CategoryCache>>,
     pub(crate) view_menu_open: bool,
     view_menu_closing: Option<crate::motion::Leaving<()>>,
@@ -270,6 +274,7 @@ impl PaneFooter {
             subfolders_snapshot: None,
             show_folders: true,
             show_files: true,
+            folder_order_override: None,
             cache: RefCell::new(None),
             view_menu_open: false,
             view_menu_closing: None,
@@ -849,13 +854,20 @@ impl Explorer {
     }
 
     /// Cycles folder placement for this pane: Folders first -> Files first -> Mixed -> Folders first.
+    /// Kept at the pane level across folder navigation without writing to per-folder view memory.
     pub(crate) fn cycle_folder_sort_order(&mut self, cx: &mut Context<Self>) {
         let next = match self.folder_order() {
             FolderOrder::First | FolderOrder::AlwaysFirst => FolderOrder::FilesFirst,
             FolderOrder::FilesFirst => FolderOrder::Mixed,
             FolderOrder::Mixed => FolderOrder::AlwaysFirst,
         };
-        self.pick_folder_order(next, cx);
+        self.footer.folder_order_override = Some(next);
+        let sort = next.apply(self.sort);
+        if sort != self.sort {
+            self.apply_sort(sort, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Handles edits, Enter, and Escape from the bottom-left pane filter input.

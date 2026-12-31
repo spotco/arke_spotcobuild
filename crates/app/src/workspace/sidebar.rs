@@ -943,6 +943,12 @@ impl Sidebar {
         self.places_scroll.set_offset(gpui::point(px(0.), -y));
         cx.notify();
     }
+
+    /// Scrolls the tabs `y` down from the top.
+    pub(crate) fn scroll_tabs(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        self.tabs_scroll.set_offset(gpui::point(px(0.), -y));
+        cx.notify();
+    }
 }
 
 /// What the sidebar asks of the window it is in: it can't open tabs, navigate, expand a folder
@@ -1443,6 +1449,15 @@ impl Render for Sidebar {
         // still playing.
         if self.frame_wanted.take() {
             window.request_animation_frame();
+        }
+        // When `Ctrl+`` / `Ctrl+Shift+`` / F6 focused an unfocused sidebar, row bounds are
+        // recorded during this frame's paint; notify `Sidebar` on the next frame so `start_frame`
+        // immediately scrolls the cursor row into view without waiting for another keystroke.
+        if self.keys.needs_reveal_frame() {
+            let entity = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
         }
         column
     }

@@ -238,6 +238,21 @@ fn ssh_peers_sidebar_section_labels_highlight_and_context_menu(cx: &mut TestAppC
         !drawn(cx, "ssh-peer-row-hidden-host"),
         "disabled peer must be omitted from sidebar"
     );
+    assert!(
+        drawn(cx, "chev-0-arke-ssh://sp"),
+        "SSH peer row must render an expand chevron like Network drives"
+    );
+    assert!(
+        drawn(cx, "chev-0-arke-ssh://spzeni1/home"),
+        "SSH peer row with start_path must render an expand chevron"
+    );
+    // Peer icon sits indented past the chevron (nested under the SSH Peers heading like Z: under Network).
+    let header_icon = bounds(cx, "ssh-peers-header-icon");
+    let peer_icon = bounds(cx, "ssh-peer-icon-sp");
+    assert!(
+        peer_icon.left() > header_icon.left() + px(12.),
+        "SSH peer entry icon must be nested past the chevron under SSH Peers: header={header_icon:?} peer={peer_icon:?}"
+    );
 
     // Lazy connection invariant: both peers start Idle with zero auto-connect on startup.
     let statuses: Vec<PeerStatus> = cx.update(|_, cx| {
@@ -467,5 +482,153 @@ fn ssh_peer_docks_pane_and_computes_folder_sizes(cx: &mut TestAppContext) {
         &panes[1],
         "deliberate navigation opens remote subfolder after wake",
         loaded(&docs_url),
+    );
+}
+
+/// Expanding an SSH peer row in the sidebar lists its remote subfolders on demand (never before
+/// expansion) and shows them nested underneath just like a mapped network drive (`Z:`), including
+/// multi-level Windows remote drive trees (`arke-ssh://sb3` -> `C` -> `Users`).
+#[gpui::test]
+fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
+    let (tmp, _tmp) = temp_dir("peer-expand-cfg");
+    let cfg_path = tmp.join("ssh-peers.json");
+    let launcher = tmp.join("stub-launcher.sh");
+    std::fs::write(&launcher, "#!/bin/sh\nexit 1\n").unwrap();
+    let cfg = serde_json::json!({
+        "version": 1,
+        "enabled": true,
+        "peers": [
+            {
+                "id": "remotebox",
+                "label": "Remote Box",
+                "enabled": true,
+                "command": launcher.to_string_lossy()
+            },
+            {
+                "id": "sb3",
+                "label": "surfacebook3 (Windows)",
+                "enabled": true,
+                "command": launcher.to_string_lossy()
+            }
+        ]
+    });
+    let cfg_bytes = serde_json::to_vec_pretty(&cfg).unwrap();
+    std::fs::write(&cfg_path, &cfg_bytes).unwrap();
+    let registry = SshPeerRegistry::from_json_bytes(&cfg_bytes, Some(cfg_path), None);
+
+    arke_core::fs::mark_ui_thread();
+    rust_i18n::set_locale("en");
+    cx.executor().allow_parking();
+    let remotes = crate::remote_shell::test_remotes_with_ssh_peers(
+        SshPeersConfigSource::Explicit(registry),
+        tmp.join("cache"),
+    );
+    cx.update(|cx| {
+        crate::commands::init(&SettingsStore::global(cx), cx);
+        SshPeersStore::init(&remotes, cx);
+    });
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("local.txt", 1)]);
+    fs.insert_dir(
+        "arke-ssh://remotebox",
+        vec![dir("alpha_remote"), file("readme.txt", 2)],
+    );
+    fs.insert_dir("arke-ssh://remotebox/alpha_remote", vec![dir("nested")]);
+    fs.insert_dir("arke-ssh://remotebox/alpha_remote/nested", vec![]);
+    fs.insert_dir("arke-ssh://sb3", vec![dir("C")]);
+    fs.insert_dir("arke-ssh://sb3/C", vec![dir("Users")]);
+    fs.insert_dir("arke-ssh://sb3/C/Users", vec![]);
+
+    let services = Services {
+        fs,
+        shell: Arc::new(crate::remote_shell::RemoteShell::new(
+            Arc::new(FakeShell::default()),
+            Arc::clone(&remotes),
+        )),
+        remotes: Arc::clone(&remotes),
+    };
+    let start = PathBuf::from(r"C:\o");
+    let (ws, cx) = cx.add_window_view(move |window, cx| {
+        Workspace::new(
+            services,
+            start,
+            false,
+            None,
+            None,
+            Instant::now(),
+            window,
+            cx,
+        )
+    });
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load local", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+
+    // Before expanding, remote subfolders are not drawn in the sidebar.
+    let chev_sel = "chev-0-arke-ssh://remotebox";
+    assert!(drawn(cx, chev_sel), "SSH peer expand chevron must be drawn");
+    assert!(
+        !drawn(cx, "sidebar alpha_remote"),
+        "subfolders must not appear before expanding"
+    );
+
+    // Click the peer's expand chevron -> remote subfolder `alpha_remote` appears nested below it.
+    let chev_center = bounds(cx, chev_sel).center();
+    click(cx, chev_center, MouseButton::Left);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        refresh(cx);
+        if drawn(cx, "sidebar alpha_remote") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        drawn(cx, "sidebar alpha_remote"),
+        "expanding SSH peer must display remote subfolder `alpha_remote`"
+    );
+    assert!(
+        bounds(cx, "sidebar alpha_remote").top() > bounds(cx, "ssh-peer-row-remotebox").top(),
+        "child folder must appear underneath its parent SSH peer row"
+    );
+
+    // Clicking the expanded remote subfolder navigates the active pane to it.
+    let sub_center = bounds(cx, "sidebar alpha_remote").center();
+    click(cx, sub_center, MouseButton::Left);
+    wait_until(
+        cx,
+        &view,
+        "navigate to expanded ssh peer subfolder",
+        loaded("arke-ssh://remotebox/alpha_remote"),
+    );
+    assert_eq!(view.update(cx, |v, _| names(v)), ["nested"]);
+
+    // Expanding a Windows SSH peer (`sb3`) lists drive `C`, and expanding `C` lists `Users`.
+    let sb3_chev = bounds(cx, "chev-0-arke-ssh://sb3").center();
+    click(cx, sb3_chev, MouseButton::Left);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        refresh(cx);
+        if drawn(cx, "sidebar C") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(drawn(cx, "sidebar C"), "Windows peer root expands to drive C");
+    let c_chev = bounds(cx, "chev-1-arke-ssh://sb3/C").center();
+    click(cx, c_chev, MouseButton::Left);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        refresh(cx);
+        if drawn(cx, "sidebar Users") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        drawn(cx, "sidebar Users"),
+        "expanding drive C under Windows peer lists Users"
     );
 }

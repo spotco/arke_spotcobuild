@@ -62,7 +62,7 @@ fn shown_as(path: &Path, icon: Icon) -> Icon {
         },
         Icon::NetDrive => match RemoteUrl::from_path(path).map(|url| url.scheme) {
             Some(Scheme::Sftp) => Icon::NetSftp,
-            Some(Scheme::SshPeer) => Icon::Link,
+            Some(Scheme::SshPeer) => Icon::NetDrive,
             Some(Scheme::Dav | Scheme::Davs) => Icon::NetWebdav,
             Some(Scheme::Ftp) => Icon::NetFtp,
             Some(Scheme::Mtp) | None => Icon::NetDrive,
@@ -214,6 +214,7 @@ mod tests {
     fn a_server_shows_what_it_speaks() {
         for (path, icon) in [
             ("sftp://me@nas/", Icon::NetSftp),
+            ("arke-ssh://mac-pro/", Icon::NetDrive),
             ("https://nas/", Icon::NetWebdav),
             ("http://nas/", Icon::NetWebdav),
             ("ftp://nas/", Icon::NetFtp),

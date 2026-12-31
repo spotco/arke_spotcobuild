@@ -2033,12 +2033,12 @@ impl Explorer {
                 self.set_icon_size(defaults.2);
             }
             let mut sort = if follow_sort { defaults.0 } else { self.sort };
-            if self.folder_view.folders_follow_setting() {
-                sort.mixed = defaults.0.mixed;
-                sort.always_first = defaults.0.always_first;
+            if let Some(order) = self.footer.folder_order_override {
+                sort = order.apply(sort);
+            } else if self.folder_view.folders_follow_setting() {
+                sort = crate::settings::FolderOrder::of(&defaults.0).apply(sort);
             } else {
-                sort.mixed = self.sort.mixed;
-                sort.always_first = self.sort.always_first;
+                sort = crate::settings::FolderOrder::of(&self.sort).apply(sort);
             }
             if sort != self.sort {
                 self.apply_sort(sort, cx);

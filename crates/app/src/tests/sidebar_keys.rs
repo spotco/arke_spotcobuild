@@ -1468,3 +1468,115 @@ fn arrow_navigating_tabs_after_ctrl_backtick_centers_tab_scroll(cx: &mut TestApp
         "arrowing Down to tab 6 keeps it centered: row={row6:?} frame={frame:?} delta={delta6:?}"
     );
 }
+
+/// When the sidebar places list is scrolled down and unfocused, pressing `Ctrl+\`` must
+/// immediately scroll up to bring the focused favorite into view without requiring an arrow key
+/// or extra manual refreshes; likewise `Ctrl+Shift+\`` must scroll the focused tab into view.
+#[gpui::test]
+fn ctrl_backtick_scrolls_sidebar_immediately_without_arrow_key(cx: &mut TestAppContext) {
+    let (fs, shell, work, _net_root, favs) = nav_fixture();
+    let work_str = work.to_string_lossy().into_owned();
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, &work_str);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial load", |v| {
+        v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    // Pin several list favorites and make the window short so `places_scroll` overflows.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.sidebar_follow = false;
+                    st.favorites = Some(Vec::new());
+                    st.pinned = favs.clone();
+                },
+                cx,
+            );
+        });
+    });
+    // Also create several tabs so `tabs_scroll` overflows too.
+    for _ in 0..8 {
+        key(cx, "ctrl-t");
+    }
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(420.)));
+    refresh(cx);
+
+    let overflow = ws.update(cx, |ws, cx| ws.sidebar().read(cx).places_overflow());
+    assert!(
+        overflow > gpui::px(20.),
+        "places list must overflow vertically: overflow={overflow:?}"
+    );
+
+    // Scroll `places_scroll` all the way down while the file list has focus (sidebar unfocused).
+    ws.update(cx, |ws, cx| {
+        ws.sidebar().update(cx, |s, cx| s.scroll_places(overflow, cx));
+    });
+    refresh(cx);
+    assert_eq!(region(&ws, cx), "list");
+    let before_y = ws.update(cx, |ws, cx| ws.sidebar().read(cx).places_offset());
+    assert!(
+        before_y < gpui::px(-20.),
+        "places list must start scrolled down: before_y={before_y:?}"
+    );
+
+    // Helper that faithfully simulates the real GPUI platform frame loop (`on_request_frame`):
+    // draws Frame 1 (from keystroke dirtiness), then only draws subsequent frames if the app
+    // actually scheduled `on_next_frame` callbacks!
+    let pump_requested_frames = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let _ = window.simulate_next_frame(cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        for _ in 0..4 {
+            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            if ran == 0 {
+                break;
+            }
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+    };
+
+    // Press Ctrl+` and pump ONLY frames requested by the app — NO arrow key!
+    cx.simulate_keystrokes("ctrl-`");
+    pump_requested_frames(cx);
+
+    let after_y = ws.update(cx, |ws, cx| ws.sidebar().read(cx).places_offset());
+    assert!(
+        after_y > before_y + gpui::px(10.),
+        "Ctrl+` must immediately scroll places back up to the focused favorite without an arrow key: before={before_y:?} after={after_y:?}"
+    );
+    assert_eq!(
+        cx.update(|window, cx| window.simulate_next_frame(cx)),
+        0,
+        "no lingering frame callbacks after reveal settles"
+    );
+
+    // Now test Ctrl+Shift+` (`ctrl-~`) when unfocused and `tabs_scroll` is scrolled away from
+    // the active (last) tab.
+    key(cx, "escape");
+    assert_eq!(region(&ws, cx), "list");
+    let (tabs_max, _) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert!(tabs_max > gpui::px(10.), "tabs list must overflow");
+    ws.update(cx, |ws, cx| {
+        ws.sidebar()
+            .update(cx, |s, cx| s.scroll_tabs(gpui::px(0.), cx));
+    });
+    refresh(cx);
+    let (_, tabs_before) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert_eq!(tabs_before, gpui::px(0.));
+
+    cx.simulate_keystrokes("ctrl-~");
+    pump_requested_frames(cx);
+    let (_, tabs_after) = ws.update(cx, |ws, cx| ws.sidebar().read(cx).tabs_scroll());
+    assert!(
+        tabs_after < gpui::px(-5.),
+        "Ctrl+Shift+` must immediately scroll tabs to the focused active tab without an arrow key: before={tabs_before:?} after={tabs_after:?}"
+    );
+    assert_eq!(
+        cx.update(|window, cx| window.simulate_next_frame(cx)),
+        0,
+        "no lingering frame callbacks after tab reveal settles"
+    );
+}

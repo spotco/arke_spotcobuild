@@ -5,9 +5,11 @@
 //! Sidebar `SSH Peers` section (directly below `Network`, strictly omitted unless explicitly
 //! configured and enabled in `ssh-peers.json`).
 //!
-//! Renders flat peer rows (never auto-connecting on render, hover, or tab-switch) with live
-//! event-pushed connection status indicators, ID-bounded active-pane highlight, drag-and-drop
-//! support, keyboard `NavRow` navigation, and a dedicated right-click context menu.
+//! Renders expandable peer tree rows nested under `SSH Peers` (matching mapped drives under
+//! `Network`, using the network drive icon, never auto-connecting on render, hover, or
+//! tab-switch) with live event-pushed connection status indicators, ID-bounded active-pane
+//! highlight, drag-and-drop support, keyboard `NavRow` navigation, and a dedicated right-click
+//! context menu.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -19,7 +21,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::sections::{section_id, section_rule};
-use super::tree::row_look;
+use super::tree::{TreeIcon, child_name, loading_row, row_look, tree_indent, tree_key};
 use super::{FileDropTarget as _, Sidebar, SidebarAction, SidebarEvent, SidebarRow, row};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -28,10 +30,10 @@ use crate::explorer::drop_policy::Role as DropRole;
 use crate::settings::SidebarSection;
 use crate::ssh_peers::{PeerStatus, SshPeerEntry, SshPeersStore, path_in_peer};
 use crate::theme;
-use crate::workspace::sidebar_keys::NavRow;
+use crate::workspace::sidebar_keys::{Expand, NavRow};
 
 impl Sidebar {
-    /// Renders the `SSH Peers` section heading and its configured peer rows.
+    /// Renders the `SSH Peers` section heading and its configured expandable peer rows.
     /// Callers gate this behind `crate::ssh_peers::is_enabled(cx)`.
     pub(super) fn render_ssh_peers(
         &self,
@@ -64,67 +66,118 @@ impl Sidebar {
         }
         let start = out.len();
         for peer in peers {
-            out.push(self.render_ssh_peer_row(peer, current, cx));
+            self.render_ssh_peer_row(peer, current, out, cx);
         }
         self.drop_in(SidebarSection::SshPeers, out, start);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "expandable peer tree row with live status mark, context menu, drag-drop, and recursive children"
+    )]
     fn render_ssh_peer_row(
         &self,
         peer: SshPeerEntry,
         current: Option<&Path>,
+        out: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) {
+        let path = peer.open_url.as_path();
+        let expanded = self.tree.is_open(path, false);
+        let cue = self
+            .tree
+            .cue_of(path, false)
+            .filter(|cue| cue.live_at(std::time::Instant::now()))
+            .map(crate::motion::Cue::serial);
+        let children = self.tree.children(path).cloned();
+        // Lazy connect: keep the expand chevron visible until explicitly listed empty.
+        let leaf =
+            matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+
+        let open_key = arke_core::path::key(path);
         let in_peer = current.is_some_and(|p| path_in_peer(p, &peer.root_key));
         let exact_root = current.is_some_and(|p| {
             let ck = arke_core::path::key(p);
-            ck == peer.root_key || ck == arke_core::path::key(&peer.open_url)
+            ck == peer.root_key || ck == open_key
         });
+        let under_open_subtree = current.is_some_and(|p| {
+            let ck = arke_core::path::key(p);
+            ck != open_key && path_in_peer(p, &open_key)
+        });
+        // When expanded into a child folder, let that child row carry the active highlight instead
+        // of double-highlighting the parent peer row (matching `Z:` under Network).
+        let here = exact_root || (in_peer && (!expanded || !under_open_subtree));
         let is_error = matches!(peer.status, PeerStatus::Error(_));
-        let row_id = SharedString::from(format!("ssh-peer-{}", peer.id));
+        let key = tree_key(false, 0, path);
+        if !here
+            && let Some(current) = current
+            && path_in_peer(current, &open_key)
+        {
+            self.keys.note_ancestor(path.components().count(), &key);
+        }
+
         let selector_id = peer.id.clone();
+        let icon_selector_id = peer.id.clone();
         let spoken = spoken_peer_label(&peer);
         let tip = peer_tooltip(&peer);
         let status_el = peer_status_mark(&peer.status);
 
-        let open_left = peer.open_url.clone();
-        let open_mid = peer.open_url.clone();
-        let open_key = peer.open_url.clone();
-        let drop_url = peer.open_url.clone();
+        let shared: Rc<Path> = Rc::from(path);
+        let open_left = Rc::clone(&shared);
+        let open_mid = Rc::clone(&shared);
+        let open_key_rc = Rc::clone(&shared);
+        let expand_rc = Rc::clone(&shared);
+        let drop_url = Rc::clone(&shared);
         let peer_for_menu = peer.clone();
         let peer_for_key_menu = peer.clone();
 
         let item = div()
-            .id(row_id.clone())
+            .id(key.clone())
             .debug_selector(move || format!("ssh-peer-row-{selector_id}"))
             .a11y_lazy(Role::TreeItem, move || spoken.clone())
-            .aria_level(1)
-            .aria_selected(in_peer)
+            .aria_level(0)
+            .a11y_tree_row(expanded.then_some(&key), None)
+            .when(here, |d| d.aria_selected(true))
+            .when(!leaf, |d| d.aria_expanded(expanded))
             .relative()
             .flex()
             .flex_none()
             .h(theme::h_row_side())
             .items_center()
-            .gap(theme::s_8())
-            .px(theme::s_8())
+            .gap(theme::s_4())
+            .pl(theme::s_4())
+            .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
             .when(
-                in_peer && (!exact_root || !self.places_glide.moving()),
+                here && (!exact_root || !self.places_glide.moving()),
                 |d| d.bg(theme::selection()),
             )
-            .when(!in_peer, |d| d.hover(|s| s.bg(theme::wash())))
+            .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
             .when(exact_root, |d| d.child(self.places_glide.mark(row_look())))
+            .child(Self::tree_chevron(
+                Rc::clone(&shared),
+                0,
+                false,
+                expanded,
+                leaf,
+                cue,
+                cx,
+            ))
             .child(
-                svg()
-                    .path(Icon::Link.path())
+                div()
+                    .debug_selector(move || format!("ssh-peer-icon-{icon_selector_id}"))
                     .flex_none()
-                    .size(theme::icon())
-                    .text_color(if in_peer {
-                        theme::text()
-                    } else {
-                        theme::text_muted()
-                    }),
+                    .child(crate::assets::place_visual(
+                        &peer.root_url,
+                        Icon::NetDrive,
+                        theme::icon(),
+                        if here {
+                            theme::text()
+                        } else {
+                            theme::text_muted()
+                        },
+                    )),
             )
             .child(
                 div()
@@ -142,7 +195,7 @@ impl Sidebar {
             .when_some(status_el, |d, mark| d.child(mark))
             .with_file_drop(
                 DropPlace::folder(
-                    Rc::from(drop_url.as_path()),
+                    drop_url,
                     // `DropRole::Tile` accepts deliberate file drops without spring-loading on
                     // hover, so dragging files over an idle/disconnected SSH peer never auto-wakes.
                     DropRole::Tile,
@@ -150,18 +203,25 @@ impl Sidebar {
                 ),
                 cx,
             )
-            .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
-                cx.emit(SidebarEvent::Open {
-                    path: open_left.clone(),
+            .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| match e.click_count() {
+                0 | 1 => cx.emit(SidebarEvent::Open {
+                    path: open_left.to_path_buf(),
                     modifiers: e.modifiers(),
-                });
+                }),
+                2 if !leaf && !e.modifiers().control => {
+                    cx.emit(SidebarEvent::ToggleFolder {
+                        path: open_left.to_path_buf(),
+                        favorite: false,
+                    });
+                }
+                _ => {}
             }))
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     cx.emit(SidebarEvent::OpenMiddle {
-                        path: open_mid.clone(),
+                        path: open_mid.to_path_buf(),
                         modifiers: e.modifiers,
                     });
                 }),
@@ -178,26 +238,75 @@ impl Sidebar {
             )
             .tooltip(crate::workspace::tooltip(tip));
 
-        let nav_open = open_key;
-        self.nav_row(
-            item,
-            row_id,
-            in_peer,
-            move || NavRow {
-                depth: 0,
-                expanded: None,
-                open: Rc::new(move |this, window, cx| {
-                    this.allow_ssh_peer_connect(&nav_open);
-                    this.open_clicked(nav_open.clone(), gpui::Modifiers::default(), window, cx);
-                }),
-                expand: None,
-                menu: Some(Rc::new(move |_, _| ssh_peer_menu(&peer_for_key_menu))),
-                pin: None,
-                section: None,
-            },
-            self.workspace.clone(),
-        )
-        .into_any_element()
+        let row_el = self
+            .nav_row(
+                item,
+                key.clone(),
+                here,
+                move || {
+                    let nav_open = Rc::clone(&open_key_rc);
+                    let at = Rc::clone(&expand_rc);
+                    NavRow {
+                        depth: 1,
+                        expanded: (!leaf).then_some(expanded),
+                        open: Rc::new(move |this, window, cx| {
+                            this.allow_ssh_peer_connect(&nav_open);
+                            this.open_clicked(
+                                nav_open.to_path_buf(),
+                                gpui::Modifiers::default(),
+                                window,
+                                cx,
+                            );
+                        }),
+                        expand: (!leaf).then(|| -> Expand {
+                            Rc::new(move |this, want, cx| {
+                                if this.sidebar.read(cx).tree.is_open(&at, false) != want {
+                                    if want {
+                                        this.allow_ssh_peer_connect(&at);
+                                    }
+                                    this.toggle_expand(at.to_path_buf(), false, cx);
+                                }
+                            })
+                        }),
+                        menu: Some(Rc::new(move |_, _| ssh_peer_menu(&peer_for_key_menu))),
+                        pin: None,
+                        section: None,
+                    }
+                },
+                self.workspace.clone(),
+            )
+            .into_any_element();
+
+        out.push(row_el);
+        if !expanded {
+            return;
+        }
+        let start = out.len();
+        match children {
+            Some(Some(list)) => {
+                for child in list.iter() {
+                    self.render_tree(
+                        child,
+                        child_name(child),
+                        None,
+                        TreeIcon::Folder,
+                        1,
+                        Some(&key),
+                        current,
+                        false,
+                        out,
+                        cx,
+                    );
+                }
+            }
+            _ => out.push(loading_row(tree_indent() + theme::s_32())),
+        }
+        if let Some(cue) = self.tree.cue_of(path, false)
+            && let Some(t) = self.cue_progress(cue)
+        {
+            let rows: Vec<AnyElement> = out.drain(start..).collect();
+            out.extend(crate::motion::drop_in(rows, t));
+        }
     }
 }
 

@@ -102,6 +102,9 @@ impl Workspace {
                 self.open_middle_clicked(path.clone(), *modifiers, window, cx);
             }
             SidebarEvent::ToggleFolder { path, favorite } => {
+                if !self.sidebar.read(cx).tree.is_open(path, *favorite) {
+                    self.allow_ssh_peer_connect(path);
+                }
                 self.toggle_expand(path.clone(), *favorite, cx);
             }
             SidebarEvent::Action(action) => {
