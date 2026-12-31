@@ -173,6 +173,10 @@ fn ssh_peers_disabled_by_default_shows_zero_ui(cx: &mut TestAppContext) {
 /// ID-bounded active highlighting (`sp` vs `spzeni1`), displays friendly labels, and opens
 /// the peer right-click context menu.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of SSH Peers section layout, nesting, labels, highlight, menu, and collapse"
+)]
 fn ssh_peers_sidebar_section_labels_highlight_and_context_menu(cx: &mut TestAppContext) {
     let (tmp, _tmp) = temp_dir("enabled");
     let cfg_path = tmp.join("ssh-peers.json");
@@ -332,13 +336,17 @@ fn ssh_peers_sidebar_section_labels_highlight_and_context_menu(cx: &mut TestAppC
 /// `Workspace`: navigates to the peer, lists remote files, computes remote folder size through
 /// the peer without SFTP, and docks a responsive local pane beside it.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end in-process russh peer test covering listing, DirSize, split docking, disconnect suppression, and F5 reconnect"
+)]
 fn ssh_peer_docks_pane_and_computes_folder_sizes(cx: &mut TestAppContext) {
     let (root, _root) = temp_dir("peer-root");
     std::fs::write(root.join("hello.txt"), b"hi").unwrap();
     let sub = root.join("docs");
     std::fs::create_dir(&sub).unwrap();
     std::fs::write(sub.join("notes.bin"), vec![7u8; 4096]).unwrap();
-    let port = serve_sftp(root.clone(), 9);
+    let port = serve_sftp(root, 9);
 
     let (cache, _cache) = temp_dir("peer-cache");
     let fs = FakeFs::new();
@@ -401,7 +409,7 @@ fn ssh_peer_docks_pane_and_computes_folder_sizes(cx: &mut TestAppContext) {
     let panes = ws.update(cx, |ws, _| ws.pane_views());
     assert_eq!(panes.len(), 2);
     panes[1].update(cx, |v, cx| {
-        v.navigate(PathBuf::from(r"C:\o"), NavKind::New, cx)
+        v.navigate(PathBuf::from(r"C:\o"), NavKind::New, cx);
     });
     wait_until(
         cx,
@@ -489,6 +497,10 @@ fn ssh_peer_docks_pane_and_computes_folder_sizes(cx: &mut TestAppContext) {
 /// expansion) and shows them nested underneath just like a mapped network drive (`Z:`), including
 /// multi-level Windows remote drive trees (`arke-ssh://sb3` -> `C` -> `Users`).
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies lazy SSH peer expansion across both Unix and multi-level Windows remote drive trees"
+)]
 fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
     let (tmp, _tmp) = temp_dir("peer-expand-cfg");
     let cfg_path = tmp.join("ssh-peers.json");
@@ -616,7 +628,10 @@ fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(drawn(cx, "sidebar C"), "Windows peer root expands to drive C");
+    assert!(
+        drawn(cx, "sidebar C"),
+        "Windows peer root expands to drive C"
+    );
     let c_chev = bounds(cx, "chev-1-arke-ssh://sb3/C").center();
     click(cx, c_chev, MouseButton::Left);
     let deadline = Instant::now() + Duration::from_secs(5);

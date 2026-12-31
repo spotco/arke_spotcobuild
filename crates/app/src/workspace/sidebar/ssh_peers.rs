@@ -134,7 +134,7 @@ impl Sidebar {
         let item = div()
             .id(key.clone())
             .debug_selector(move || format!("ssh-peer-row-{selector_id}"))
-            .a11y_lazy(Role::TreeItem, move || spoken.clone())
+            .a11y_lazy(Role::TreeItem, move || spoken)
             .aria_level(0)
             .a11y_tree_row(expanded.then_some(&key), None)
             .when(here, |d| d.aria_selected(true))
@@ -149,10 +149,9 @@ impl Sidebar {
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .when(
-                here && (!exact_root || !self.places_glide.moving()),
-                |d| d.bg(theme::selection()),
-            )
+            .when(here && (!exact_root || !self.places_glide.moving()), |d| {
+                d.bg(theme::selection())
+            })
             .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
             .when(exact_root, |d| d.child(self.places_glide.mark(row_look())))
             .child(Self::tree_chevron(
@@ -192,7 +191,7 @@ impl Sidebar {
                     })
                     .child(peer.label.clone()),
             )
-            .when_some(status_el, |d, mark| d.child(mark))
+            .when_some(status_el, gpui::ParentElement::child)
             .with_file_drop(
                 DropPlace::folder(
                     drop_url,
@@ -203,19 +202,21 @@ impl Sidebar {
                 ),
                 cx,
             )
-            .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| match e.click_count() {
-                0 | 1 => cx.emit(SidebarEvent::Open {
-                    path: open_left.to_path_buf(),
-                    modifiers: e.modifiers(),
-                }),
-                2 if !leaf && !e.modifiers().control => {
-                    cx.emit(SidebarEvent::ToggleFolder {
+            .on_click(
+                cx.listener(move |_, e: &ClickEvent, _, cx| match e.click_count() {
+                    0 | 1 => cx.emit(SidebarEvent::Open {
                         path: open_left.to_path_buf(),
-                        favorite: false,
-                    });
-                }
-                _ => {}
-            }))
+                        modifiers: e.modifiers(),
+                    }),
+                    2 if !leaf && !e.modifiers().control => {
+                        cx.emit(SidebarEvent::ToggleFolder {
+                            path: open_left.to_path_buf(),
+                            favorite: false,
+                        });
+                    }
+                    _ => {}
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |_, e: &MouseDownEvent, _, cx| {

@@ -1949,11 +1949,7 @@ fn folder_sort_order_cycle_persists_per_pane_across_navigation(cx: &mut TestAppC
     );
 
     // Cycling on the pane must NOT pollute FolderViewStore for `DIR`.
-    let remembered = cx.update(|_, cx| {
-        FolderViewStore::global(cx)
-            .read(cx)
-            .peek(Path::new(DIR))
-    });
+    let remembered = cx.update(|_, cx| FolderViewStore::global(cx).read(cx).peek(Path::new(DIR)));
     assert_eq!(
         remembered.and_then(|v| v.picked.folders),
         None,

@@ -1509,7 +1509,8 @@ fn ctrl_backtick_scrolls_sidebar_immediately_without_arrow_key(cx: &mut TestAppC
 
     // Scroll `places_scroll` all the way down while the file list has focus (sidebar unfocused).
     ws.update(cx, |ws, cx| {
-        ws.sidebar().update(cx, |s, cx| s.scroll_places(overflow, cx));
+        ws.sidebar()
+            .update(cx, |s, cx| s.scroll_places(overflow, cx));
     });
     refresh(cx);
     assert_eq!(region(&ws, cx), "list");
@@ -1529,7 +1530,7 @@ fn ctrl_backtick_scrolls_sidebar_immediately_without_arrow_key(cx: &mut TestAppC
         });
         cx.run_until_parked();
         for _ in 0..4 {
-            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            let ran = cx.update(gpui::Window::simulate_next_frame);
             if ran == 0 {
                 break;
             }
@@ -1548,7 +1549,7 @@ fn ctrl_backtick_scrolls_sidebar_immediately_without_arrow_key(cx: &mut TestAppC
         "Ctrl+` must immediately scroll places back up to the focused favorite without an arrow key: before={before_y:?} after={after_y:?}"
     );
     assert_eq!(
-        cx.update(|window, cx| window.simulate_next_frame(cx)),
+        cx.update(gpui::Window::simulate_next_frame),
         0,
         "no lingering frame callbacks after reveal settles"
     );
@@ -1575,7 +1576,7 @@ fn ctrl_backtick_scrolls_sidebar_immediately_without_arrow_key(cx: &mut TestAppC
         "Ctrl+Shift+` must immediately scroll tabs to the focused active tab without an arrow key: before={tabs_before:?} after={tabs_after:?}"
     );
     assert_eq!(
-        cx.update(|window, cx| window.simulate_next_frame(cx)),
+        cx.update(gpui::Window::simulate_next_frame),
         0,
         "no lingering frame callbacks after tab reveal settles"
     );

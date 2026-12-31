@@ -92,7 +92,7 @@ pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
         Item::Delete | Item::RecycleBin => Icon::Trash,
         Item::Sort => Icon::Sort,
         Item::View => Icon::ViewList,
-        Item::Sync => Icon::Link,
+        Item::Sync | Item::SshPeers => Icon::Link,
         Item::Compare => Icon::Compare,
         Item::Preview => Icon::Preview,
         Item::Split => Icon::Split,
@@ -101,7 +101,6 @@ pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
         Item::Shelf => Icon::Shelf,
         Item::ThisPc => Icon::Drive,
         Item::Network => Icon::NetDrive,
-        Item::SshPeers => Icon::Link,
         Item::Tabs => Icon::TabsSide,
     }
 }

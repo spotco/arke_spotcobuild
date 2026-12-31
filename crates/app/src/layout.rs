@@ -1209,6 +1209,17 @@ mod tests {
                 Item::ThisPc,
                 Item::Favorites,
                 Item::Network,
+                Item::SshPeers,
+                Item::Tabs
+            ]
+        );
+        assert_eq!(
+            active_sections(&s, false),
+            [
+                Item::Home,
+                Item::ThisPc,
+                Item::Favorites,
+                Item::Network,
                 Item::Tabs
             ]
         );
@@ -1271,7 +1282,8 @@ mod tests {
                 "shelf",
                 "this_pc",
                 "tabs",
-                "network"
+                "network",
+                "ssh_peers"
             ]
         );
         // The pane bar's two segments are one stored list, each ordered by its own keys.

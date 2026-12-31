@@ -1278,8 +1278,8 @@ pub(crate) fn publish_ssh_peers(snapshot: Value) {
 }
 
 fn ssh_peers_json() -> Value {
-    if let Some(live) = SSH_PEERS.lock().clone() {
-        let mut out = live;
+    let live = SSH_PEERS.lock().clone();
+    if let Some(mut out) = live {
         if let Some(obj) = out.as_object_mut() {
             obj.insert("v".to_owned(), json!(VERSION));
             obj.insert("running".to_owned(), json!(true));

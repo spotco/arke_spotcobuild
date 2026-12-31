@@ -863,10 +863,10 @@ impl Explorer {
         };
         self.footer.folder_order_override = Some(next);
         let sort = next.apply(self.sort);
-        if sort != self.sort {
-            self.apply_sort(sort, cx);
-        } else {
+        if sort == self.sort {
             cx.notify();
+        } else {
+            self.apply_sort(sort, cx);
         }
     }
 

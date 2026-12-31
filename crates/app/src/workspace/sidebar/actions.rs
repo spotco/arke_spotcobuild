@@ -534,7 +534,7 @@ impl Workspace {
         };
         let remotes = std::sync::Arc::clone(&self.services.remotes);
         let req_gen = remotes.prepare_peer_reconnect(&url);
-        let root_key = entry.root_key.clone();
+        let root_key = entry.root_key;
         let views: Vec<_> = self
             .tabs
             .iter()
@@ -588,7 +588,7 @@ impl Workspace {
         };
         let remotes = std::sync::Arc::clone(&self.services.remotes);
         remotes.suppress_peer_connect(&url);
-        let label = entry.label.clone();
+        let label = entry.label;
         crate::explorer::spawn_thread("ssh-peer-disconnect", move || {
             remotes.disconnect(&url);
         });

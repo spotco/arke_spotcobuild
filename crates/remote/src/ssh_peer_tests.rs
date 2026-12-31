@@ -527,17 +527,48 @@ fn disabled_by_default_rejects_ssh_peers_with_zero_activity() {
     assert!(!remotes.has_configured_ssh_peers());
     assert!(remotes.configured_ssh_peers().is_empty());
 
-    let url = RemoteUrl::from_path(Path::new("arke-ssh://spzeni1/home")).unwrap();
-    let err = remotes.list(&url).unwrap_err();
-    assert!(
-        matches!(err, RemoteError::Unsupported),
-        "disabled-by-default must fail closed with Unsupported, got {err:?}"
-    );
+    // Bind a real non-blocking local TCP listener and target it with both configured-style and
+    // direct `user@host:port` `arke-ssh://` URLs; default settings must fail closed with
+    // `Unsupported` before opening any socket or spawning any process.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for raw in [
+        "arke-ssh://spzeni1/home".to_owned(),
+        format!("arke-ssh://127.0.0.1:{port}/"),
+        format!("arke-ssh://alice@127.0.0.1:{port}/"),
+    ] {
+        let url = RemoteUrl::from_path(Path::new(&raw)).unwrap();
+        let err = remotes.list(&url).unwrap_err();
+        assert!(
+            matches!(err, RemoteError::Unsupported),
+            "disabled-by-default list({raw}) must fail closed with Unsupported, got {err:?}"
+        );
+        let sign_err = remotes.sign_in(&url, Some("pw".into()), false).unwrap_err();
+        assert!(
+            matches!(sign_err, RemoteError::Unsupported),
+            "disabled-by-default sign_in({raw}) must fail closed with Unsupported, got {sign_err:?}"
+        );
+        let size_err = remotes
+            .dir_size(&url, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap_err();
+        assert!(
+            matches!(size_err, RemoteError::Unsupported),
+            "disabled-by-default dir_size({raw}) must fail closed with Unsupported, got {size_err:?}"
+        );
+        assert_eq!(
+            remotes.peer_state(&url),
+            arke_peer::client::PeerConnState::Disconnected
+        );
+        assert_eq!(remotes.peer_held_up(&url), None);
+    }
+
     assert_eq!(
-        remotes.peer_state(&url),
-        arke_peer::client::PeerConnState::Disconnected
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "default settings must make zero TCP network connections for arke-ssh://"
     );
-    assert_eq!(remotes.peer_held_up(&url), None);
 }
 
 #[test]

@@ -62,10 +62,9 @@ fn shown_as(path: &Path, icon: Icon) -> Icon {
         },
         Icon::NetDrive => match RemoteUrl::from_path(path).map(|url| url.scheme) {
             Some(Scheme::Sftp) => Icon::NetSftp,
-            Some(Scheme::SshPeer) => Icon::NetDrive,
             Some(Scheme::Dav | Scheme::Davs) => Icon::NetWebdav,
             Some(Scheme::Ftp) => Icon::NetFtp,
-            Some(Scheme::Mtp) | None => Icon::NetDrive,
+            Some(Scheme::SshPeer | Scheme::Mtp) | None => Icon::NetDrive,
         },
         _ => icon,
     }
