@@ -296,6 +296,7 @@ fn linux_terminal_command_argv(command: &crate::shell::TerminalCommand) -> Vec<O
     let mut argv = Vec::with_capacity(command.args.len() + command.env.len() + 3);
     if !command.env.is_empty() {
         argv.push(OsString::from("/usr/bin/env"));
+        argv.push(OsString::from("--"));
         for (k, v) in &command.env {
             let mut kv = OsString::with_capacity(k.len() + 1 + v.len());
             kv.push(k);
@@ -303,7 +304,6 @@ fn linux_terminal_command_argv(command: &crate::shell::TerminalCommand) -> Vec<O
             kv.push(v);
             argv.push(kv);
         }
-        argv.push(OsString::from("--"));
     }
     argv.push(command.program.clone());
     argv.extend(command.args.iter().cloned());
@@ -1411,8 +1411,8 @@ mod tests {
             super::linux_terminal_command_argv(&cmd),
             vec![
                 OsString::from("/usr/bin/env"),
-                OsString::from("PYTHONDONTWRITEBYTECODE=1"),
                 OsString::from("--"),
+                OsString::from("PYTHONDONTWRITEBYTECODE=1"),
                 OsString::from("/bin/bash"),
                 OsString::from("/home/spotco/macbook2016.sh"),
                 OsString::from("--interactive-cwd-b64"),
