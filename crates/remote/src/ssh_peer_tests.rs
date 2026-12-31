@@ -551,7 +551,7 @@ fn disabled_by_default_rejects_ssh_peers_with_zero_activity() {
             "disabled-by-default sign_in({raw}) must fail closed with Unsupported, got {sign_err:?}"
         );
         let size_err = remotes
-            .dir_size(&url, &std::sync::atomic::AtomicBool::new(false))
+            .peer_dir_size(&url, &std::sync::atomic::AtomicBool::new(false), None)
             .unwrap_err();
         assert!(
             matches!(size_err, RemoteError::Unsupported),
