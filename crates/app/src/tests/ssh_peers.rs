@@ -655,36 +655,63 @@ fn ssh_peer_sidebar_entry_expands_remote_subfolders(cx: &mut TestAppContext) {
 fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     use crate::shell::Shell as _;
 
-    let json = br#"{
+    let mb_cmd_json = if cfg!(windows) {
+        r"C:\\Tools\\bash.exe"
+    } else {
+        "/bin/bash"
+    };
+    let mb_cmd_expected = if cfg!(windows) {
+        r"C:\Tools\bash.exe"
+    } else {
+        "/bin/bash"
+    };
+    let win_cmd_json = if cfg!(windows) {
+        r"C:\\Tools\\asus2025.bat"
+    } else {
+        "/opt/ssh/asus2025.sh"
+    };
+    let win_cmd_expected = if cfg!(windows) {
+        r"C:\Tools\asus2025.bat"
+    } else {
+        "/opt/ssh/asus2025.sh"
+    };
+    let other_cmd_json = if cfg!(windows) {
+        r"C:\\Tools\\other.bat"
+    } else {
+        "/opt/ssh/other.sh"
+    };
+    let json = format!(
+        r#"{{
         "version": 1,
         "enabled": true,
-        "default_terminal_args": ["--interactive-cwd-b64", "{dir_b64}"],
+        "default_terminal_args": ["--interactive-cwd-b64", "{{dir_b64}}"],
         "peers": [
-            {
+            {{
                 "id": "macbook2016",
                 "label": "macbook2016 (Linux)",
-                "command": "/bin/bash",
+                "command": "{mb_cmd_json}",
                 "args": ["/opt/ssh/macbook2016.sh"],
                 "peer_binary": "/home/spotco/.local/bin/arke-peer",
                 "start_path": "/home/spotco",
-                "env": { "PYTHONDONTWRITEBYTECODE": "1" }
-            },
-            {
+                "env": {{ "PYTHONDONTWRITEBYTECODE": "1" }}
+            }},
+            {{
                 "id": "asus2025",
                 "label": "asus2025 (Windows)",
-                "command": "/opt/ssh/asus2025.sh",
+                "command": "{win_cmd_json}",
                 "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
                 "start_path": "/"
-            },
-            {
+            }},
+            {{
                 "id": "no-term",
                 "label": "No Terminal",
-                "command": "/opt/ssh/other.sh",
-                "terminal": { "enabled": false }
-            }
+                "command": "{other_cmd_json}",
+                "terminal": {{ "enabled": false }}
+            }}
         ]
-    }"#;
-    let reg = SshPeerRegistry::from_json_bytes(json, None, None);
+    }}"#
+    );
+    let reg = SshPeerRegistry::from_json_bytes(json.as_bytes(), None, None);
     let tmp = tempfile::tempdir().unwrap();
     let remotes = crate::remote_shell::test_remotes_with_ssh_peers(
         SshPeersConfigSource::Explicit(reg),
@@ -736,7 +763,7 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     let calls = fake.terminal_commands.lock().clone();
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].title, "macbook2016 (Linux)");
-    assert_eq!(calls[0].program, std::ffi::OsString::from("/bin/bash"));
+    assert_eq!(calls[0].program, std::ffi::OsString::from(mb_cmd_expected));
     assert_eq!(
         calls[0].args,
         vec![
@@ -753,7 +780,7 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     assert_eq!(calls[1].title, "asus2025 (Windows)");
     assert_eq!(
         calls[1].program,
-        std::ffi::OsString::from("/opt/ssh/asus2025.sh")
+        std::ffi::OsString::from(win_cmd_expected)
     );
     assert_eq!(
         calls[1].args,

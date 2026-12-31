@@ -1140,38 +1140,52 @@ mod tests {
 
     #[test]
     fn terminal_config_inherits_defaults_expands_placeholders_and_handles_windows_roots() {
-        let reg = SshPeerRegistry::from_json_bytes(
-            br#"{
+        let bash_cmd = if cfg!(windows) {
+            r"C:\\Tools\\bash.exe"
+        } else {
+            "/bin/bash"
+        };
+        let win_cmd = if cfg!(windows) {
+            r"E:\\dev\\sptmp2_network_computers\\ssh\\win\\asus2025.bat"
+        } else {
+            "/home/spotco/dev/sptmp2_network_computers/ssh/unix/asus2025.sh"
+        };
+        let true_cmd = if cfg!(windows) {
+            r"C:\\Tools\\true.exe"
+        } else {
+            "/bin/true"
+        };
+        let json = format!(
+            r#"{{
                 "version": 1,
                 "enabled": true,
-                "default_terminal_args": ["--interactive-cwd-b64", "{dir_b64}"],
+                "default_terminal_args": ["--interactive-cwd-b64", "{{dir_b64}}"],
                 "peers": [
-                    {
+                    {{
                         "id": "macbook2016",
                         "label": "macbook2016 (Linux)",
-                        "command": "/bin/bash",
+                        "command": "{bash_cmd}",
                         "args": ["/home/spotco/dev/sptmp2_network_computers/ssh/unix/macbook2016.sh"],
                         "peer_binary": "/home/spotco/.local/bin/arke-peer",
                         "start_path": "/home/spotco",
-                        "env": { "PYTHONDONTWRITEBYTECODE": "1" }
-                    },
-                    {
+                        "env": {{ "PYTHONDONTWRITEBYTECODE": "1" }}
+                    }},
+                    {{
                         "id": "asus2025",
                         "label": "asus2025 (Windows)",
-                        "command": "/home/spotco/dev/sptmp2_network_computers/ssh/unix/asus2025.sh",
+                        "command": "{win_cmd}",
                         "peer_binary": "C:/Users/mooto/.local/bin/arke-peer.exe",
                         "start_path": "/"
-                    },
-                    {
+                    }},
+                    {{
                         "id": "no-term",
-                        "command": "/bin/true",
-                        "terminal": { "enabled": false }
-                    }
+                        "command": "{true_cmd}",
+                        "terminal": {{ "enabled": false }}
+                    }}
                 ]
-            }"#,
-            None,
-            None,
+            }}"#
         );
+        let reg = SshPeerRegistry::from_json_bytes(json.as_bytes(), None, None);
         assert!(reg.is_active(), "{:?}", reg.load_error);
 
         // Linux peer expands POSIX dir to URL-safe base64.
@@ -1179,7 +1193,12 @@ mod tests {
         let cmd =
             build_peer_terminal_command(mb, "/home/spotco/my dir", Some(PeerOs::Linux)).unwrap();
         assert_eq!(cmd.title, "macbook2016 (Linux)");
-        assert_eq!(cmd.program, "/bin/bash");
+        let expected_bash = if cfg!(windows) {
+            r"C:\Tools\bash.exe"
+        } else {
+            "/bin/bash"
+        };
+        assert_eq!(cmd.program, expected_bash);
         let expected_b64 =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/home/spotco/my dir");
         assert_eq!(
@@ -1271,20 +1290,19 @@ mod tests {
         );
 
         // `remote_root` rejects backslash traversal and colon segments; control chars & leading `-` env keys rejected.
-        let jailed_reg = SshPeerRegistry::from_json_bytes(
-            br#"{
+        let jailed_json = format!(
+            r#"{{
                 "version": 1,
                 "enabled": true,
-                "default_terminal_args": ["--interactive-cwd", "{dir}"],
-                "peers": [{
+                "default_terminal_args": ["--interactive-cwd", "{{dir}}"],
+                "peers": [{{
                     "id": "jailed",
-                    "command": "/bin/true",
+                    "command": "{true_cmd}",
                     "remote_root": "/srv/jail"
-                }]
-            }"#,
-            None,
-            None,
+                }}]
+            }}"#
         );
+        let jailed_reg = SshPeerRegistry::from_json_bytes(jailed_json.as_bytes(), None, None);
         let jailed = jailed_reg.peers.get("jailed").unwrap();
         assert!(build_peer_terminal_command(jailed, r"/foo\..\..\etc", Some(PeerOs::Linux)).is_err());
         assert!(build_peer_terminal_command(jailed, "/C:evil", Some(PeerOs::Linux)).is_err());
