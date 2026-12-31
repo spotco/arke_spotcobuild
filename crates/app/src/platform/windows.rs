@@ -2632,6 +2632,43 @@ impl Shell for WinShell {
         Ok(())
     }
 
+    fn open_terminal_command(
+        &self,
+        command: &crate::shell::TerminalCommand,
+    ) -> Result<(), ShellError> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_terminal_command must not run on the UI thread"
+        );
+        let program = command.program.to_string_lossy();
+        let args: Vec<String> = command
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let wt_args = build_wt_command_args(&command.title, &program, &args, &command.env)?;
+        if start_terminal(&wt_args, None).is_ok() {
+            return Ok(());
+        }
+        log::info!("no Windows Terminal: opening console window directly for remote SSH terminal");
+        if is_batch_script(&program) {
+            let encoded = build_ps_encoded_launcher(&program, &args, &command.env)?;
+            std::process::Command::new("powershell.exe")
+                .args(["-NoLogo", "-NoProfile", "-EncodedCommand", &encoded])
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .spawn()?;
+        } else {
+            std::process::Command::new(&command.program)
+                .args(&command.args)
+                .envs(command.env.iter().map(|(k, v)| (k, v)))
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .spawn()?;
+        }
+        Ok(())
+    }
+
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
@@ -4185,6 +4222,180 @@ fn terminal_folder(dir: &Path) -> String {
     format!("-d \"{dir}{end}\"")
 }
 
+/// Quotes one Windows `CommandLineToArgvW` token so spaces, quotes, and trailing backslashes pass
+/// through verbatim.
+fn quote_win_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..=(backslashes * 2) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+fn is_batch_script(program: &str) -> bool {
+    Path::new(program)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
+}
+
+/// Whether launching `program` inside Windows Terminal should wrap via PowerShell `-EncodedCommand`:
+/// batch scripts need a shell host, and `wt.exe` IPC drops parent environment variables so setting
+/// `Env:` inside the encoded script ensures `env` reaches the spawned launcher without any
+/// nested `wt.exe`/`cmd.exe` quoting hazards.
+fn needs_ps_wrapper(program: &str, env: &[(String, String)]) -> bool {
+    !env.is_empty() || is_batch_script(program)
+}
+
+fn validate_terminal_text(field: &str, text: &str) -> Result<(), ShellError> {
+    if text.chars().any(char::is_control) {
+        return Err(ShellError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{field} cannot contain control characters"),
+        )));
+    }
+    Ok(())
+}
+
+/// Quotes one PowerShell single-quoted literal (`'...'` with `'` doubled; zero interpolation).
+fn ps_single_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push_str("''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Builds a UTF-16LE base64 PowerShell `-EncodedCommand` payload that sets each validated
+/// environment variable via `Set-Item -LiteralPath 'Env:...'` and invokes `program` with `args`
+/// using strictly single-quoted literals (immune to spaces, `&`, `%`, `!`, `;`, `$`, and quotes).
+fn build_ps_encoded_launcher(
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> Result<String, ShellError> {
+    use base64::Engine as _;
+
+    validate_terminal_text("terminal program", program)?;
+    let mut script = String::new();
+    for (k, v) in env {
+        validate_terminal_text("terminal env key", k)?;
+        validate_terminal_text("terminal env value", v)?;
+        if k.is_empty()
+            || k.contains('=')
+            || k.starts_with('-')
+            || k.eq_ignore_ascii_case("COMSPEC")
+        {
+            return Err(ShellError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "terminal env contains invalid key",
+            )));
+        }
+        let env_path = format!("Env:{k}");
+        script.push_str("Set-Item -LiteralPath ");
+        script.push_str(&ps_single_quote(&env_path));
+        script.push_str(" -Value ");
+        script.push_str(&ps_single_quote(v));
+        script.push_str("; ");
+    }
+    script.push_str("& ");
+    script.push_str(&ps_single_quote(program));
+    for arg in args {
+        validate_terminal_text("terminal arg", arg)?;
+        script.push(' ');
+        script.push_str(&ps_single_quote(arg));
+    }
+    script.push_str("; exit $LASTEXITCODE");
+
+    let mut utf16le = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        utf16le.extend_from_slice(&unit.to_le_bytes());
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(utf16le))
+}
+
+/// Escapes `text` for `wt.exe` (`;` -> `\;`, doubling any immediately preceding backslashes so
+/// literal `\;` does not turn into `\\` + subcommand separator `;`).
+fn escape_wt_semicolons(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut backslashes = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+                out.push('\\');
+            }
+            ';' => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push_str("\\;");
+            }
+            _ => {
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    out
+}
+
+/// Builds Windows Terminal command-line arguments (`--title "..." -- ...`).
+/// When launching a batch script or passing environment variables, wraps through
+/// `powershell.exe -NoLogo -NoProfile -EncodedCommand <utf16le-b64>` so `wt.exe`'s
+/// `CommandLineToArgvW` and `;` parsing never collide with spaces, `&`, `%`, or quotes.
+fn build_wt_command_args(
+    title: &str,
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> Result<String, ShellError> {
+    validate_terminal_text("terminal title", title)?;
+    validate_terminal_text("terminal program", program)?;
+    let mut raw = format!("--title {} -- ", quote_win_arg(title));
+    if needs_ps_wrapper(program, env) {
+        let encoded = build_ps_encoded_launcher(program, args, env)?;
+        raw.push_str("powershell.exe -NoLogo -NoProfile -EncodedCommand ");
+        raw.push_str(&encoded);
+    } else {
+        raw.push_str(&quote_win_arg(program));
+        for arg in args {
+            validate_terminal_text("terminal arg", arg)?;
+            raw.push(' ');
+            raw.push_str(&quote_win_arg(arg));
+        }
+    }
+    Ok(escape_wt_semicolons(&raw))
+}
+
 /// Splits a command line into program and arguments. The program may be quoted to contain
 /// spaces; the rest is passed through as is.
 fn split_command(line: &str) -> (&str, &str) {
@@ -4202,7 +4413,10 @@ fn split_command(line: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod command_tests {
-    use super::{split_command, through_terminal};
+    use super::{
+        build_ps_encoded_launcher, build_wt_command_args, escape_wt_semicolons, split_command,
+        through_terminal,
+    };
 
     /// PowerShell and cmd go through Windows Terminal with the current folder; others don't.
     #[test]
@@ -4240,6 +4454,60 @@ mod command_tests {
         assert_eq!(
             split_command("powershell -NoExit -c ls"),
             ("powershell", "-NoExit -c ls")
+        );
+    }
+
+    #[test]
+    fn builds_wt_and_ps_encoded_args_for_remote_ssh_terminals() {
+        use base64::Engine as _;
+
+        let bat = r"C:\Users\John Doe\R&D's\macbook2016.bat";
+        let args = vec![
+            "--interactive-cwd-b64".to_owned(),
+            "L2hvbWUvc3BvdGNv".to_owned(),
+        ];
+        let env = vec![("TEST_ENV".to_owned(), "hello&world $(calc)".to_owned())];
+        let wt = build_wt_command_args("macbook2016 (Linux)", bat, &args, &env).unwrap();
+        let prefix =
+            "--title \"macbook2016 (Linux)\" -- powershell.exe -NoLogo -NoProfile -EncodedCommand ";
+        assert!(wt.starts_with(prefix), "{wt}");
+        let raw_bytes = base64::engine::general_purpose::STANDARD
+            .decode(&wt[prefix.len()..])
+            .unwrap();
+        let units: Vec<u16> = raw_bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        let decoded = String::from_utf16(&units).unwrap();
+        assert_eq!(
+            decoded,
+            r"Set-Item -LiteralPath 'Env:TEST_ENV' -Value 'hello&world $(calc)'; & 'C:\Users\John Doe\R&D''s\macbook2016.bat' '--interactive-cwd-b64' 'L2hvbWUvc3BvdGNv'; exit $LASTEXITCODE"
+        );
+
+        // Semicolons (and preceding backslashes) in titles or direct exe args are escaped for wt.exe.
+        let wt_semi = build_wt_command_args(
+            "host;1",
+            "ssh.exe",
+            &["-tt".to_owned(), "u@h".to_owned(), r"a\;b".to_owned()],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            wt_semi,
+            r#"--title "host\;1" -- "ssh.exe" "-tt" "u@h" "a\\\;b""#
+        );
+        assert_eq!(escape_wt_semicolons(r"x\;y"), r"x\\\;y");
+
+        // Control characters and invalid/ComSpec env keys are rejected.
+        assert!(build_wt_command_args("bad\ntitle", "ssh.exe", &[], &[]).is_err());
+        assert!(
+            build_ps_encoded_launcher(bat, &[], &[("ComSpec".to_owned(), "evil".to_owned())])
+                .is_err()
+        );
+        assert!(
+            build_ps_encoded_launcher(bat, &[], &[("-bad".to_owned(), "1".to_owned())]).is_err()
         );
     }
 }

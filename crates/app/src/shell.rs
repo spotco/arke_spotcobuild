@@ -1217,6 +1217,20 @@ pub(crate) struct MarkSource {
     pub(crate) versions: bool,
 }
 
+/// A local terminal invocation with an explicit command and environment (used for configured
+/// `arke-ssh://` peers).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalCommand {
+    /// Friendly window or tab title (e.g. peer label).
+    pub(crate) title: String,
+    /// Local program or launcher script to execute inside the terminal.
+    pub(crate) program: std::ffi::OsString,
+    /// Arguments passed to `program`.
+    pub(crate) args: Vec<std::ffi::OsString>,
+    /// Environment variables applied to the launched command.
+    pub(crate) env: Vec<(String, String)>,
+}
+
 pub(crate) trait Shell: Send + Sync + 'static {
     /// Last access time and space on disk of an item. Reads attributes only: a cloud file that is
     /// not on this device is never downloaded. Background thread.
@@ -2276,6 +2290,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         let _ = dir;
+        Err(ShellError::Unsupported)
+    }
+    /// Opens the user's local terminal running `command` interactively (used for configured
+    /// `arke-ssh://` peers). Background thread.
+    fn open_terminal_command(&self, command: &TerminalCommand) -> Result<(), ShellError> {
+        let _ = command;
         Err(ShellError::Unsupported)
     }
     /// Runs a command line in `dir` (typing `cmd`, `powershell`, `bash`, `wt`, `code .` in the path bar, like Explorer's

@@ -28,7 +28,8 @@ use crate::ftp;
 use crate::known_hosts::KnownHosts;
 use crate::mtp::{AccessBook, Device, Portable};
 use crate::peer_config::{
-    ConfiguredPeerInfo, SshPeerRegistry, SshPeersConfigSource, load_registry,
+    ConfiguredPeerInfo, PeerTerminalCommand, SshPeerRegistry, SshPeersConfigSource,
+    build_peer_terminal_command, load_registry,
 };
 use crate::sftp::{self, SftpConn, SshAuth};
 use crate::ssh_peer;
@@ -278,10 +279,51 @@ impl Remotes {
                     root_key,
                     endpoint: cfg.command.clone(),
                     state,
+                    supports_terminal: cfg.terminal.is_some(),
                 });
             }
         }
         out
+    }
+
+    /// Whether `url` points at a configured `arke-ssh://` peer with "Open in Terminal" enabled
+    /// (O(1), UI-thread safe, never connects or touches the network).
+    #[must_use]
+    pub fn ssh_peer_supports_terminal(&self, url: &RemoteUrl) -> bool {
+        if !self.ssh_peers.enabled
+            || !url.scheme.is_ssh_peer()
+            || url.user.is_some()
+            || url.port != Scheme::SshPeer.default_port()
+        {
+            return false;
+        }
+        self.ssh_peers
+            .peers
+            .get(&url.host)
+            .is_some_and(|cfg| cfg.terminal.is_some())
+    }
+
+    /// Resolves the local terminal command to launch an interactive SSH shell at `url`
+    /// (strictly fail-closed when SSH peers or terminal support are not enabled).
+    pub fn ssh_peer_terminal_command(&self, url: &RemoteUrl) -> RemoteResult<PeerTerminalCommand> {
+        if !self.ssh_peers.enabled
+            || !url.scheme.is_ssh_peer()
+            || url.user.is_some()
+            || url.port != Scheme::SshPeer.default_port()
+        {
+            return Err(RemoteError::Unsupported);
+        }
+        let Some(cfg) = self.ssh_peers.peers.get(&url.host) else {
+            return Err(RemoteError::Unsupported);
+        };
+        if cfg.terminal.is_none() {
+            return Err(RemoteError::Unsupported);
+        }
+        let live_os = match self.peer_state(url) {
+            PeerConnState::Connected { os, .. } => Some(os),
+            _ => None,
+        };
+        build_peer_terminal_command(cfg, &url.path, live_os).map_err(RemoteError::Server)
     }
 
     /// Current live [`PeerConnState`] for `url`'s origin (O(1), UI-thread safe, never connects).

@@ -916,7 +916,9 @@ impl Workspace {
         // Terminal or Properties).
         let remote = arke_core::site::off_disk(path);
         let server = arke_core::net::bare_server(path).is_some();
-        if !remote && !server {
+        let ssh_terminal =
+            crate::remote_shell::ssh_peer_supports_terminal(&self.services.remotes, path);
+        if (!remote && !server) || ssh_terminal {
             items.push(row(
                 t!("menu.open_terminal"),
                 SidebarAction::OpenTerminal(place.clone()),

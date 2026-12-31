@@ -106,6 +106,8 @@ pub(crate) struct SshPeerEntry {
     pub(crate) endpoint: String,
     /// Current live connection status.
     pub(crate) status: PeerStatus,
+    /// Whether "Open in Terminal" is configured for this peer.
+    pub(crate) supports_terminal: bool,
     /// Highest lifecycle generation observed (rejects stale out-of-order events).
     attempt_gen: u64,
 }
@@ -120,6 +122,7 @@ impl SshPeerEntry {
             root_key: info.root_key,
             endpoint: info.endpoint,
             status: PeerStatus::from_conn_state(info.state),
+            supports_terminal: info.supports_terminal,
             attempt_gen: 0,
         }
     }

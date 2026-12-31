@@ -403,11 +403,17 @@ pub(super) fn ssh_peer_menu(peer: &SshPeerEntry) -> Vec<SidebarRow> {
             t!("menu.open_new_window"),
             SidebarAction::OpenInNewWindow(peer.open_url.clone()),
         ),
-        row(
-            t!("ssh_peer.reconnect"),
-            SidebarAction::SshPeerReconnect(peer.id.clone()),
-        ),
     ];
+    if peer.supports_terminal {
+        items.push(row(
+            t!("menu.open_terminal"),
+            SidebarAction::OpenTerminal(peer.open_url.clone()),
+        ));
+    }
+    items.push(row(
+        t!("ssh_peer.reconnect"),
+        SidebarAction::SshPeerReconnect(peer.id.clone()),
+    ));
     if peer.status.is_active_or_connecting() {
         items.push(row(
             t!("ssh_peer.disconnect"),

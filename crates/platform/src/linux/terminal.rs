@@ -27,7 +27,7 @@ struct Style {
 
 /// Terminals by program name, the order the desktops' own come in when none says otherwise.
 const KNOWN: [(&str, Style); 14] = [
-    ("xdg-terminal-exec", style(Some("--dir="), None)),
+    ("xdg-terminal-exec", style(Some("--dir="), Some("--"))),
     ("ptyxis", style(Some("--working-directory="), Some("--"))),
     ("kgx", style(Some("--working-directory="), Some("-e"))),
     (
@@ -50,7 +50,7 @@ const KNOWN: [(&str, Style); 14] = [
     ("x-terminal-emulator", style(None, Some("-e"))),
     ("kitty", style(Some("--directory="), None)),
     ("alacritty", style(Some("--working-directory "), Some("-e"))),
-    ("foot", style(Some("--working-directory="), None)),
+    ("foot", style(Some("--working-directory="), Some("--"))),
     ("wezterm", style(Some("start --cwd "), Some("--"))),
     ("xterm", style(None, Some("-e"))),
 ];

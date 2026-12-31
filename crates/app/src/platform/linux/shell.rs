@@ -289,6 +289,27 @@ fn records_as_recent(path: &Path, temp: &Path) -> bool {
     !launcher && !in_arke_temp && !path.is_dir()
 }
 
+/// Builds the program argv run inside a Linux terminal emulator. When `command.env` is non-empty,
+/// wraps through `/usr/bin/env` so client/server terminals (`gnome-terminal-server` over D-Bus,
+/// single-instance `kitty`/`wezterm`) still receive the configured environment variables.
+fn linux_terminal_command_argv(command: &crate::shell::TerminalCommand) -> Vec<OsString> {
+    let mut argv = Vec::with_capacity(command.args.len() + command.env.len() + 3);
+    if !command.env.is_empty() {
+        argv.push(OsString::from("/usr/bin/env"));
+        argv.push(OsString::from("--"));
+        for (k, v) in &command.env {
+            let mut kv = OsString::with_capacity(k.len() + 1 + v.len());
+            kv.push(k);
+            kv.push("=");
+            kv.push(v);
+            argv.push(kv);
+        }
+    }
+    argv.push(command.program.clone());
+    argv.extend(command.args.iter().cloned());
+    argv
+}
+
 /// Starts the program `line` names with the rest as its arguments, in `dir`, with `env` added,
 /// on its own: in a process group of its own (so it outlives Arke and doesn't get its signals),
 /// reading and writing nothing of Arke's. Returns once it has started.
@@ -715,6 +736,21 @@ impl Shell for SystemShell {
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         let terminal = Terminal::find().ok_or_else(no_terminal)?;
         launch(&terminal.command(dir, &[]), Some(dir), &[])
+    }
+
+    fn open_terminal_command(
+        &self,
+        command: &crate::shell::TerminalCommand,
+    ) -> Result<(), ShellError> {
+        let terminal = Terminal::find().ok_or_else(no_terminal)?;
+        let home = arke_platform::paths::home();
+        let argv = linux_terminal_command_argv(command);
+        let env: Vec<(String, OsString)> = command
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), OsString::from(v)))
+            .collect();
+        launch(&terminal.command(&home, &argv), Some(&home), &env)
     }
 
     fn expand_env(&self, input: &str) -> String {
@@ -1356,5 +1392,46 @@ mod tests {
         let remote = temp.join(crate::paths::APP_DIR).join("remote/host/a.txt");
         assert!(!records_as_recent(&remote, temp));
         assert!(!records_as_recent(&temp.join("Arke drops/1/a.txt"), temp));
+    }
+
+    #[test]
+    fn linux_terminal_command_argv_wraps_env_through_usr_bin_env() {
+        use std::ffi::OsString;
+        let cmd = crate::shell::TerminalCommand {
+            title: "macbook2016 (Linux)".to_owned(),
+            program: OsString::from("/bin/bash"),
+            args: vec![
+                OsString::from("/home/spotco/macbook2016.sh"),
+                OsString::from("--interactive-cwd-b64"),
+                OsString::from("L2hvbWUvc3BvdGNv"),
+            ],
+            env: vec![("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned())],
+        };
+        assert_eq!(
+            super::linux_terminal_command_argv(&cmd),
+            vec![
+                OsString::from("/usr/bin/env"),
+                OsString::from("--"),
+                OsString::from("PYTHONDONTWRITEBYTECODE=1"),
+                OsString::from("/bin/bash"),
+                OsString::from("/home/spotco/macbook2016.sh"),
+                OsString::from("--interactive-cwd-b64"),
+                OsString::from("L2hvbWUvc3BvdGNv"),
+            ]
+        );
+
+        let no_env = crate::shell::TerminalCommand {
+            env: Vec::new(),
+            ..cmd
+        };
+        assert_eq!(
+            super::linux_terminal_command_argv(&no_env),
+            vec![
+                OsString::from("/bin/bash"),
+                OsString::from("/home/spotco/macbook2016.sh"),
+                OsString::from("--interactive-cwd-b64"),
+                OsString::from("L2hvbWUvc3BvdGNv"),
+            ]
+        );
     }
 }
