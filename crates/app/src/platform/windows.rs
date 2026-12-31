@@ -4307,7 +4307,10 @@ fn build_ps_encoded_launcher(
     for (k, v) in env {
         validate_terminal_text("terminal env key", k)?;
         validate_terminal_text("terminal env value", v)?;
-        if k.is_empty() || k.contains('=') || k.starts_with('-') || k.eq_ignore_ascii_case("COMSPEC")
+        if k.is_empty()
+            || k.contains('=')
+            || k.starts_with('-')
+            || k.eq_ignore_ascii_case("COMSPEC")
         {
             return Err(ShellError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -4464,7 +4467,8 @@ mod command_tests {
         ];
         let env = vec![("TEST_ENV".to_owned(), "hello&world $(calc)".to_owned())];
         let wt = build_wt_command_args("macbook2016 (Linux)", bat, &args, &env).unwrap();
-        let prefix = "--title \"macbook2016 (Linux)\" -- powershell.exe -NoLogo -NoProfile -EncodedCommand ";
+        let prefix =
+            "--title \"macbook2016 (Linux)\" -- powershell.exe -NoLogo -NoProfile -EncodedCommand ";
         assert!(wt.starts_with(prefix), "{wt}");
         let raw_bytes = base64::engine::general_purpose::STANDARD
             .decode(&wt[prefix.len()..])

@@ -948,9 +948,12 @@ pub fn build_peer_terminal_command(
         .terminal
         .as_ref()
         .ok_or_else(|| format!("peer {:?} has no terminal configuration", cfg.id))?;
-    let (program, mut args) =
-        crate::ssh_peer::resolve_launcher_argv(&term.command, &term.base_args, cfg.config_dir.as_deref())
-            .map_err(|err| format!("peer {:?}: {err}", cfg.id))?;
+    let (program, mut args) = crate::ssh_peer::resolve_launcher_argv(
+        &term.command,
+        &term.base_args,
+        cfg.config_dir.as_deref(),
+    )
+    .map_err(|err| format!("peer {:?}: {err}", cfg.id))?;
     let remote_dir = resolve_peer_terminal_dir(url_path, cfg, live_os)?;
     if let Some(dir) = remote_dir {
         let dir_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(dir.as_bytes());
@@ -1218,8 +1221,7 @@ mod tests {
         // plus `/C` -> `C:\`.
         let win = reg.peers.get("asus2025").unwrap();
         let cmd_colon_free = build_peer_terminal_command(win, "/E/dev/sub", None).unwrap();
-        let expected_win =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br"E:\dev\sub");
+        let expected_win = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br"E:\dev\sub");
         assert_eq!(
             cmd_colon_free.args,
             vec!["--interactive-cwd-b64", expected_win.as_str()]
@@ -1257,8 +1259,7 @@ mod tests {
 
         // Confirmed Linux peer keeps literal `/C:` as POSIX path (does not rewrite to `C:\`).
         let cmd_linux_colon = build_peer_terminal_command(mb, "/C:", Some(PeerOs::Linux)).unwrap();
-        let expected_linux_colon =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/C:");
+        let expected_linux_colon = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"/C:");
         assert_eq!(
             cmd_linux_colon.args.last().map(String::as_str),
             Some(expected_linux_colon.as_str())
@@ -1304,7 +1305,9 @@ mod tests {
         );
         let jailed_reg = SshPeerRegistry::from_json_bytes(jailed_json.as_bytes(), None, None);
         let jailed = jailed_reg.peers.get("jailed").unwrap();
-        assert!(build_peer_terminal_command(jailed, r"/foo\..\..\etc", Some(PeerOs::Linux)).is_err());
+        assert!(
+            build_peer_terminal_command(jailed, r"/foo\..\..\etc", Some(PeerOs::Linux)).is_err()
+        );
         assert!(build_peer_terminal_command(jailed, "/C:evil", Some(PeerOs::Linux)).is_err());
         assert!(build_peer_terminal_command(jailed, "/ok\x1bdir", Some(PeerOs::Linux)).is_err());
 

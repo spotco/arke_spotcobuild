@@ -778,10 +778,7 @@ fn ssh_peer_open_in_terminal_dispatches_and_gates_menus() {
     );
 
     assert_eq!(calls[1].title, "asus2025 (Windows)");
-    assert_eq!(
-        calls[1].program,
-        std::ffi::OsString::from(win_cmd_expected)
-    );
+    assert_eq!(calls[1].program, std::ffi::OsString::from(win_cmd_expected));
     assert_eq!(
         calls[1].args,
         vec![

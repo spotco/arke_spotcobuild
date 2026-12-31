@@ -675,8 +675,9 @@ impl Explorer {
         } else if off_disk {
             let remotes = &self.services.remotes;
             let allows = place.and_then(|place| crate::remote_shell::device_allows(remotes, place));
-            let ssh_terminal = place
-                .is_some_and(|place| crate::remote_shell::ssh_peer_supports_terminal(remotes, place));
+            let ssh_terminal = place.is_some_and(|place| {
+                crate::remote_shell::ssh_peer_supports_terminal(remotes, place)
+            });
             phone_menu(remote_menu_for(entries, ssh_terminal), allows)
         } else {
             self.without_empty_more_options(entries, &targets)
