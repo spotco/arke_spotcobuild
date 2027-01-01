@@ -282,7 +282,7 @@ impl Workspace {
             .home_here()
             .or_else(|| {
                 // On the side in use: Home on the other one stays there, beside it.
-                let side = self.side_range(self.right_in_use());
+                let side = self.side_range(false);
                 self.pages.homes.iter().find(|p| {
                     let tab = self.tab_of(&p.owner);
                     tab != Some(self.active) && tab.is_none_or(|tab| side.contains(&tab))
@@ -594,7 +594,7 @@ impl Workspace {
             // Home in a tab of its own closes with it; Home over a folder's tab just gives way
             // ([`Self::dismiss_page`]), so the tab keeps its folder.
             let Some(view) = self
-                .tab_showing(&folder, self.right_in_use(), cx)
+                .tab_showing(&folder, false, cx)
                 .filter(|&(tab, _)| tab != self.active && Self::one_tab_per_folder(cx))
                 .map(|(tab, pane)| self.tabs[tab].panes[pane].view.clone())
             else {

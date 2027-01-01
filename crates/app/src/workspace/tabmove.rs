@@ -387,34 +387,19 @@ impl Workspace {
     }
 
     /// Where a tab dropped at `local` from another window goes: between the tabs under it, or at
-    /// the end when it isn't over the tabs. With two sides, on the one it is over.
+    /// the end when it isn't over the tabs.
     pub(super) fn drop_slot(&self, local: Point<Pixels>, _cx: &App) -> Slot {
-        let one_strip = !self.two_strips();
-        let right = if one_strip {
-            self.right_in_use()
-        } else {
-            local.x >= crate::theme::sidebar_width() + self.divider_at()
-        };
         let layout = self.tab_layout.borrow();
         let over_strip = layout.strip_area().is_some_and(|a| a.contains(&local));
         let on_list = !over_strip && layout.list_area().is_some_and(|a| a.contains(&local));
         if !over_strip && !on_list {
             return Slot {
-                at: self.side_range(right).end,
-                right,
+                at: self.tabs.len(),
             };
         }
-        let range = if one_strip || on_list {
-            0..self.tabs.len()
-        } else {
-            self.side_range(right)
-        };
-        let at = range.start + self.index_under(local, range, &layout, over_strip);
-        if one_strip || on_list {
-            self.slot_at(at)
-        } else {
-            Slot { at, right }
-        }
+        let range = 0..self.tabs.len();
+        let at = self.index_under(local, range, &layout, over_strip);
+        Slot { at }
     }
 
     /// Between which of the tabs at `range` the point `local` is, counted from its first one;
@@ -528,7 +513,6 @@ impl Workspace {
                 second_tab,
                 Slot {
                     at: self.tabs.len(),
-                    right: false,
                 },
             );
             self.restore_panes(at, vec![second_kept], true, window, cx);

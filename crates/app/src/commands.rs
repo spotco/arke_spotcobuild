@@ -240,9 +240,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-shift-tab", "ctrl-pageup"],
         crate::workspace::PrevTab
     ),
-    // No keys by default: which ones other file managers use for the split differs, and everyone
-    // who asked wanted to choose their own (#1960, #2055, #2278).
-    command!("toggle_split", WORKSPACE, [], crate::workspace::ToggleSplit),
     command!(
         "new_pane_beside",
         WORKSPACE,
@@ -254,6 +251,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         WORKSPACE,
         ["ctrl-alt-t"],
         crate::workspace::NewPaneBelow
+    ),
+    command!("close_pane", WORKSPACE, [], crate::workspace::ClosePane),
+    command!(
+        "move_tab_to_pane_beside",
+        WORKSPACE,
+        [],
+        crate::workspace::MoveTabToPaneBeside
+    ),
+    command!(
+        "move_tab_to_pane_below",
+        WORKSPACE,
+        [],
+        crate::workspace::MoveTabToPaneBelow
     ),
     command!(
         "focus_pane_left",
@@ -279,13 +289,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["alt-down"],
         crate::workspace::FocusPaneDown
     ),
-    command!("swap_panes", WORKSPACE, [], crate::workspace::SwapPanes),
-    command!(
-        "same_folder_in_other_pane",
-        WORKSPACE,
-        [],
-        crate::workspace::SameFolderInOtherPane
-    ),
     command!(
         "toggle_sync_browsing",
         WORKSPACE,
@@ -297,6 +300,24 @@ pub(crate) static COMMANDS: &[Command] = &[
         WORKSPACE,
         ["ctrl-shift-d"],
         crate::workspace::CompareFolders
+    ),
+    command!(
+        "select_differences",
+        WORKSPACE,
+        [],
+        crate::workspace::SelectDifferences
+    ),
+    command!(
+        "ssh_peer_reconnect",
+        WORKSPACE,
+        [],
+        crate::workspace::ReconnectSshPeer
+    ),
+    command!(
+        "ssh_peer_disconnect",
+        WORKSPACE,
+        [],
+        crate::workspace::DisconnectSshPeer
     ),
     command!(
         "toggle_sidebar",
@@ -708,12 +729,6 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::OpenLocation
     ),
     command!(
-        "focus_other_pane",
-        LIST,
-        [],
-        crate::explorer::FocusOtherPane
-    ),
-    command!(
         "focus_next_stop",
         TAB_STOPS_NEXT,
         ["tab"],
@@ -766,7 +781,6 @@ const MOVES_FOCUS: &[&str] = &[
     "focus_search",
     "focus_computer_search",
     "global_search",
-    "focus_other_pane",
     "focus_pane_left",
     "focus_pane_right",
     "focus_pane_up",

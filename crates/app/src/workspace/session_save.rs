@@ -50,7 +50,7 @@ impl Workspace {
         } else {
             self.tabs
                 .get(ix)
-                .filter(|tab| !tab.is_split() && tab.view().read(cx).shows_shelf())
+                .filter(|tab| tab.view().read(cx).shows_shelf())
                 .map(|_| SessionPage::Shelf)
         }
     }
@@ -128,7 +128,7 @@ impl Workspace {
             active: self.active.min(tabs.len().saturating_sub(1)),
             tabs,
             workspace,
-            split: self.saved_sides(&kept),
+            split: None,
             dock: self.saved_dock(&kept),
             other: serde_json::Map::new(),
         }
@@ -208,7 +208,7 @@ impl Workspace {
                 .as_ref()
                 .map(|w| (w.name.as_str(), w.tabs.as_slice()))
                 == workspace
-            && saved.split == self.saved_sides(&ids)
+            && saved.split.is_none()
             && saved.dock == self.saved_dock(&ids)
     }
 

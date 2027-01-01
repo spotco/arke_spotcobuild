@@ -801,16 +801,6 @@ impl DockTree {
         })
     }
 
-    /// Swaps the two direct children of a root split (used by `SwapPanes`).
-    pub(crate) fn swap_root_children(&mut self) -> bool {
-        if let DockNode::Split { first, second, .. } = &mut self.root {
-            std::mem::swap(first, second);
-            true
-        } else {
-            false
-        }
-    }
-
     /// Ratio of the root horizontal split when the tree has exactly 2 leaves side by side.
     pub(crate) fn root_horizontal_ratio(&self) -> Option<f32> {
         if self.leaf_count() != 2 {
@@ -1496,7 +1486,7 @@ impl Workspace {
         let tab = Tab::new(pane);
         let id = tab.id;
         let at = self.tabs.len();
-        self.put_tab(tab, super::sides::Slot { at, right: false });
+        self.put_tab(tab, super::sides::Slot { at });
         if !self.dock.move_tab_to_leaf(id, leaf_id, None) {
             self.dock.activate_tab(id);
         }
@@ -1522,7 +1512,7 @@ impl Workspace {
         let tab = Tab::new(pane);
         let new_tab_id = tab.id;
         let at = self.tabs.len();
-        self.put_tab(tab, super::sides::Slot { at, right: false });
+        self.put_tab(tab, super::sides::Slot { at });
         let zone = match axis {
             DockAxis::Horizontal => DockZone::Right,
             DockAxis::Vertical => DockZone::Bottom,
@@ -1657,6 +1647,70 @@ impl Workspace {
         let folder = self.current_dir(cx);
         self.fresh_split_tab = None;
         self.split_pane_in_direction(DockAxis::Vertical, Some(folder), window, cx);
+    }
+
+    /// Command palette action: closes all tabs in the active docked pane when 2+ panes are open,
+    /// collapsing the leaf back to its sibling (closed tabs remain restorable with Reopen closed tab).
+    pub(super) fn close_active_pane(
+        &mut self,
+        _: &super::ClosePane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dock.is_single_leaf() {
+            return;
+        }
+        let Some(doomed) = self.dock.leaf_tabs(self.dock.active_leaf).map(<[u64]>::to_vec) else {
+            return;
+        };
+        if doomed.is_empty() {
+            return;
+        }
+        for ix in (0..self.tabs.len()).rev() {
+            if doomed.contains(&self.tabs[ix].id) {
+                self.remember_closed(ix, cx);
+                self.take_tab(ix, cx);
+            }
+        }
+        self.sync_tabs_from_dock();
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Command palette action: moves the active tab out of its current pane into a new docked pane
+    /// to the right (no-op if the active pane has only one tab).
+    pub(super) fn move_active_tab_to_pane_beside(
+        &mut self,
+        _: &super::MoveTabToPaneBeside,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.tabs.get(self.active).map(|t| t.id) else {
+            return;
+        };
+        let src_leaf = self
+            .dock
+            .leaf_of_tab(tab_id)
+            .unwrap_or(self.dock.active_leaf);
+        self.dock_tab_onto_leaf(tab_id, src_leaf, DockZone::Right, window, cx);
+    }
+
+    /// Command palette action: moves the active tab out of its current pane into a new docked pane
+    /// below (no-op if the active pane has only one tab).
+    pub(super) fn move_active_tab_to_pane_below(
+        &mut self,
+        _: &super::MoveTabToPaneBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.tabs.get(self.active).map(|t| t.id) else {
+            return;
+        };
+        let src_leaf = self
+            .dock
+            .leaf_of_tab(tab_id)
+            .unwrap_or(self.dock.active_leaf);
+        self.dock_tab_onto_leaf(tab_id, src_leaf, DockZone::Bottom, window, cx);
     }
 
     /// Cycles active focus across all docked panes.
@@ -1874,74 +1928,9 @@ impl Workspace {
 
     /// Keeps `self.dock` consistent with `self.tabs` before rendering.
     ///
-    /// Guarantees structural invariants: no legacy `Tab::is_split()` tabs, no `tab.right` flags,
-    /// every valid tab belongs to a leaf, and stale 2-pane compare/sync state is cleared whenever
-    /// the pane count leaves 2.
+    /// Guarantees structural invariants: no `tab.right` flags, every valid tab belongs to a leaf,
+    /// and stale 2-pane compare/sync state is cleared whenever the pane count leaves 2.
     pub(super) fn settle_dock(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.iter().any(Tab::is_split) {
-            let active_view_id = self.active_view().entity_id();
-            let active_was_split = self
-                .tabs
-                .get(self.active)
-                .filter(|t| t.is_split())
-                .map(|t| t.id);
-            let old = std::mem::take(&mut self.tabs);
-            let mut active_split_info: Option<(u64, u64, f32, bool)> = None;
-            let mut extra_in_leaf: Vec<(u64, u64)> = Vec::new();
-            for tab in old {
-                if !tab.is_split() {
-                    self.tabs.push(tab);
-                    continue;
-                }
-                let was_active = active_was_split == Some(tab.id);
-                let (mut left, mut right, mut pair) = tab.part();
-                if let Some(compare) = pair.compare.take() {
-                    compare.end(cx);
-                }
-                left.right = false;
-                right.right = false;
-                if was_active && self.dock.is_single_leaf() {
-                    active_split_info = Some((left.id, right.id, pair.ratio, pair.synced));
-                } else {
-                    extra_in_leaf.push((left.id, right.id));
-                }
-                self.tabs.push(left);
-                self.tabs.push(right);
-            }
-            self.active = self
-                .tabs
-                .iter()
-                .position(|t| t.view().entity_id() == active_view_id)
-                .unwrap_or(0);
-            if let Some((left_id, right_id, ratio, synced)) = active_split_info {
-                let left_tabs: Vec<u64> = self
-                    .tabs
-                    .iter()
-                    .map(|t| t.id)
-                    .filter(|&id| id != right_id)
-                    .collect();
-                let active_second = self.tabs.get(self.active).is_some_and(|t| t.id == right_id);
-                self.dock = DockTree::new_split(
-                    DockAxis::Horizontal,
-                    ratio,
-                    left_tabs,
-                    left_id,
-                    vec![right_id],
-                    right_id,
-                    active_second,
-                );
-                self.dock_pair.synced = synced;
-            } else {
-                for (left_id, right_id) in extra_in_leaf {
-                    let target_leaf = self
-                        .dock
-                        .leaf_of_tab(left_id)
-                        .unwrap_or(self.dock.active_leaf);
-                    self.dock
-                        .insert_tab_in_leaf(target_leaf, right_id, None, false);
-                }
-            }
-        }
         for tab in &mut self.tabs {
             tab.right = false;
         }
@@ -1973,13 +1962,14 @@ impl Workspace {
     }
 
     /// Restores `self.dock` from `session_dock`, auto-upgrading legacy `session_split` (2-side
-    /// horizontal split) or legacy split tabs (`Tab::is_split()`) cleanly into `DockTree`.
+    /// horizontal split) or legacy 2-pane `SessionTab` entries cleanly into `DockTree`.
     /// Always leaves `self.dock` populated and aligned with `self.tabs`.
     pub(super) fn restore_dock(
         &mut self,
         session_dock: Option<&SessionDock>,
         session_split: Option<&crate::settings::SessionSplit>,
         ids: &[Option<u64>],
+        legacy_splits: &[super::restore::LegacySplit],
         cx: &mut Context<Self>,
     ) {
         self.dividers.dragging_split = None;
@@ -2056,7 +2046,36 @@ impl Workspace {
             }
         }
 
-        // Default single-leaf DockTree; `settle_dock` also upgrades any legacy 2-pane `Tab::is_split()`.
+        // Auto-upgrade a legacy 2-pane `SessionTab` into a 2-leaf horizontal `DockTree`.
+        if let Some(legacy) = legacy_splits
+            .iter()
+            .find(|s| s.left_id == active_id || s.right_id == active_id)
+            && valid.contains(&legacy.left_id)
+            && valid.contains(&legacy.right_id)
+        {
+            let left_tabs: Vec<u64> = valid
+                .iter()
+                .copied()
+                .filter(|&id| id != legacy.right_id)
+                .collect();
+            let mut tree = DockTree::new_split(
+                DockAxis::Horizontal,
+                legacy.ratio.clamp(0.2, 0.8),
+                left_tabs,
+                legacy.left_id,
+                vec![legacy.right_id],
+                legacy.right_id,
+                legacy.active_second,
+            );
+            tree.sanitize(&valid);
+            self.dock = tree;
+            self.dock_pair.synced = legacy.synced;
+            self.settle_dock(cx);
+            cx.notify();
+            return;
+        }
+
+        // Default single-leaf DockTree.
         self.dock = DockTree::new_single(valid, active_id);
         self.settle_dock(cx);
         cx.notify();

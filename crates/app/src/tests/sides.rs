@@ -10,7 +10,6 @@ use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
 
 use super::*;
 use crate::settings::{SettingsStore, TabLayout};
-use crate::workspace::{SameFolderInOtherPane, SwapPanes, ToggleSplit};
 
 fn p(path: &str) -> PathBuf {
     PathBuf::from(path)
@@ -413,47 +412,6 @@ fn a_narrow_window_shows_the_side_in_use(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.debug_bounds("tab-strip-right").is_some());
     assert_eq!(sides(&ws, cx), before);
-}
-
-/// The commands: split and back, the sides exchanged, and this folder on the other side.
-#[gpui::test]
-#[ignore = "retired by spotcobuild always-on DockTree"]
-fn commands_split_swap_and_mirror(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx, ABC, 1400.);
-    cx.dispatch_action(ToggleSplit);
-    settle(cx);
-    go(&ws, cx, r"C:\c\one");
-    cx.dispatch_action(SwapPanes);
-    settle(cx);
-    assert_eq!(
-        sides(&ws, cx),
-        expect(&[r"C:\c\one"], ABC, &[r"C:\c\one", r"C:\c"])
-    );
-    assert_eq!(active_folder(&ws, cx), r"C:\c\one", "still in use");
-
-    cx.dispatch_action(SameFolderInOtherPane);
-    settle(cx);
-    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
-    wait_until(cx, &right, "the same folder", loaded(r"C:\c\one"));
-    assert_eq!(sides(&ws, cx).shown, [r"C:\c\one", r"C:\c\one"]);
-    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
-
-    cx.dispatch_action(ToggleSplit);
-    settle(cx);
-    assert_eq!(sides(&ws, cx).right, Vec::<String>::new());
-
-    // Both work on a split tab in the sidebar as well.
-    layout(cx, TabLayout::Vertical);
-    cx.dispatch_action(ToggleSplit);
-    settle(cx);
-    go(&ws, cx, r"C:\b");
-    cx.dispatch_action(SwapPanes);
-    settle(cx);
-    let panes = ws.update(cx, |ws, cx| {
-        let session = ws.session_snapshot(cx);
-        session.tabs[session.active].panes.clone()
-    });
-    assert_eq!(panes, [p(r"C:\b"), p(r"C:\c\one")]);
 }
 
 /// Legacy `tab_layout` changes never break an active 2-pane split: both sides and their

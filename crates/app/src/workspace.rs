@@ -135,13 +135,16 @@ actions!(
         NextTab,
         PrevTab,
         ReopenClosedTab,
-        /// Two panes beside each other, or back to one: the split button (#1960; no key by
-        /// default, nor for the two after it).
-        ToggleSplit,
         /// Ctrl+Shift+T: duplicates the active pane's folder into a new docked pane on the right.
         NewPaneBeside,
         /// Ctrl+Alt+T: duplicates the active pane's folder into a new docked pane below.
         NewPaneBelow,
+        /// Closes all tabs in the active docked pane when multiple panes are open.
+        ClosePane,
+        /// Moves the active tab into a new docked pane to the right.
+        MoveTabToPaneBeside,
+        /// Moves the active tab into a new docked pane below.
+        MoveTabToPaneBelow,
         /// Alt+Left: focus the pane to the left using GlazeWM geometric targeting.
         FocusPaneLeft,
         /// Alt+Right: focus the pane to the right using GlazeWM geometric targeting.
@@ -150,16 +153,16 @@ actions!(
         FocusPaneUp,
         /// Alt+Down: focus the pane below using GlazeWM geometric targeting.
         FocusPaneDown,
-        /// Dual pane: the left side goes to the right and the right one to the left (#2055).
-        SwapPanes,
-        /// Dual pane: the other pane opens this one's folder (#2055).
-        SameFolderInOtherPane,
         /// Dual pane: browsing in one side repeats in the other (unbound by default; runnable via Command Palette).
         ToggleSyncBrowsing,
         /// Dual pane: mark what differs between the two folders (Ctrl+Shift+D).
         CompareFolders,
         /// Dual pane: select the items the comparison marked, in both panes.
         SelectDifferences,
+        /// Reconnects the SSH peer shown in the active pane (unbound by default).
+        ReconnectSshPeer,
+        /// Disconnects the SSH peer shown in the active pane (unbound by default).
+        DisconnectSshPeer,
         /// The list of the saved workspaces.
         OpenWorkspaces,
         /// Hides or shows the sidebar (Ctrl+B, #91).
@@ -276,16 +279,13 @@ struct Pane {
     /// and the mark's place in order ([`requests::next_early_mark`]), until this side moves
     /// elsewhere or a File Explorer window that came anyway used it ([`Workspace::merge_early`]).
     early: Option<(PathBuf, u64)>,
-    /// The side a pinned tab got by being split: the pin is for the folder the tab had, which the
-    /// other side keeps, so this one goes anywhere (#1366). See [`Tab::keeps`].
-    free: bool,
     _subscriptions: [Subscription; 2],
 }
 
 struct Tab {
     /// Stable identity across reorders.
     id: u64,
-    /// One pane normally, two in dual pane.
+    /// The tab's explorer pane (always length 1 under always-on `DockTree`).
     panes: Vec<Pane>,
     active_pane: usize,
     /// Tabs on top, the window split: this tab is on the right side (`sides.rs`). Says nothing
@@ -300,8 +300,6 @@ struct Tab {
     /// A pinned tab's own name, shown instead of its folder's and saved with the pin. Only
     /// meaningful while `pinned`; `None` shows the folder's name.
     name: Option<String>,
-    /// Dual pane put together from two tabs (`panes::Merged`, #1300).
-    merged: Option<panes::Merged>,
 }
 
 impl Tab {
@@ -309,21 +307,9 @@ impl Tab {
         &self.panes[self.active_pane].view
     }
 
-    const fn is_split(&self) -> bool {
-        self.panes.len() > 1
-    }
-
-    /// Whether pane `ix` stays on its folder: those of a pinned tab, but for the side it got by
-    /// being split since. With the other side closed, that one is the pinned tab.
-    fn keeps(&self, ix: usize) -> bool {
-        self.pinned && !(self.is_split() && self.panes.get(ix).is_some_and(|pane| pane.free))
-    }
-
-    /// Pinned (or put together) as it is now: every side keeps its folder.
-    fn hold_all(&mut self) {
-        for pane in &mut self.panes {
-            pane.free = false;
-        }
+    /// Whether pane `ix` stays on its folder (pinned tabs keep their folder).
+    const fn keeps(&self, _ix: usize) -> bool {
+        self.pinned
     }
 
     /// A tab with one pane.
@@ -336,7 +322,6 @@ impl Tab {
             pair: sides::Pair::default(),
             pinned: false,
             name: None,
-            merged: None,
         }
     }
 }
@@ -977,7 +962,6 @@ impl Workspace {
             view,
             last: None,
             early: None,
-            free: false,
             _subscriptions: [events, observe],
         }
     }

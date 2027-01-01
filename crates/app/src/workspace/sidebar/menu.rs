@@ -160,7 +160,6 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::ShelfRemove(_)
         | A::ShelfClear
         | A::CloseTab(_)
-        | A::CloseSide(_)
         | A::DeleteGroup(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
         A::CopyTabPath(_) | A::SshPeerCopyAddress(_) => Icon::CopyPath,
@@ -291,7 +290,6 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::TabBesideCurrent(_) => "tab_beside",
         A::CopyTabToOtherSide(_) => "tab_copy_side",
         A::Unsplit(_) => "unsplit",
-        A::CloseSide(_) => "close_side",
         A::SaveWorkspace => "save_ws",
         A::WindowMinimize => "win_min",
         A::WindowMaximize => "win_max",
@@ -434,8 +432,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::TabToOtherSide(_)
         | A::TabBesideCurrent(_)
         | A::CopyTabToOtherSide(_)
-        | A::Unsplit(_)
-        | A::CloseSide(_) => 6,
+        | A::Unsplit(_) => 6,
         A::WindowMinimize
         | A::WindowMaximize
         | A::WindowRestore
@@ -1528,12 +1525,7 @@ impl Workspace {
             }
             // The key works on the active tab: the whole tab unless it is split, else its active
             // side.
-            A::CloseTab(ix)
-                if *ix == self.active && !self.tabs.get(*ix).is_some_and(Tab::is_split) =>
-            {
-                key("close_tab")
-            }
-            A::CloseSide(ix) if *ix == self.active => key("close_tab"),
+            A::CloseTab(ix) if *ix == self.active => key("close_tab"),
             A::DuplicateTab(ix) if *ix == self.active => key("duplicate_tab"),
             A::ReopenClosedTab => key("reopen_closed_tab"),
             A::OpenSettings => key("open_settings"),
@@ -1965,7 +1957,7 @@ impl Workspace {
 
     /// The rows of tab `ix`'s menu that put it, or its folder, on the other side (#2089, #2278).
     fn tab_side_rows(&self, ix: usize, cx: &App) -> Vec<(SharedString, SidebarAction)> {
-        let Some(tab) = self.tabs.get(ix).filter(|t| !t.is_split()) else {
+        let Some(tab) = self.tabs.get(ix) else {
             return Vec::new();
         };
         let mut rows = Vec::new();
@@ -2007,7 +1999,6 @@ impl Workspace {
         cx: &App,
     ) -> Vec<(SharedString, SidebarAction)> {
         let pinned = self.tabs.get(ix).is_some_and(|t| t.pinned);
-        let split = self.tabs.get(ix).is_some_and(Tab::is_split);
         // The tab's folder path when showing a folder (not a special page like Home/Settings).
         let tab_folder = self
             .tabs
@@ -2042,9 +2033,8 @@ impl Workspace {
             .into(),
             SidebarAction::TogglePinTab(ix),
         )];
-        // Only a pinned tab with one folder can be named; the name goes with the pin.
+        // Only a pinned tab showing a folder can be named; the name goes with the pin.
         let nameable = pinned
-            && !split
             && self
                 .tabs
                 .get(ix)
@@ -2120,12 +2110,6 @@ impl Workspace {
             items.push((
                 t!("sidebar.unsplit").to_string().into(),
                 SidebarAction::Unsplit(ix),
-            ));
-        }
-        if split {
-            items.push((
-                t!("sidebar.close_side").to_string().into(),
-                SidebarAction::CloseSide(ix),
             ));
         }
         // Saving the tabs as a workspace, then the saved ones, each opened in one step.

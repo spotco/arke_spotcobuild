@@ -1415,23 +1415,42 @@ fn dock_pinned_tab_protection_and_scoped_close_actions(cx: &mut TestAppContext) 
     assert_eq!(pane_folders(&ws, cx), [r"C:\b"]);
 }
 
-/// Promoting from a legacy split tab (`Tab::is_split()`) cleanly parts it into two single-pane
-/// tabs in a 2-leaf `DockTree` with zero split tabs remaining.
+/// Restoring a legacy 2-pane `SessionTab` promotes it directly into two single-pane tabs in a
+/// 2-leaf `DockTree` while preserving active pane selection, split ratio, and synced flag.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn promote_to_dock_from_legacy_split_tab_parts_into_two_leaves(cx: &mut TestAppContext) {
+fn restore_legacy_split_session_tab_promotes_into_two_leaves(cx: &mut TestAppContext) {
     let dirs = [r"C:\a", r"C:\b"];
     let (ws, cx) = dock_window(cx, &dirs, 1400., 900.);
+    let legacy = crate::settings::Session {
+        active: 0,
+        tabs: vec![SessionTab {
+            panes: vec![p(r"C:\a"), p(r"C:\b")],
+            active_pane: 1,
+            ratio: 0.4,
+            pinned: false,
+            name: None,
+            synced: true,
+            home: false,
+            page: None,
+            expanded: Vec::new(),
+            searches: Vec::new(),
+            other: serde_json::Map::new(),
+        }],
+        workspace: None,
+        split: None,
+        dock: None,
+        other: serde_json::Map::new(),
+    };
     ws.update_in(cx, |ws, window, cx| {
-        ws.split_tab(0, p(r"C:\b"), window, cx);
-        assert_eq!(ws.tab_views().count(), 1);
-        ws.promote_to_dock(cx);
+        ws.restore_session(&legacy, window, cx);
     });
     wait_active(&ws, cx, r"C:\b");
     settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
     assert_eq!(ws.update(cx, |ws, _| ws.dock().leaf_count()), 2);
     assert_eq!(pane_folders(&ws, cx), [r"C:\a", r"C:\b"]);
+    assert_eq!(active_folder(&ws, cx), r"C:\b");
     assert_dock_invariants(&ws, cx);
 }
 

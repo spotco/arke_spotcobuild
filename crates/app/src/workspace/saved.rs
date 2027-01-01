@@ -485,11 +485,20 @@ impl Workspace {
         let replaced: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         let name = to.workspace.as_ref().map(|w| w.name.as_str());
         let mut back = self.saved.take_away(name);
-        let ids = self.restore_tabs(to, false, window, cx);
+        let (ids, legacy_splits) = self.restore_tabs(to, false, window, cx);
         // Behind the ones they replace, which come back in the places they had; the pinned ones
         // among those kept the new ones from their order.
         let front = self.tabs.get(self.active).map(|t| t.id);
-        let order = |t: &super::Tab| ids.iter().position(|id| *id == Some(t.id));
+        let order = |t: &super::Tab| {
+            if let Some(pos) = ids.iter().position(|id| *id == Some(t.id)) {
+                return Some((pos, 0u8));
+            }
+            legacy_splits
+                .iter()
+                .find(|s| s.right_id == t.id)
+                .and_then(|s| ids.iter().position(|id| *id == Some(s.left_id)))
+                .map(|pos| (pos, 1u8))
+        };
         self.tabs.sort_by_key(order);
         self.active = (self.tabs.iter().position(|t| Some(t.id) == front)).unwrap_or(0);
         // Closed before the new ones' pages open: Settings and the Recycle Bin are open once.
@@ -525,7 +534,13 @@ impl Workspace {
             .iter()
             .position(|t| Some(t.id) == active)
             .unwrap_or(0);
-        self.restore_dock(to.dock.as_ref(), to.split.as_ref(), &ids, cx);
+        self.restore_dock(
+            to.dock.as_ref(),
+            to.split.as_ref(),
+            &ids,
+            &legacy_splits,
+            cx,
+        );
         self.note_kept_histories(&with_steps, cx);
         self.focus_active(window, cx);
         cx.notify();
@@ -571,7 +586,6 @@ impl Workspace {
             return false;
         };
         !tab.pinned
-            && !tab.is_split()
             && (self.tab_has_home(0)
                 || self.tab_page(0, cx).is_none()
                     && (tab.view().read(cx).display_path())

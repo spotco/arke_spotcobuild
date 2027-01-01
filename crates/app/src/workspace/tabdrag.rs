@@ -339,8 +339,7 @@ impl Workspace {
         let Some(over) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        // Over the other side's strip, the strip takes it there (`on_tab_over_strip`).
-        if over == from || self.tab_drag.moved || self.is_right(over) != self.is_right(from) {
+        if over == from || self.tab_drag.moved {
             return;
         }
         let p = e.event.position;

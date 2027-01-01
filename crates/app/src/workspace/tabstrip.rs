@@ -238,17 +238,12 @@ impl Workspace {
 
     /// The strip tab `ix` is on, and its place there.
     fn strip_of(&self, ix: usize) -> (&Strip, usize) {
-        if self.two_strips() && self.is_right(ix) {
-            (&self.strips[1], ix - self.side_range(true).start)
-        } else {
-            (&self.strips[0], ix)
-        }
+        (&self.strips[0], ix)
     }
 
-    /// Whether tab `ix` is the one its strip shows: the active one, or with a strip over each
-    /// side the one the other side shows.
-    pub(super) fn shown_on_strip(&self, ix: usize) -> bool {
-        ix == self.active || (self.two_strips() && self.beside_tab() == Some(ix))
+    /// Whether tab `ix` is the one its strip shows.
+    pub(super) const fn shown_on_strip(&self, ix: usize) -> bool {
+        ix == self.active
     }
 
     /// A press on the scroll button at one end of the strip `side`.
@@ -371,7 +366,7 @@ impl Workspace {
         let Some(row) = sidebar.props.tabs.rows.get(ix) else {
             return widest;
         };
-        if row.is_split() || sidebar.tab_rename_input(row.id).is_some() {
+        if sidebar.tab_rename_input(row.id).is_some() {
             return widest;
         }
         let title = row.full_title();

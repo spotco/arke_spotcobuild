@@ -89,7 +89,6 @@ impl Workspace {
 
     /// Records a change of the tab shown as a step. Called wherever the active pane may change.
     pub(super) fn note_active(&mut self, cx: &mut Context<Self>) {
-        self.note_shown();
         let now = self.active_view().entity_id();
         let mut last = self.nav.last_shown;
         // Only a change of tab is a step: moving between the folders shown is not.

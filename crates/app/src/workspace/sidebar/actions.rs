@@ -386,7 +386,6 @@ impl Workspace {
                 let keep = self.tabs.get(ix).map_or(0, |t| t.active_pane);
                 self.unsplit(ix, keep, window, cx);
             }
-            SidebarAction::CloseSide(ix) => self.close_side(ix, window, cx),
             SidebarAction::SwitchToTab(ix) => self.activate(ix, window, cx),
             SidebarAction::NewTab => {
                 self.open_new_tab_from_button(window, cx);
@@ -517,6 +516,29 @@ impl Workspace {
             && url.scheme.is_ssh_peer()
         {
             self.services.remotes.allow_peer_connect(&url);
+        }
+    }
+
+    /// Returns the SSH peer ID currently shown in the active pane, if any.
+    fn active_ssh_peer_id(&self, cx: &gpui::App) -> Option<String> {
+        let path = self.active_view().read(cx).display_path()?;
+        match arke_core::site::site_of(path) {
+            arke_core::site::Site::Server(url) if url.scheme.is_ssh_peer() => Some(url.host),
+            _ => None,
+        }
+    }
+
+    /// Command palette action: reconnects the SSH peer shown in the active pane.
+    pub(in crate::workspace) fn reconnect_active_ssh_peer(&mut self, cx: &mut Context<Self>) {
+        if let Some(peer_id) = self.active_ssh_peer_id(cx) {
+            self.reconnect_ssh_peer(&peer_id, cx);
+        }
+    }
+
+    /// Command palette action: disconnects the SSH peer shown in the active pane.
+    pub(in crate::workspace) fn disconnect_active_ssh_peer(&mut self, cx: &mut Context<Self>) {
+        if let Some(peer_id) = self.active_ssh_peer_id(cx) {
+            self.disconnect_ssh_peer(&peer_id, cx);
         }
     }
 

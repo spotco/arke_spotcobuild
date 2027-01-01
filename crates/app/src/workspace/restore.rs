@@ -14,19 +14,35 @@ use super::{Startup, Tab, Workspace, saved};
 use crate::explorer::{Explorer, StartClock};
 use crate::settings::SettingsStore;
 
+/// Metadata recorded when restoring a legacy 2-pane `SessionTab` into two separate single-pane
+/// tabs so [`Workspace::restore_dock`] can promote the active pair directly into a 2-leaf dock.
+pub(super) struct LegacySplit {
+    pub(super) left_id: u64,
+    pub(super) right_id: u64,
+    pub(super) ratio: f32,
+    pub(super) synced: bool,
+    pub(super) active_second: bool,
+}
+
 impl Workspace {
     /// Restores the last session. The first tab is already open on the first pane of `session.tabs[0]`.
-    pub(super) fn restore_session(
+    pub(crate) fn restore_session(
         &mut self,
         session: &crate::settings::Session,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids = self.restore_tabs(session, true, window, cx);
+        let (ids, legacy_splits) = self.restore_tabs(session, true, window, cx);
         self.restore_pages(session, &ids, window, cx);
         self.restore_shown_workspace(session.workspace.as_ref(), &ids, None);
         self.active = session.active.min(self.tabs.len() - 1);
-        self.restore_dock(session.dock.as_ref(), session.split.as_ref(), &ids, cx);
+        self.restore_dock(
+            session.dock.as_ref(),
+            session.split.as_ref(),
+            &ids,
+            &legacy_splits,
+            cx,
+        );
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -85,7 +101,7 @@ impl Workspace {
                 }
             }
         }
-        let mut ids = self.restore_tabs(&session, false, window, cx);
+        let (mut ids, legacy_splits) = self.restore_tabs(&session, false, window, cx);
         self.restore_pages(&session, &ids, window, cx);
         self.restore_shown_workspace(session.workspace.as_ref(), &ids, kept_in_workspace);
         // Back in the session's order for its sides, which go by the tabs' places in it.
@@ -97,7 +113,13 @@ impl Workspace {
                 .map(|t| t.id);
             ids.insert(ix.min(ids.len()), kept);
         }
-        self.restore_dock(session.dock.as_ref(), session.split.as_ref(), &ids, cx);
+        self.restore_dock(
+            session.dock.as_ref(),
+            session.split.as_ref(),
+            &ids,
+            &legacy_splits,
+            cx,
+        );
         self.active = self
             .tabs
             .iter()
@@ -136,16 +158,18 @@ impl Workspace {
 
     /// Opens `session`'s tabs: from the first tab on when `reuse_first` (it is open already on
     /// the session's first folder), else as new tabs before the ones open now. Returns the id of
-    /// the tab made for each of the session's tabs.
+    /// the tab made for each of the session's tabs plus any legacy 2-pane splits to promote into
+    /// `DockTree` leaves.
     pub(super) fn restore_tabs(
         &mut self,
         session: &crate::settings::Session,
         reuse_first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Option<u64>> {
+    ) -> (Vec<Option<u64>>, Vec<LegacySplit>) {
         let mut next = 0;
         let mut ids = Vec::with_capacity(session.tabs.len());
+        let mut legacy_splits = Vec::new();
         for (ix, saved) in session.tabs.iter().enumerate() {
             let Some(first) = saved.panes.first() else {
                 ids.push(None);
@@ -158,34 +182,44 @@ impl Workspace {
                 self.insert_tab(first.clone(), at, false, window, cx)
             };
             next = tab_ix + 1;
-            if let Some(second) = saved.panes.get(1) {
-                self.split_tab(tab_ix, second.clone(), window, cx);
-                if let Some(tab) = self.tabs.get_mut(tab_ix) {
-                    tab.active_pane = saved.active_pane.min(tab.panes.len().saturating_sub(1));
-                    tab.pair.ratio = saved.ratio.clamp(0.2, 0.8);
-                }
-            }
             if let Some(tab) = self.tabs.get_mut(tab_ix) {
                 tab.pinned = saved.pinned;
                 tab.name = saved.name.clone().filter(|_| saved.pinned);
-                tab.pair.synced = saved.synced && tab.is_split();
                 tab.keep_searches(&saved.searches, cx);
-                // The folders that were expanded in each side's list open again once it is
-                // listed (#760); only a saved workspace has them.
-                for (pane, (path, names)) in tab
-                    .panes
-                    .iter()
-                    .zip(saved.panes.iter().zip(&saved.expanded))
+                if let Some(names) = saved.expanded.first()
+                    && !names.is_empty()
                 {
-                    if !names.is_empty() {
-                        pane.view
-                            .update(cx, |e, _| e.restore_expanded(path.clone(), names));
-                    }
+                    tab.view()
+                        .update(cx, |e, _| e.restore_expanded(first.clone(), names));
                 }
             }
-            ids.push(self.tabs.get(tab_ix).map(|t| t.id));
+            let left_id = self.tabs.get(tab_ix).map(|t| t.id);
+            if let (Some(left_id), Some(second)) = (left_id, saved.panes.get(1)) {
+                let right_at = if reuse_first { self.tabs.len() } else { next };
+                let right_ix = self.insert_tab(second.clone(), right_at, false, window, cx);
+                next = right_ix + 1;
+                if let Some(tab) = self.tabs.get_mut(right_ix) {
+                    tab.pinned = saved.pinned;
+                    if let Some(names) = saved.expanded.get(1)
+                        && !names.is_empty()
+                    {
+                        tab.view()
+                            .update(cx, |e, _| e.restore_expanded(second.clone(), names));
+                    }
+                }
+                if let Some(right_id) = self.tabs.get(right_ix).map(|t| t.id) {
+                    legacy_splits.push(LegacySplit {
+                        left_id,
+                        right_id,
+                        ratio: saved.ratio.clamp(0.2, 0.8),
+                        synced: saved.synced,
+                        active_second: saved.active_pane > 0,
+                    });
+                }
+            }
+            ids.push(left_id);
         }
-        ids
+        (ids, legacy_splits)
     }
 
     /// The pages `session`'s tabs were on come back over them, once they are open: `ids` are the

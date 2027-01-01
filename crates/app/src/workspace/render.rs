@@ -14,11 +14,11 @@ use rust_i18n::t;
 use super::sidebar::SidebarAction;
 use super::tooltips::{note_drop, note_menu_open};
 use super::{
-    ClearShelf, CompareFolders, DraggedTab, DuplicateTab, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, GoHome, OpenSetupGuide, OpenTerminal, OpenWorkspaces,
-    SameFolderInOtherPane, SelectDifferences, ShelfCopyHere, ShelfMoveHere, SwapPanes,
-    ToggleOperations, TogglePreviewPane, ToggleSplit, ToggleSyncBrowsing, Workspace, drag_area,
-    strip_drag_area, tabmove, tabstrip,
+    ClearShelf, CompareFolders, DisconnectSshPeer, DraggedTab, DuplicateTab, FocusPaneDown,
+    FocusPaneLeft, FocusPaneRight, FocusPaneUp, GoHome, OpenSetupGuide, OpenTerminal,
+    OpenWorkspaces, ReconnectSshPeer, SelectDifferences, ShelfCopyHere, ShelfMoveHere,
+    ToggleOperations, TogglePreviewPane, ToggleSyncBrowsing, Workspace, drag_area, strip_drag_area,
+    tabmove, tabstrip,
 };
 use crate::a11y::A11yExt as _;
 use crate::theme::{self, UiFont as _};
@@ -211,11 +211,11 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
-            .on_action(cx.listener(|this, _: &ToggleSplit, window, cx| {
-                this.toggle_split_here(window, cx);
-            }))
             .on_action(cx.listener(Self::new_pane_beside))
             .on_action(cx.listener(Self::new_pane_below))
+            .on_action(cx.listener(Self::close_active_pane))
+            .on_action(cx.listener(Self::move_active_tab_to_pane_beside))
+            .on_action(cx.listener(Self::move_active_tab_to_pane_below))
             .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| {
                 this.focus_pane_direction(super::dock::FocusDirection::Left, window, cx);
             }))
@@ -228,12 +228,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &FocusPaneDown, window, cx| {
                 this.focus_pane_direction(super::dock::FocusDirection::Down, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwapPanes, window, cx| {
-                this.swap_sides(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SameFolderInOtherPane, window, cx| {
-                this.same_folder_beside(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &ToggleSyncBrowsing, _, cx| {
                 this.toggle_sync(cx);
             }))
@@ -242,6 +236,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &SelectDifferences, _, cx| {
                 this.select_differences(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReconnectSshPeer, _, cx| {
+                this.reconnect_active_ssh_peer(cx);
+            }))
+            .on_action(cx.listener(|this, _: &DisconnectSshPeer, _, cx| {
+                this.disconnect_active_ssh_peer(cx);
             }))
             .on_action(cx.listener(|this, _: &OpenWorkspaces, window, cx| {
                 this.open_workspaces(window, cx);

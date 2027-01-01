@@ -1308,7 +1308,11 @@ fn split_button(
     } else {
         t!("ctx.split_on")
     };
-    let tip = crate::commands::with_key(&label, "toggle_split", cx);
+    let tip = if split {
+        label.clone().into_owned()
+    } else {
+        crate::commands::with_key(&label, "new_pane_beside", cx)
+    };
     crate::components::Toggle::new(
         // Different ids per state so the old tooltip ("Split into two panes") doesn't linger
         // after the click.

@@ -144,8 +144,6 @@ pub(super) enum SidebarAction {
     /// The tab's folder opens on the other side too (#2089).
     CopyTabToOtherSide(usize),
     Unsplit(usize),
-    /// Close a split tab's active side (Ctrl+W).
-    CloseSide(usize),
     /// A tab picked in the title row's "All tabs" list (tabs in the title bar).
     SwitchToTab(usize),
     /// A new tab, from the "All tabs" list when the title row had no room for "+".
@@ -418,11 +416,6 @@ pub(super) struct TabRow {
 }
 
 impl TabRow {
-    /// Two panes side by side.
-    pub(super) const fn is_split(&self) -> bool {
-        self.titles.len() > 1
-    }
-
     /// What the folder of pane `pane` is drawn as: a folder, an archive opened as one, with the
     /// icon its file has in the list, or a drive, a server or a known folder, with the sidebar's.
     pub(super) fn folder_icon(&self, pane: usize) -> AnyElement {

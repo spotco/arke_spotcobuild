@@ -17,7 +17,6 @@ use gpui::{Context, Entity, EntityId, Pixels, Window};
 use super::saved::CompareState;
 use super::{Tab, Workspace};
 use crate::explorer::Explorer;
-use crate::settings::SessionSplit;
 use crate::theme;
 
 /// Legacy minimum side width used for ratio clamping helpers.
@@ -109,7 +108,6 @@ impl Shown {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Slot {
     pub(super) at: usize,
-    pub(super) right: bool,
 }
 
 /// What is shown.
@@ -143,15 +141,6 @@ impl Workspace {
     /// own docked pane).
     pub(super) fn drawn(&self) -> Shown {
         self.shown()
-    }
-
-    /// Legacy horizontal-split helper (always `None` under always-dock).
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn beside_tab(&self) -> Option<usize> {
-        None
     }
 
     pub(super) fn view_at(&self, spot: Spot) -> &Entity<Explorer> {
@@ -208,13 +197,6 @@ impl Workspace {
     ) {
         self.activate_pane(spot.tab, spot.pane, window, cx);
     }
-
-    /// No-op under always-dock (each leaf tracks its active tab directly in `self.dock`).
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn note_shown(&mut self) {}
 }
 
 /// Tab ordering and insertion helpers.
@@ -224,36 +206,9 @@ impl Workspace {
         0..self.tabs.len()
     }
 
-    /// Always `false` under always-dock.
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn right_in_use(&self) -> bool {
-        false
-    }
-
-    /// Always `false` under always-dock.
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn is_right(&self, _ix: usize) -> bool {
-        false
-    }
-
     /// After the last tab in the window.
     pub(super) fn end_of_tabs(&self) -> usize {
         self.tabs.len()
-    }
-
-    /// Always `false` under always-dock (per-pane strips live in `render_dock_area`).
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn two_strips(&self) -> bool {
-        false
     }
 
     /// The tabs Ctrl+Tab and Ctrl+1 to 9 go through when not scoped by `active_dock_leaf_tab_indices`.
@@ -277,15 +232,6 @@ impl Workspace {
         if let Some(leaf) = target {
             self.activate_dock_leaf(leaf, window, cx);
         }
-    }
-
-    /// Slot before `at`.
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn slot_at(&self, at: usize) -> Slot {
-        Slot { at, right: false }
     }
 
     /// Puts `tab` at `slot`, keeping pinned tabs as a prefix within the active docked leaf, and
@@ -346,17 +292,6 @@ impl Workspace {
         tab
     }
 
-    /// Keeps pinned tabs as a prefix while preserving the active tab.
-    pub(super) fn sort_tabs(&mut self) {
-        let active_id = self.tabs.get(self.active).map(|t| t.id);
-        self.tabs.sort_by_key(|t| !t.pinned);
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == active_id)
-            .unwrap_or(0);
-    }
-
     /// Whether two panes show the same folder, or both show Home.
     pub(super) fn same_folder_at(&self, a: Spot, b: Spot, cx: &gpui::App) -> bool {
         let home = |spot| self.home_of(self.view_at(spot).entity_id()).is_some();
@@ -368,15 +303,6 @@ impl Workspace {
             (Some(a), Some(b)) => crate::explorer::same_folder(a, b),
             _ => false,
         }
-    }
-
-    /// Always `None` under always-dock (multi-pane layouts save under `Session::dock`).
-    #[expect(
-        clippy::unused_self,
-        reason = "always-dock stub preserved for workspace helper call sites"
-    )]
-    pub(super) const fn saved_sides(&self, _kept: &[u64]) -> Option<SessionSplit> {
-        None
     }
 
     /// Whether the window shows two or more panes: a new window starts split if the last one was.
@@ -460,20 +386,6 @@ impl Workspace {
         }
     }
 
-    /// Exchanges the two sides of a split dock tree, keeping the active pane active.
-    pub(super) fn swap_sides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dock.swap_root_children() {
-            return;
-        }
-        if let Some(pair) = self.pair_mut()
-            && pair.compare.is_some()
-        {
-            pair.compare = Some(CompareState::default());
-        }
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
     /// The new pane `view` slides in from the right.
     pub(super) fn slide_in(&mut self, view: EntityId) {
         self.split_cue.0 = Some(view);
@@ -483,46 +395,5 @@ impl Workspace {
     /// Before each frame: keeps `self.dock` consistent with `self.tabs`.
     pub(super) fn settle_tabs(&mut self, cx: &mut Context<Self>) {
         self.settle_dock(cx);
-    }
-}
-
-impl Tab {
-    /// Both halves of a legacy split tab as tabs of their own, left and right, with what they
-    /// shared (kept for backwards-compatible restore of legacy 2-pane saved sessions).
-    pub(super) fn part(mut self) -> (Self, Self, Pair) {
-        let merged = self.merged.take();
-        let pair = std::mem::take(&mut self.pair);
-        let out = merged
-            .as_ref()
-            .and_then(|m| {
-                self.panes
-                    .iter()
-                    .position(|p| p.view.entity_id() == m.side())
-            })
-            .unwrap_or(self.panes.len() - 1);
-        let mut pane = self.panes.remove(out);
-        self.active_pane = 0;
-        let stays_pinned = self.pinned && self.panes.iter().all(|p| !p.free);
-        let pinned = self.pinned && !pane.free;
-        pane.free = false;
-        let mut other = Self::new(pane);
-        if let Some(merged) = merged {
-            if merged.give_back(&mut other) {
-                self.pinned = false;
-                self.name = None;
-            }
-        } else {
-            other.pinned = pinned;
-            self.pinned = stays_pinned;
-            if !stays_pinned {
-                other.name = self.name.take().filter(|_| pinned);
-            }
-        }
-        self.hold_all();
-        if out == 0 {
-            (other, self, pair)
-        } else {
-            (self, other, pair)
-        }
     }
 }

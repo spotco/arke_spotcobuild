@@ -2,54 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Dual pane: splitting a tab and merging two, the panes' layout, and drawing the area under the
-//! title row with the divider between the panes and their shared preview.
+//! Multi-pane layout helpers: splitting into docked panes, syncing per-pane layout info, and
+//! drawing the content area under the title row with the shared preview pane.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
+use super::Workspace;
 use super::sides::Spot;
-use super::{Tab, Workspace};
 use crate::explorer::{Explorer, PaneInfo};
 use crate::theme;
-
-/// A split tab put together by dragging a tab onto another (`merge_tabs`): what the dragged tab
-/// had of its own, so closing the split gives both tabs back (#1300).
-pub(super) struct Merged {
-    /// The dragged tab's id and its side.
-    id: u64,
-    side: gpui::EntityId,
-    pinned: bool,
-    name: Option<String>,
-    /// The split tab took its pin from the dragged tab.
-    carried: bool,
-}
-
-impl Merged {
-    /// The side (its view) that was a tab of its own.
-    pub(super) const fn side(&self) -> gpui::EntityId {
-        self.side
-    }
-
-    /// Makes `tab`, that side alone, the tab it was. Returns whether the other side had its pin
-    /// from it, and loses it now.
-    pub(super) fn give_back(self, tab: &mut Tab) -> bool {
-        tab.id = self.id;
-        tab.pinned = self.pinned;
-        tab.name = self.name;
-        self.carried
-    }
-
-    /// The split tab was pinned or unpinned since: that is the choice for the tab left after
-    /// closing the split, and the dragged tab comes back without a pin.
-    pub(super) fn repinned(&mut self) {
-        self.pinned = false;
-        self.name = None;
-        self.carried = false;
-    }
-}
 
 impl Workspace {
     /// Opens `path` beside tab `tab_ix`, on the right, as a docked split pane.
@@ -79,61 +42,27 @@ impl Workspace {
             .flatten();
     }
 
-    /// Splits a tab into two panes, opening `path` on the right as the active side. In a pinned
-    /// tab that side isn't pinned: it opens on the tab's own folder, so kept there it could never
-    /// show another one (#1366).
-    pub(crate) fn split_tab(
-        &mut self,
-        tab_ix: usize,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
-            return;
-        }
-        let mut pane = self.make_pane(path, None, Instant::now(), window, cx);
-        self.slide_in(pane.view.entity_id());
-        let tab = &mut self.tabs[tab_ix];
-        tab.hold_all();
-        pane.free = tab.pinned;
-        tab.panes.push(pane);
-        tab.active_pane = 1;
-        tab.pair = super::sides::Pair::default();
-        self.active = tab_ix;
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
-    /// Unsplits, keeping `keep` and collapsing a 2-pane dock layout back to 1 pane.
+    /// Unsplits a 2-pane dock layout back to 1 pane, keeping `tab_ix`'s leaf.
     pub(super) fn unsplit(
         &mut self,
         tab_ix: usize,
-        keep: usize,
+        _keep: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get(tab_ix) else {
             return;
         };
-        if !tab.is_split() {
-            let keep_leaf = self
-                .dock
-                .leaf_of_tab(tab.id)
-                .unwrap_or(self.dock.active_leaf);
-            self.unsplit_dock(keep_leaf, window, cx);
-            return;
-        }
-        if tab.merged.is_some() {
-            self.take_apart(tab_ix, keep, window, cx);
-            return;
-        }
-        self.close_pane(tab_ix, 1 - keep.min(1), window, cx);
+        let keep_leaf = self
+            .dock
+            .leaf_of_tab(tab.id)
+            .unwrap_or(self.dock.active_leaf);
+        self.unsplit_dock(keep_leaf, window, cx);
     }
 
-    /// The split button and its command, at the pane `spot`: splits a single pane horizontally
-    /// into two, collapses a 2-pane layout back to one keeping `spot`'s pane, or splits the active
-    /// pane horizontally when 3+ panes are open.
+    /// The split toolbar button at the pane `spot`: splits a single pane horizontally into two,
+    /// collapses a 2-pane layout back to one keeping `spot`'s pane, or splits the active pane
+    /// horizontally when 3+ panes are open.
     pub(super) fn toggle_split(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         if self.dock.leaf_count() == 2 {
             let keep_leaf = self
@@ -150,59 +79,6 @@ impl Workspace {
             .display_path()
             .map_or_else(super::home, Path::to_path_buf);
         self.split(spot.tab, path, window, cx);
-    }
-
-    /// The split button's command, for the pane in use (works on folders and pages alike).
-    pub(super) fn toggle_split_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_split(self.spot_in_use(), window, cx);
-    }
-
-    /// The other pane goes to the folder of the one in use, which stays in use; with one pane,
-    /// it opens beside it.
-    pub(super) fn same_folder_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page_shown() {
-            return;
-        }
-        let here = self.active_view().clone();
-        let folder = here.read(cx).display_path().map(Path::to_path_buf);
-        let Some(folder) = folder else {
-            return;
-        };
-        let spot = self.spot_in_use();
-        self.open_in_split(spot.tab, spot.pane, folder, window, cx);
-        if let Some((tab, pane)) = self.locate(&here) {
-            self.activate_pane(tab, pane, window, cx);
-        }
-    }
-
-    /// Splits tab `tab_ix`, put together from two tabs (`merge_tabs`), into them again: the side
-    /// that came from the dragged tab is that tab once more, right after this one, with its id,
-    /// pin and name. Side `keep` is the one shown after.
-    fn take_apart(
-        &mut self,
-        tab_ix: usize,
-        keep: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = self.tabs.remove(tab_ix);
-        let shown = tab.panes[keep.min(1)].view.entity_id();
-        let (left, right, pair) = tab.part();
-        if let Some(compare) = pair.compare {
-            compare.end(cx);
-        }
-        // A new tab takes its share again.
-        self.release_tab_widths();
-        self.tabs.splice(tab_ix..tab_ix, [left, right]);
-        self.sort_tabs();
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| t.panes.iter().any(|p| p.view.entity_id() == shown))
-            .unwrap_or(0);
-        self.sync_locks(cx);
-        self.focus_active(window, cx);
-        cx.notify();
     }
 
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).

@@ -18,7 +18,7 @@ use gpui::{AnyElement, Bounds, Context, Pixels, Point, Window, div, point, prelu
 use rust_i18n::t;
 
 use super::dock::{DockBoundsCache, DockLeafId, DockZone};
-use super::{DraggedTab, Tab, Workspace};
+use super::{DraggedTab, Workspace};
 use crate::theme;
 
 /// Fractional thickness of a leaf pane's direct edge-docking bands (outer 26% per edge, leaving
@@ -691,7 +691,7 @@ impl Workspace {
         if self.tabs.len() < 2 {
             return false;
         }
-        if self.tabs.get(from).is_none_or(Tab::is_split) {
+        if self.tabs.get(from).is_none() {
             return false;
         }
         true

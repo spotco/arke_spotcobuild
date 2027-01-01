@@ -307,9 +307,6 @@ impl Workspace {
             ExplorerEvent::ImportSettings(path) => {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
-            ExplorerEvent::FocusOtherPane => {
-                self.focus_next_pane(true, window, cx);
-            }
             ExplorerEvent::StepStop(forward) => {
                 self.step_stop(*forward, window, cx);
             }

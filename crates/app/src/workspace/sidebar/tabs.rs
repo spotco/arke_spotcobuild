@@ -247,50 +247,6 @@ impl Sidebar {
         }
     }
 
-    /// Dual-pane tab: one row split in half, the active half tinted; clicking a half focuses that
-    /// pane. The row is as tall as any other (#2394), so a half is a small control's height, or
-    /// the row's where that is lower (compact density).
-    fn tab_halves(
-        &self,
-        ix: usize,
-        row_h: Pixels,
-        active_pane: Option<usize>,
-        tab: &TabRow,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut icons = self.tab_icons(tab, cx).into_iter();
-        tab.titles
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(pane, title)| {
-                let icon = Self::tab_icon(tab, pane, icons.next().flatten());
-                div()
-                    .id(("tab-half", ix * 2 + pane))
-                    .debug_selector(move || format!("tab-half-{ix}-{pane}"))
-                    .flex_1()
-                    .min_w_0()
-                    .h(theme::h_ctl_sm().min(row_h))
-                    // The tab's own 4 px and this 4 make the 8 a single tab's icon starts at, so the
-                    // folder icons of the two line up (#1504).
-                    .pl(theme::s_4())
-                    .pr(theme::s_6())
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_6())
-                    .rounded(theme::r_4())
-                    .when(active_pane == Some(pane), |d| d.bg(theme::signal_wash()))
-                    .child(icon)
-                    .child(div().min_w_0().truncate().child(title))
-                    .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.tab_clicked(ix, Some(pane), e.click_count(), window, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect()
-    }
-
     fn tab_pin_button(&self, ix: usize) -> Stateful<Div> {
         IconButton::new(
             ("tab-pin", ix),
@@ -366,7 +322,6 @@ impl Sidebar {
         };
         let active = ix == tabs.active;
         let beside = tabs.beside == Some(ix);
-        let split = tab.is_split();
         let close_button = self.tab_close_button(ix);
         // The top strip's tabs keep `h_row()` uniformly (matching docked per-pane tabs).
         let row_h = theme::h_row();
@@ -382,7 +337,7 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .gap(theme::s_4())
-            .pl(if split { theme::s_4() } else { theme::s_8() })
+            .pl(theme::s_8())
             .pr(theme::s_6())
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -469,30 +424,27 @@ impl Sidebar {
                 cx.new(|_| dragged.clone())
             },
         );
-        let row = if split {
-            let active_pane = active.then_some(tab.active_pane);
-            row.children(self.tab_halves(ix, row_h, active_pane, tab, cx))
+        let title = tab.titles.first().cloned().unwrap_or_default();
+        // Home, Settings and Recycle Bin use their own page icon.
+        let icon = if let Some(icon) = tab.page {
+            super::page_visual(icon)
         } else {
-            let title = tab.titles.first().cloned().unwrap_or_default();
-            // Home, Settings and Recycle Bin use their own page icon.
-            let icon = if let Some(icon) = tab.page {
-                super::page_visual(icon)
-            } else {
-                let custom = self.tab_icons(tab, cx).into_iter().next().flatten();
-                Self::tab_icon(tab, 0, custom)
-            };
-            // A pinned tab being renamed: the title is the box it is typed in.
-            let title = match self.tab_rename_input(tab.id) {
-                Some(input) => crate::place_names::rename_box(input),
-                None => div()
-                    .debug_selector(move || format!("tab-title-{ix}"))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(title)
-                    .into_any_element(),
-            };
-            row.child(
+            let custom = self.tab_icons(tab, cx).into_iter().next().flatten();
+            Self::tab_icon(tab, 0, custom)
+        };
+        // A pinned tab being renamed: the title is the box it is typed in.
+        let title = match self.tab_rename_input(tab.id) {
+            Some(input) => crate::place_names::rename_box(input),
+            None => div()
+                .debug_selector(move || format!("tab-title-{ix}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(title)
+                .into_any_element(),
+        };
+        let row = row
+            .child(
                 div()
                     .flex()
                     .flex_1()
@@ -503,8 +455,6 @@ impl Sidebar {
                     .child(div().flex_none().child(icon))
                     .child(title),
             )
-        };
-        let row = row
             .when(tab.pinned, |d| d.child(self.tab_pin_button(ix)))
             .child(close_button);
         self.tab_drag_shell(ix, row)

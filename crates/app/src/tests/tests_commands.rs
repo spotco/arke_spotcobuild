@@ -1812,3 +1812,73 @@ fn ctrl_p_alt_f_and_split_hotkeys_work(cx: &mut TestAppContext) {
         leaves_before + 1
     );
 }
+
+#[gpui::test]
+fn new_unbound_commands_are_registered_and_legacy_two_pane_commands_removed(cx: &mut TestAppContext) {
+    // Removed legacy 2-pane commands must not appear in COMMANDS.
+    for removed in [
+        "toggle_split",
+        "swap_panes",
+        "same_folder_in_other_pane",
+        "focus_other_pane",
+    ] {
+        assert!(
+            crate::commands::find(removed).is_none(),
+            "legacy 2-pane command {removed} should be removed"
+        );
+    }
+
+    // Newly added text commands must exist in COMMANDS with no default keybindings.
+    for id in [
+        "close_pane",
+        "move_tab_to_pane_beside",
+        "move_tab_to_pane_below",
+        "select_differences",
+        "ssh_peer_reconnect",
+        "ssh_peer_disconnect",
+    ] {
+        let cmd = crate::commands::find(id).unwrap_or_else(|| panic!("missing command {id}"));
+        assert!(
+            cmd.default_keys().is_empty(),
+            "command {id} should have no default keybindings"
+        );
+        assert!(!cmd.plain_label().is_empty(), "command {id} has empty label");
+    }
+
+    // Verify ClosePane, MoveTabToPaneBeside, and MoveTabToPaneBelow behave cleanly.
+    let (ws, cx) = start(cx);
+    // In 1-pane mode with 1 tab: ClosePane and MoveTabToPane* are safe no-ops.
+    cx.dispatch_action(crate::workspace::ClosePane);
+    cx.dispatch_action(crate::workspace::MoveTabToPaneBeside);
+    cx.dispatch_action(crate::workspace::MoveTabToPaneBelow);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 1);
+
+    // Open a second tab in the same pane, then move it to a new pane beside.
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 1);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_views().count()), 2);
+
+    cx.dispatch_action(crate::workspace::MoveTabToPaneBeside);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+
+    // Open another tab in the active pane, then move it to a new pane below.
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    cx.dispatch_action(crate::workspace::MoveTabToPaneBelow);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 3);
+
+    // ClosePane closes all tabs in the active leaf and collapses it back to 2 panes.
+    cx.dispatch_action(crate::workspace::ClosePane);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+
+    // ReconnectSshPeer / DisconnectSshPeer on a local folder are safe no-ops.
+    cx.dispatch_action(crate::workspace::ReconnectSshPeer);
+    cx.dispatch_action(crate::workspace::DisconnectSshPeer);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.dock().leaf_count()), 2);
+}

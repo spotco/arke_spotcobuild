@@ -3077,24 +3077,6 @@ cmd.prev_tab:
   uk: Попередня вкладка
   sk: Predchádzajúca karta
   cs: Předchozí karta
-cmd.toggle_split:
-  en: Split into two panes, or back to one
-  zh-TW: 分割成兩個窗格／取消分割
-  zh-CN: 拆分为两个窗格／取消拆分
-  de: In zwei Bereiche teilen oder zurück zu einem
-  es: Dividir en dos paneles o volver a uno
-  pt-BR: Dividir em dois painéis ou voltar a um
-  ja: 2 つのペインに分割／1 つに戻す
-  ru: "Разделить на две панели или вернуться к одной"
-  fr: "Diviser en deux volets ou revenir à un seul"
-  ko: "창 2개로 나누기/1개로 되돌리기"
-  th: "แยกเป็นสองบานหน้าต่าง หรือกลับเป็นบานเดียว"
-  vi: Chia thành hai ngăn hoặc quay lại một ngăn
-  it: Dividi in due riquadri o torna a uno
-  pl: Podziel na dwa okienka lub wróć do jednego
-  uk: Розділити на дві панелі або повернутися до однієї
-  sk: Rozdeliť na dva panely alebo späť na jeden
-  cs: Rozdělit na dva panely nebo zpět na jeden
 cmd.new_pane_beside:
   en: New pane beside
   zh-TW: 在右側新增窗格
@@ -3131,6 +3113,60 @@ cmd.new_pane_below:
   uk: Нова панель знизу
   sk: Nový panel nižšie
   cs: Nový panel níže
+cmd.close_pane:
+  en: Close pane
+  zh-TW: 關閉窗格
+  zh-CN: 关闭窗格
+  de: Bereich schließen
+  es: Cerrar panel
+  pt-BR: Fechar painel
+  ja: ペインを閉じる
+  ru: "Закрыть панель"
+  fr: "Fermer le volet"
+  ko: "창 닫기"
+  th: "ปิดบานหน้าต่าง"
+  vi: Đóng ngăn
+  it: Chiudi riquadro
+  pl: Zamknij okienko
+  uk: Закрити панель
+  sk: Zavrieť panel
+  cs: Zavřít panel
+cmd.move_tab_to_pane_beside:
+  en: Move tab to new pane beside
+  zh-TW: 將分頁移至右側新窗格
+  zh-CN: 将标签页移至右侧新窗格
+  de: Tab in neuen Bereich daneben verschieben
+  es: Mover pestaña a un nuevo panel al lado
+  pt-BR: Mover guia para novo painel ao lado
+  ja: タブを右隣の新しいペインに移動
+  ru: "Переместить вкладку в новую панель рядом"
+  fr: "Déplacer l'onglet vers un nouveau volet à côté"
+  ko: "탭을 옆의 새 창으로 이동"
+  th: "ย้ายแท็บไปยังบานหน้าต่างใหม่ด้านข้าง"
+  vi: Di chuyển tab sang ngăn mới bên cạnh
+  it: Sposta scheda in un nuovo riquadro accanto
+  pl: Przenieś kartę do nowego okienka obok
+  uk: Перемістити вкладку до нової панелі поруч
+  sk: Presunúť kartu do nového panela vedľa
+  cs: Přesunout kartu do nového panelu vedle
+cmd.move_tab_to_pane_below:
+  en: Move tab to new pane below
+  zh-TW: 將分頁移至下方新窗格
+  zh-CN: 将标签页移至下方新窗格
+  de: Tab in neuen Bereich darunter verschieben
+  es: Mover pestaña a un nuevo panel debajo
+  pt-BR: Mover guia para novo painel abaixo
+  ja: タブを下の新しいペインに移動
+  ru: "Переместить вкладку в новую панель снизу"
+  fr: "Déplacer l'onglet vers un nouveau volet en dessous"
+  ko: "탭을 아래의 새 창으로 이동"
+  th: "ย้ายแท็บไปยังบานหน้าต่างใหม่ด้านล่าง"
+  vi: Di chuyển tab sang ngăn mới bên dưới
+  it: Sposta scheda in un nuovo riquadro sotto
+  pl: Przenieś kartę do nowego okienka poniżej
+  uk: Перемістити вкладку до нової панелі знизу
+  sk: Presunúť kartu do nového panela nižšie
+  cs: Přesunout kartu do nového panelu níže
 cmd.focus_pane_left:
   en: Focus pane to the left
   zh-TW: 聚焦左側窗格
@@ -3203,42 +3239,6 @@ cmd.focus_pane_down:
   uk: Фокус на панель знизу
   sk: Zamerať panel dole
   cs: Zaměřit panel dole
-cmd.swap_panes:
-  en: Swap the two panes
-  zh-TW: 交換兩側窗格
-  zh-CN: 交换两侧窗格
-  de: Die beiden Bereiche tauschen
-  es: Intercambiar los dos paneles
-  pt-BR: Trocar os dois painéis
-  ja: 2 つのペインを入れ替え
-  ru: "Поменять панели местами"
-  fr: "Échanger les deux volets"
-  ko: "두 창 서로 바꾸기"
-  th: "สลับสองบานหน้าต่าง"
-  vi: Đổi chỗ hai ngăn
-  it: Scambia i due riquadri
-  pl: Zamień okienka miejscami
-  uk: Поміняти панелі місцями
-  sk: Vymeniť oba panely
-  cs: Prohodit oba panely
-cmd.same_folder_in_other_pane:
-  en: Open this folder in the other pane
-  zh-TW: 在另一側窗格開啟目前的資料夾
-  zh-CN: 在另一侧窗格打开当前文件夹
-  de: Diesen Ordner im anderen Bereich öffnen
-  es: Abrir esta carpeta en el otro panel
-  pt-BR: Abrir esta pasta no outro painel
-  ja: 現在のフォルダーをもう一方のペインで開く
-  ru: "Открыть эту папку в другой панели"
-  fr: "Ouvrir ce dossier dans l'autre volet"
-  ko: "현재 폴더를 다른 창에서 열기"
-  th: "เปิดโฟลเดอร์นี้ในบานหน้าต่างอีกด้าน"
-  vi: Mở thư mục này trong ngăn kia
-  it: Apri questa cartella nell’altro riquadro
-  pl: Otwórz ten folder w drugim okienku
-  uk: Відкрити цю папку в іншій панелі
-  sk: Otvoriť tento priečinok v druhom paneli
-  cs: Otevřít tuto složku ve druhém panelu
 cmd.toggle_sync_browsing:
   en: Synchronized browsing
   zh-TW: 同步瀏覽
@@ -3257,6 +3257,60 @@ cmd.toggle_sync_browsing:
   uk: Синхронний перегляд
   sk: Synchronizované prehliadanie
   cs: Synchronizované procházení
+cmd.select_differences:
+  en: Select folder differences
+  zh-TW: 選取資料夾差異
+  zh-CN: 选择文件夹差异
+  de: Ordnerunterschiede auswählen
+  es: Seleccionar diferencias de carpetas
+  pt-BR: Selecionar diferenças entre pastas
+  ja: フォルダーの差分を選択
+  ru: "Выбрать различия папок"
+  fr: "Sélectionner les différences de dossiers"
+  ko: "폴더 차이점 선택"
+  th: "เลือกรายการที่แตกต่างระหว่างโฟลเดอร์"
+  vi: Chọn các mục khác biệt giữa thư mục
+  it: Seleziona differenze tra cartelle
+  pl: Zaznacz różnice folderów
+  uk: Вибрати відмінності папок
+  sk: Vybrať rozdiely priečinkov
+  cs: Vybrat rozdíly složek
+cmd.ssh_peer_reconnect:
+  en: Reconnect SSH peer
+  zh-TW: 重新連線 SSH 節點
+  zh-CN: 重新连接 SSH 节点
+  de: SSH-Peer erneut verbinden
+  es: Reconectar par SSH
+  pt-BR: Reconectar par SSH
+  ja: SSH ピアに再接続
+  ru: "Переподключить узел SSH"
+  fr: "Reconnecter le pair SSH"
+  ko: "SSH 피어 다시 연결"
+  th: "เชื่อมต่อโหนด SSH ใหม่"
+  vi: Kết nối lại nút SSH
+  it: Riconnetti peer SSH
+  pl: Połącz ponownie z węzłem SSH
+  uk: Перепідключити вузол SSH
+  sk: Znovu pripojiť SSH uzol
+  cs: Znovu připojit SSH uzel
+cmd.ssh_peer_disconnect:
+  en: Disconnect SSH peer
+  zh-TW: 中斷 SSH 節點連線
+  zh-CN: 断开 SSH 节点连接
+  de: SSH-Peer trennen
+  es: Desconectar par SSH
+  pt-BR: Desconectar par SSH
+  ja: SSH ピアを切断
+  ru: "Отключить узел SSH"
+  fr: "Déconnecter le pair SSH"
+  ko: "SSH 피어 연결 끊기"
+  th: "ตัดการเชื่อมต่อโหนด SSH"
+  vi: Ngắt kết nối nút SSH
+  it: Disconnetti peer SSH
+  pl: Rozłącz węzeł SSH
+  uk: Відключити вузол SSH
+  sk: Odpojiť SSH uzol
+  cs: Odpojiť SSH uzel
 cmd.compare_folders:
   en: Compare folders
   zh-TW: 比較資料夾
@@ -4679,24 +4733,6 @@ cmd.focus_prev_stop:
   uk: Перейти до попереднього елемента керування
   sk: Prejsť na predchádzajúci ovládací prvok
   cs: Přejít na předchozí ovládací prvek
-cmd.focus_other_pane:
-  en: Switch to the other pane
-  zh-TW: 切換到另一側窗格
-  zh-CN: 切换到另一侧窗格
-  de: Zum anderen Bereich wechseln
-  es: Cambiar al otro panel
-  pt-BR: Alternar para o outro painel
-  ja: もう一方のペインに切り替え
-  ru: "Переключиться на другую панель"
-  fr: "Passer à l'autre volet"
-  ko: "다른 창으로 전환"
-  th: "สลับไปที่บานหน้าต่างอีกด้าน"
-  vi: Chuyển sang ngăn kia
-  it: Passa all’altro riquadro
-  pl: Przełącz na drugie okienko
-  uk: Перемкнутися на іншу панель
-  sk: Prepnúť na druhý panel
-  cs: Přepnout na druhý panel
 cmd.copy_to_peer:
   en: Copy to the other pane
   zh-TW: 複製到另一側窗格

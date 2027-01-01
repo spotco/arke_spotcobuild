@@ -325,7 +325,6 @@ actions!(
         ToggleTree,
         CopyToPeer,
         MoveToPeer,
-        FocusOtherPane,
         /// Ctrl+Shift+A: put the selection on the shelf.
         AddToShelf,
         /// Ctrl+= / Ctrl+- / Ctrl+0 in Quick Look: zoom the preview in, out, back to normal.
@@ -392,8 +391,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", MoveLeft, list),
         KeyBinding::new("right", MoveRight, list),
         // Dual pane: Alt+C copies and Alt+M moves to the other side (as in OneCommander). Tab and
-        // Shift+Tab reach the other pane as the next and previous stop (`workspace.rs`), so
-        // there is no separate key to switch (`FocusOtherPane` stays as a command).
+        // Shift+Tab reach the other pane as the next and previous stop (`workspace.rs`), and
+        // Alt+Arrow focuses panes directionally.
         // Total Commander's F5/F6 are avoided on purpose: F5 is refresh on Windows, and a slip
         // would copy files.
         // Without a split these keys fall through to other handlers.
@@ -872,8 +871,6 @@ pub(crate) enum ExplorerEvent {
     ToggleSplit,
     /// This pane was clicked (becomes the active side in dual pane).
     Activated,
-    /// Dual pane: switch to the other side.
-    FocusOtherPane,
     /// Tab (`true`) or Shift+Tab was pressed where the pane has its own meaning for the key and
     /// has nothing to do with it: the window moves to the next or previous stop.
     StepStop(bool),

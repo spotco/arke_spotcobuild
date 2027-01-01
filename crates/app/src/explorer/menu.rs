@@ -492,7 +492,6 @@ pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
         C::ToggleSync => "toggle_sync_browsing",
         C::ToggleCompare => "compare_folders",
         C::TogglePreview => "toggle_preview_pane",
-        C::ToggleSplit => "toggle_split",
         C::ToggleHidden => "toggle_hidden",
         C::ToggleExtensions => "toggle_extensions",
         C::ToggleDetailsTree => "toggle_tree",

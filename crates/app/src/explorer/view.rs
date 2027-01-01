@@ -26,7 +26,7 @@ use super::drop_policy::Role;
 use super::fold::RowLayout;
 use super::layout;
 use super::{DropPlace, TakesDrops as _};
-use super::{Explorer, ExplorerEvent, FocusOtherPane, GoBack, GoForward, ViewMode};
+use super::{Explorer, ExplorerEvent, GoBack, GoForward, ViewMode};
 use crate::a11y::A11yExt as _;
 use crate::theme::{self, UiFont as _};
 
@@ -461,16 +461,6 @@ impl Explorer {
             .map(|d| Self::view_actions(d, cx))
             .on_action(cx.listener(Self::unless_asking(Self::copy_to_peer)))
             .on_action(cx.listener(Self::unless_asking(Self::move_to_peer)))
-            .on_action(cx.listener(|this, _: &FocusOtherPane, _, cx| {
-                if this.confirm_dialog.is_open() {
-                    return;
-                }
-                if this.pane.beside {
-                    cx.emit(ExplorerEvent::FocusOtherPane);
-                } else {
-                    cx.propagate();
-                }
-            }))
     }
 
     /// Tests: whether the preview pane fit at the last render, and its width.
