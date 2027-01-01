@@ -824,9 +824,7 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
-                if self.page_title(tab.view().entity_id()).is_some()
-                    || self.tab_has_home(ix)
-                {
+                if self.page_title(tab.view().entity_id()).is_some() || self.tab_has_home(ix) {
                     return None;
                 }
                 let key = tab

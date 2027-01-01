@@ -1814,7 +1814,9 @@ fn ctrl_p_alt_f_and_split_hotkeys_work(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn new_unbound_commands_are_registered_and_legacy_two_pane_commands_removed(cx: &mut TestAppContext) {
+fn new_unbound_commands_are_registered_and_legacy_two_pane_commands_removed(
+    cx: &mut TestAppContext,
+) {
     // Removed legacy 2-pane commands must not appear in COMMANDS.
     for removed in [
         "toggle_split",
@@ -1842,7 +1844,10 @@ fn new_unbound_commands_are_registered_and_legacy_two_pane_commands_removed(cx: 
             cmd.default_keys().is_empty(),
             "command {id} should have no default keybindings"
         );
-        assert!(!cmd.plain_label().is_empty(), "command {id} has empty label");
+        assert!(
+            !cmd.plain_label().is_empty(),
+            "command {id} has empty label"
+        );
     }
 
     // Verify ClosePane, MoveTabToPaneBeside, and MoveTabToPaneBelow behave cleanly.

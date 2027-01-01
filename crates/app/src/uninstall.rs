@@ -602,9 +602,7 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
         }
         Step::DeleteShortcut(Shortcut::Startup, path) => {
             let had_file = path.exists();
-            if had_file
-                && let Err(err) = crate::platform::windows::remove_shortcut(path)
-            {
+            if had_file && let Err(err) = crate::platform::windows::remove_shortcut(path) {
                 return io_error(&err);
             }
             match crate::platform::windows::remove_autostart_run() {

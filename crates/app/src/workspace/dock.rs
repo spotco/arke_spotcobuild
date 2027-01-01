@@ -1660,7 +1660,11 @@ impl Workspace {
         if self.dock.is_single_leaf() {
             return;
         }
-        let Some(doomed) = self.dock.leaf_tabs(self.dock.active_leaf).map(<[u64]>::to_vec) else {
+        let Some(doomed) = self
+            .dock
+            .leaf_tabs(self.dock.active_leaf)
+            .map(<[u64]>::to_vec)
+        else {
             return;
         };
         if doomed.is_empty() {
