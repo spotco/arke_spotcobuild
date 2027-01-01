@@ -175,11 +175,120 @@ fn start_menu_programs(appdata: &std::path::Path) -> PathBuf {
         .join("Programs")
 }
 
-/// Path of Arke's shortcut in the Startup folder ("Start when I sign in to Windows").
+/// Legacy path of Arke's shortcut in the Startup folder (cleaned up on autostart updates and
+/// uninstall so launchers like PowerToys Run never collide it with the Start Menu shortcut).
 pub(crate) fn autostart_shortcut(appdata: &std::path::Path) -> PathBuf {
     start_menu_programs(appdata)
         .join("Startup")
         .join("Arke.lnk")
+}
+
+/// Per-user Windows Run key used for "Start when I sign in to Windows" so the `--background`
+/// entry is never indexed by Start Menu / PowerToys Run / launcher search.
+const AUTOSTART_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const AUTOSTART_RUN_VALUE: &str = "Arke";
+
+/// Command written under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Arke`.
+fn autostart_run_command(exe: &Path) -> String {
+    format!("\"{}\" --background", exe.display())
+}
+
+/// Extracts the executable path from a `HKCU\...\Run\Arke` command string.
+fn autostart_run_target(command: &str) -> Option<PathBuf> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let target = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    (!target.is_empty()).then(|| PathBuf::from(target))
+}
+
+/// Reads the executable currently registered under `HKCU\...\Run\Arke`, if any.
+pub(crate) fn read_autostart_run_target() -> Option<PathBuf> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    let cmd = read_reg_string(HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, AUTOSTART_RUN_VALUE)?;
+    autostart_run_target(&cmd)
+}
+
+/// Writes or removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Arke`.
+fn set_autostart_run(on: bool, exe: &Path) -> Result<(), ShellError> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPEN_CREATE_OPTIONS, REG_SZ, RegCreateKeyExW,
+        RegSetValueExW,
+    };
+    use windows::core::Owned;
+    if !on {
+        let _ = remove_autostart_run()?;
+        return Ok(());
+    }
+    let key_w = wide(AUTOSTART_RUN_KEY);
+    let mut handle = HKEY::default();
+    // SAFETY: key_w is NUL-terminated; handle is a valid out pointer.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key_w.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPEN_CREATE_OPTIONS(0),
+            KEY_SET_VALUE,
+            None,
+            &raw mut handle,
+            None,
+        )
+    }
+    .ok()?;
+    // SAFETY: RegCreateKeyExW opened a new key that only this Owned holds.
+    let key = unsafe { Owned::new(handle) };
+    let val_w = wide(AUTOSTART_RUN_VALUE);
+    let cmd_w = wide(autostart_run_command(exe));
+    // SAFETY: cmd_w is a valid Vec<u16> slice; byte view has exact length and valid alignment 1.
+    let bytes = unsafe { std::slice::from_raw_parts(cmd_w.as_ptr().cast::<u8>(), cmd_w.len() * 2) };
+    // SAFETY: val_w is NUL-terminated and bytes contains a NUL-terminated UTF-16LE REG_SZ string.
+    unsafe { RegSetValueExW(*key, PCWSTR(val_w.as_ptr()), None, REG_SZ, Some(bytes)) }.ok()?;
+    Ok(())
+}
+
+/// Removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Arke` if present, returning
+/// whether a value existed and was removed.
+pub(crate) fn remove_autostart_run() -> Result<bool, ShellError> {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, RegDeleteValueW, RegOpenKeyExW,
+    };
+    use windows::core::Owned;
+    let key_w = wide(AUTOSTART_RUN_KEY);
+    let mut handle = HKEY::default();
+    // SAFETY: key_w is NUL-terminated; handle is a valid out pointer.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key_w.as_ptr()),
+            None,
+            KEY_SET_VALUE,
+            &raw mut handle,
+        )
+    };
+    if opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND {
+        return Ok(false);
+    }
+    opened.ok()?;
+    // SAFETY: RegOpenKeyExW opened a new key that only this Owned holds.
+    let key = unsafe { Owned::new(handle) };
+    let val_w = wide(AUTOSTART_RUN_VALUE);
+    // SAFETY: val_w is NUL-terminated and key is valid.
+    let code = unsafe { RegDeleteValueW(*key, PCWSTR(val_w.as_ptr())) };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(false);
+    }
+    if code != ERROR_SUCCESS {
+        code.ok()?;
+    }
+    Ok(true)
 }
 
 /// Path of Arke's Start menu shortcut.
@@ -191,10 +300,16 @@ fn appdata() -> Result<PathBuf, ShellError> {
     crate::paths::roaming_root().ok_or(ShellError::MissingEnv("APPDATA"))
 }
 
-/// Creates or removes the Startup folder shortcut. It points at this exe with `--background`
-/// (stay resident without a window). Just a file in the profile, no registry. Background thread.
+/// Registers or removes Windows sign-in autostart under `HKCU\...\Run\Arke` (`--background`),
+/// and cleans up any legacy `Start Menu\Programs\Startup\Arke.lnk` shortcut so app launchers
+/// (PowerToys Run, Windows Search, etc.) never launch `--background` by mistake. Background thread.
 fn set_autostart(on: bool) -> Result<(), ShellError> {
-    set_shortcut(&autostart_shortcut(&appdata()?), on, "--background")
+    let exe = crate::paths::own_exe()?;
+    set_autostart_run(on, &exe)?;
+    if let Ok(dir) = appdata() {
+        let _ = remove_shortcut(&autostart_shortcut(&dir));
+    }
+    Ok(())
 }
 
 /// Creates or removes the Start menu shortcut to this exe. Rewritten on every start while on, so
@@ -5352,5 +5467,28 @@ mod vmware_staging_tests {
         std::fs::write(dir.path().join("a").join("b").join("two.bin"), [0u8; 45]).unwrap();
         assert_eq!(bytes_under(dir.path()), 345);
         assert_eq!(bytes_under(&dir.path().join("not-yet")), 0);
+    }
+}
+
+#[cfg(test)]
+mod autostart_run_tests {
+    use super::{autostart_run_command, autostart_run_target};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn autostart_run_command_quotes_exe_and_round_trips_target() {
+        let exe = Path::new(r"C:\Users\mooto\AppData\Local\Programs\Arke App\arke.exe");
+        let cmd = autostart_run_command(exe);
+        assert_eq!(
+            cmd,
+            r#""C:\Users\mooto\AppData\Local\Programs\Arke App\arke.exe" --background"#
+        );
+        assert_eq!(autostart_run_target(&cmd), Some(exe.to_path_buf()));
+        assert_eq!(
+            autostart_run_target(r"C:\Arke\arke.exe --background"),
+            Some(PathBuf::from(r"C:\Arke\arke.exe"))
+        );
+        assert_eq!(autostart_run_target(""), None);
+        assert_eq!(autostart_run_target(r#""""#), None);
     }
 }

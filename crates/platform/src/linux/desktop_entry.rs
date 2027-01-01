@@ -229,6 +229,7 @@ pub fn autostart_entry(exe: &Path, words: &[Words]) -> io::Result<String> {
         format!("Exec={exec}"),
         format!("Icon={APP_ID}"),
         "Terminal=false".to_owned(),
+        "NoDisplay=true".to_owned(),
         "X-GNOME-Autostart-enabled=true".to_owned(),
     ]);
     Ok(entry_text(&lines))
@@ -471,6 +472,7 @@ mod tests {
         let text = autostart_entry(Path::new("/usr/bin/arke"), &words()).unwrap();
         assert!(text.contains("\nName=Arke\nComment=Browse files\nComment[de]="));
         assert!(text.contains("\nExec=/usr/bin/arke --background\n"));
+        assert!(text.contains("\nNoDisplay=true\n"));
         assert!(text.contains("\nX-GNOME-Autostart-enabled=true\n"));
         assert!(text.contains("\nTerminal=false\n"));
         assert!(!text.contains("%U"));

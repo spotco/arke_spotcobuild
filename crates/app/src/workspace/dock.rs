@@ -1714,6 +1714,7 @@ impl Workspace {
     }
 
     /// Cycles active focus across all docked panes.
+    #[cfg(test)]
     pub(crate) fn focus_next_pane(
         &mut self,
         forward: bool,

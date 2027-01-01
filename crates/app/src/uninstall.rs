@@ -134,7 +134,9 @@ impl Machine {
             .is_none_or(|a| ours(crate::platform::windows::start_menu_shortcut(a)));
         let startup_ours = appdata
             .as_ref()
-            .is_none_or(|a| ours(crate::platform::windows::autostart_shortcut(a)));
+            .is_none_or(|a| ours(crate::platform::windows::autostart_shortcut(a)))
+            && crate::platform::windows::read_autostart_run_target()
+                .is_none_or(|target| crate::instance::same_file(&target, &exe));
         Some(Self {
             others: other_copies(&exe),
             ours: Ours {
@@ -598,7 +600,21 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             }
             Outcome::Done(None)
         }
-        Step::DeleteShortcut(_, path) => {
+        Step::DeleteShortcut(Shortcut::Startup, path) => {
+            let had_file = path.exists();
+            if had_file
+                && let Err(err) = crate::platform::windows::remove_shortcut(path)
+            {
+                return io_error(&err);
+            }
+            match crate::platform::windows::remove_autostart_run() {
+                Ok(true) => Outcome::Done(None),
+                Ok(false) if had_file => Outcome::Done(None),
+                Ok(false) => Outcome::Skipped(t!("uninstall.none").into_owned()),
+                Err(err) => Outcome::Failed(err.to_string()),
+            }
+        }
+        Step::DeleteShortcut(Shortcut::StartMenu, path) => {
             if !path.exists() {
                 return Outcome::Skipped(t!("uninstall.none").into_owned());
             }
