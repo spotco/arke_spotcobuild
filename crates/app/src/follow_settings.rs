@@ -99,9 +99,8 @@ pub(crate) fn follow_autostart_setting(
     }
     let shell = Arc::clone(&services.shell);
     let mut applied: Option<bool> = None;
-    cx.observe(store, move |store, cx| {
-        let store = store.read(cx);
-        // Before settings load the values are defaults; don't delete the shortcut based on them.
+    let mut apply = move |store: &settings::SettingsStore| {
+        // Before settings load the values are defaults; don't delete the entry based on them.
         if !store.loaded {
             return;
         }
@@ -109,7 +108,7 @@ pub(crate) fn follow_autostart_setting(
         if applied == Some(wanted) {
             return;
         }
-        // First time seeing "off" and never on before: no need to touch the filesystem.
+        // First time seeing "off" and never on before: no need to touch the registry/filesystem.
         let first = applied.is_none();
         applied = Some(wanted);
         if first && !wanted {
@@ -118,11 +117,13 @@ pub(crate) fn follow_autostart_setting(
         let shell = Arc::clone(&shell);
         explorer::spawn_thread("autostart", move || {
             if let Err(err) = shell.set_autostart(wanted) {
-                log::warn!("autostart shortcut not updated: {err}");
+                log::warn!("autostart not updated: {err}");
             }
         });
-    })
-    .detach();
+    };
+    apply(store.read(cx));
+    cx.observe(store, move |store, cx| apply(store.read(cx)))
+        .detach();
 }
 
 /// "Add to the Start menu": when on, write the Start menu shortcut at every start (so it follows a
